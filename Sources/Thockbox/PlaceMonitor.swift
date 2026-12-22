@@ -16,8 +16,8 @@ struct Place: Codable, Identifiable, Equatable {
 /// A Mac has no low-power location hardware, so those arrivals can be late
 /// or missed while it sleeps in a bag; one location fix at launch and after
 /// each wake settles where it is.
-/// It exists only while muting by place is on and there are places, and
-/// asks for Location access only when the user adds a place.
+/// It exists only while muting by place is on (with no places yet too, so
+/// one can be added), and asks for Location access when that is turned on.
 final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     enum Access { case unknown, granted, denied }
 

@@ -61,12 +61,13 @@ final class AppState: ObservableObject {
     }
 
     /// Applies a Focus filter. Default values (sounds on, no set) mean the
-    /// Focus ended: put back what was there before it started. A Focus that
-    /// only picks a set leaves on/off alone, so it doesn't cancel a timed
-    /// off or undo turning sounds off by hand. One that turns sounds off
-    /// holds a timed off until it ends: left running, its timer turned
-    /// sounds on in the middle of the Focus, and the Focus ending then
-    /// turned them off for good.
+    /// Focus ended: put back what it changed, where that is still as the
+    /// Focus left it (a set chosen or sounds turned on since stay). A
+    /// Focus that only picks a set leaves on/off alone, so it doesn't
+    /// cancel a timed off or undo turning sounds off by hand. One that
+    /// turns sounds off holds a timed off until it ends: left running, its
+    /// timer turned sounds on in the middle of the Focus, and the Focus
+    /// ending then turned them off for good.
     /// `now` is a parameter so tests can let time pass.
     func applyFocusFilter(soundsOn: Bool, packID: String?, now: Date = Date()) {
         guard !soundsOn || packID != nil else {
