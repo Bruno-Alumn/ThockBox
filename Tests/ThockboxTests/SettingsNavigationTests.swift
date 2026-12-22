@@ -24,7 +24,26 @@ final class SettingsNavigationTests: XCTestCase {
         let window = MainWindow()
         var looked = 0
         window.refresh = { looked += 1 }
+        window.followCounts = { _ in }
         window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
         XCTAssertEqual(looked, 1)
+    }
+
+    /// The window is kept after it closes, with its page. On Activity that
+    /// page follows the keystroke counts, which it only should while the
+    /// window is open: closing says so, and so does the window coming back.
+    func testTheCountsAreFollowedOnlyWhileTheWindowIsOpen() {
+        // Closing asks the app which of its windows are left.
+        _ = NSApplication.shared
+        let window = MainWindow()
+        var following: [Bool] = []
+        window.followCounts = { following.append($0) }
+        window.refresh = {}
+        window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        XCTAssertEqual(following, [true])
+        window.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        XCTAssertEqual(following, [true, false])
+        window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        XCTAssertEqual(following, [true, false, true])
     }
 }

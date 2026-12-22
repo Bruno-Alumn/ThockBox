@@ -292,6 +292,68 @@ final class StatsStoreTests: XCTestCase {
         XCTAssertEqual(publishes, 1, "one refresh for the whole burst")
     }
 
+    /// Lets the counts reach the interface, half a second after a key.
+    private func waitForRefresh() {
+        let refreshed = expectation(description: "refreshed")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { refreshed.fulfill() }
+        wait(for: [refreshed], timeout: 2)
+    }
+
+    /// The settings window is kept after it closes. Left on Activity, its
+    /// page went on following the counts, and drew both of its charts again
+    /// twice a second while you typed, with nobody to see them. It's told
+    /// only while the window is open, and gets the latest as it opens.
+    func testActivityPageFollowsTheCountsOnlyWhileItsWindowIsOpen() {
+        let suite = TestStore.name()
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = StatsStore(defaults: defaults)
+        var redraws = 0
+        let sub = store.activity.objectWillChange.sink { redraws += 1 }
+        defer { sub.cancel() }
+
+        // Never opened, as after a launch.
+        for _ in 0..<50 { store.record() }
+        waitForRefresh()
+        XCTAssertEqual(store.shown.today, 50, "the menu bar still follows")
+        XCTAssertEqual(redraws, 0, "a page nobody sees isn't drawn")
+
+        store.windowIsOpen = true
+        XCTAssertEqual(store.activity.shown.today, 50, "the latest counts as the window opens")
+        XCTAssertEqual(redraws, 1)
+        store.windowIsOpen = true
+        XCTAssertEqual(redraws, 1, "an open window brought to the front again isn't drawn for it")
+
+        for _ in 0..<10 { store.record() }
+        waitForRefresh()
+        XCTAssertEqual(store.activity.shown.today, 60)
+        XCTAssertEqual(redraws, 2, "one refresh for a burst, like the menu bar's")
+
+        store.windowIsOpen = false
+        for _ in 0..<5 { store.record() }
+        waitForRefresh()
+        store.rollOver()
+        XCTAssertEqual(store.shown.today, 65)
+        XCTAssertEqual(store.activity.shown.today, 60, "as it was when the window closed")
+        XCTAssertEqual(redraws, 2)
+
+        store.windowIsOpen = true
+        XCTAssertEqual(store.activity.shown.today, 65)
+        XCTAssertEqual(redraws, 3)
+    }
+
+    /// A key typed just before the window opens is on the page at once, not
+    /// half a second later with the next refresh.
+    func testOpeningTheWindowShowsKeysNotYetRefreshed() {
+        let suite = TestStore.name()
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = StatsStore(defaults: defaults)
+        for _ in 0..<3 { store.record() }
+        store.windowIsOpen = true
+        XCTAssertEqual(store.activity.shown.today, 3)
+    }
+
 
     func testChartBarsReadAsKeystrokes() {
         // In the Mac's own digits, like the last line: "٠" where the region is set to Arabic.

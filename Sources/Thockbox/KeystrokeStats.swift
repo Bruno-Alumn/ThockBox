@@ -199,13 +199,26 @@ struct KeystrokeStats {
 final class StatsStore: ObservableObject {
     /// What the menu shows; trails `stats` by up to `refreshDelay`.
     @Published private(set) var shown: KeystrokeStats
+    /// The same counts for the settings window's Activity page, which gets
+    /// them only while the window is open (see `windowIsOpen`).
+    let activity: ActivityCounts
     private var stats: KeystrokeStats
     private var refreshPending = false
     private let refreshDelay = 0.5
 
+    /// Whether the settings window is open, so that its Activity page
+    /// follows the counts. The window is kept after it closes, and a page
+    /// left on Activity went on drawing both of its charts twice a second
+    /// while you typed: about 20 ms of the main thread each time, and 20 MB
+    /// for the drawing. The page gets the latest counts as the window opens.
+    var windowIsOpen = false {
+        didSet { if windowIsOpen, !oldValue { activity.shown = stats } }
+    }
+
     init(defaults: UserDefaults) {
         stats = KeystrokeStats(defaults: defaults)
         shown = stats
+        activity = ActivityCounts(stats)
     }
 
     func record() {
@@ -215,14 +228,30 @@ final class StatsStore: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + refreshDelay) { [weak self] in
             guard let self else { return }
             refreshPending = false
-            shown = stats
+            show()
         }
     }
 
     func rollOver() {
         stats.rollOver()
+        show()
+    }
+
+    private func show() {
         shown = stats
+        if windowIsOpen { activity.shown = stats }
     }
 
     func flush() { stats.flush() }
+}
+
+/// The counts as the settings window's Activity page shows them: the
+/// latest while the window is open, and the ones it closed on after that
+/// (see StatsStore.windowIsOpen).
+final class ActivityCounts: ObservableObject {
+    @Published fileprivate(set) var shown: KeystrokeStats
+
+    fileprivate init(_ stats: KeystrokeStats) {
+        shown = stats
+    }
 }

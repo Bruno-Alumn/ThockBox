@@ -3,10 +3,10 @@ import SwiftUI
 
 /// Keystrokes per day for the last week, in the settings window.
 struct KeystrokeChart: View {
-    @ObservedObject var store: StatsStore
+    @ObservedObject var counts: ActivityCounts
 
     var body: some View {
-        Chart(store.shown.lastWeek()) { day in
+        Chart(counts.shown.lastWeek()) { day in
             BarMark(x: .value("Day", day.date, unit: .day),
                     y: .value("Keystrokes", day.count))
                 .foregroundStyle(Color.thockCoral)
@@ -38,10 +38,10 @@ struct KeystrokeChart: View {
 
 /// Today's keystrokes by hour, to see when you type most.
 struct HourlyChart: View {
-    @ObservedObject var store: StatsStore
+    @ObservedObject var counts: ActivityCounts
 
     var body: some View {
-        Chart(Array(store.shown.todayByHour.enumerated()), id: \.offset) { hour, count in
+        Chart(Array(counts.shown.todayByHour.enumerated()), id: \.offset) { hour, count in
             BarMark(x: .value("Hour", hour), y: .value("Keystrokes", count))
                 .foregroundStyle(Color.thockCoral)
                 .cornerRadius(2)
