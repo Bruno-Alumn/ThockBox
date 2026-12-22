@@ -507,14 +507,33 @@ final class SoundEngine {
         }
     }
 
-    private static func decode(url: URL, to format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    /// Reads a recording as `format`, or nil if it's empty or isn't audio.
+    ///
+    /// Only the start is read, as long as a key's sound can be. A set made
+    /// by hand can list any file, and sets load on the main thread at every
+    /// launch: a ten-minute recording was read whole (230 MB once decoded),
+    /// and a file with more frames than a buffer's 32-bit count crashed.
+    static func decode(url: URL, to format: AVAudioFormat) -> AVAudioPCMBuffer? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
-        let srcFormat = file.processingFormat
-        let capacity = AVAudioFrameCount(file.length)
-        guard capacity > 0,
-              let src = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: capacity),
+        var srcFormat = file.processingFormat
+        let longest = UserPacks.longestSound * srcFormat.sampleRate
+        guard file.length > 0, longest >= 1, longest < Double(AVAudioFrameCount.max) else { return nil }
+        if Double(file.length) > longest {
+            klog.notice("\(url.path, privacy: .public) is longer than \(Int(UserPacks.longestSound), privacy: .public) s; only its start is used")
+        }
+        let capacity = AVAudioFrameCount(min(Double(file.length), longest))
+        guard var src = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: capacity),
               (try? file.read(into: src)) != nil else { return nil }
         if srcFormat == format { return src }
+        // The converter turns more than two channels (a field recorder's
+        // four, a 5.1 export) into silence without reporting an error, so
+        // those are mixed to one channel first.
+        if srcFormat.channelCount > 2 {
+            guard let oneChannel = AVAudioFormat(standardFormatWithSampleRate: srcFormat.sampleRate, channels: 1),
+                  let mixed = mono(src, format: oneChannel) else { return nil }
+            src = mixed
+            srcFormat = oneChannel
+        }
         guard let converter = AVAudioConverter(from: srcFormat, to: format) else { return nil }
         let ratio = format.sampleRate / srcFormat.sampleRate
         let outCapacity = AVAudioFrameCount((Double(src.frameLength) * ratio).rounded(.up)) + 64
