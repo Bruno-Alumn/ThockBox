@@ -18,7 +18,7 @@ enum DockIconStyle: String, CaseIterable, Identifiable {
         switch self {
         case .color: "Color"
         case .graphite: "Graphite"
-        case .followsSounds: "Graphite while sounds are off"
+        case .followsSounds: "Graphite while sounds are off or muted"
         }
     }
 

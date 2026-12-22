@@ -240,7 +240,7 @@ private struct SoundPage: View {
         panel.allowedContentTypes = [.audio, .folder]
         panel.allowsMultipleSelection = true
         panel.prompt = "Add"
-        panel.message = "Choose a Mechvibes sound pack folder, a folder of key recordings, or the recordings themselves."
+        panel.message = "Choose a Mechvibes pack folder, a folder of key recordings, or the recordings themselves."
         guard panel.runModal() == .OK else { return }
         importSwitchSet(from: panel.urls)
     }
@@ -657,7 +657,7 @@ private struct GeneralPage: View {
                     }
                     Toggle("Show today's keystrokes", isOn: $state.showKeystrokesInMenuBar)
                     Toggle("Show today's typing speed", isOn: $state.showSpeedInMenuBar)
-                    Toggle("Dim the icon while sounds are off", isOn: $state.dimIconWhenOff)
+                    Toggle("Dim the icon while sounds are off or muted", isOn: $state.dimIconWhenOff)
                 }
             }
 

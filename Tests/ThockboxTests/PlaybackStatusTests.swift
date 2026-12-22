@@ -32,6 +32,19 @@ final class PlaybackStatusTests: XCTestCase {
         XCTAssertFalse(status(mute: .idle).isPlaying)
     }
 
+    /// The icon without its waves is what muted sounds show too, not only
+    /// sounds turned off, and what describes it says both. During a call
+    /// the menu bar icon was described to VoiceOver as "sounds off", over
+    /// a menu whose Sounds On was still ticked.
+    func testTheOffIconIsDescribedAsOffOrMuted() {
+        XCTAssertEqual(MenuBarIcon.on.accessibilityDescription, "ThockBox, sounds on")
+        XCTAssertEqual(MenuBarIcon.off.accessibilityDescription, "ThockBox, sounds off or muted")
+        XCTAssertEqual(MenuBarIcon.offDimmed.accessibilityDescription, "ThockBox, sounds off or muted")
+        // The Dock icon that follows sounds goes gray in the same states.
+        XCTAssertTrue(DockIconStyle.followsSounds.isGraphite(soundsPlaying: status(mute: .call).isPlaying))
+        XCTAssertEqual(DockIconStyle.followsSounds.title, "Graphite while sounds are off or muted")
+    }
+
     func testWording() {
         XCTAssertEqual(status(mute: .app("Safari")).title, "Muted in Safari")
         XCTAssertEqual(status(enabled: false).detail, "Turn it on here or with ⌃⌘K.")
