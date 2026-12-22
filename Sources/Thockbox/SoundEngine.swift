@@ -470,20 +470,24 @@ final class SoundEngine {
         return min(targetLevel / median, ceiling)
     }
 
-    /// RMS of the loudest 10 ms of the first channel: the click itself,
-    /// regardless of how much quiet surrounds it.
+    /// RMS of the loudest 10 ms of the louder channel: the click itself,
+    /// regardless of how much quiet surrounds it. Every channel is looked
+    /// at: a recording with its sound on the right only read as silent
+    /// from the left, and its set wasn't leveled at all.
     static func loudestLevel(_ buf: AVAudioPCMBuffer) -> Float {
-        guard let data = buf.floatChannelData?[0] else { return 0 }
+        guard let data = buf.floatChannelData else { return 0 }
         let frames = Int(buf.frameLength)
         let window = max(1, Int(buf.format.sampleRate * 0.01))
         guard frames >= window else { return 0 }
         var best: Float = 0
-        var start = 0
-        while start + window <= frames {
-            var rms: Float = 0
-            vDSP_rmsqv(data + start, 1, &rms, vDSP_Length(window))
-            best = max(best, rms)
-            start += window / 2
+        for ch in 0..<Int(buf.format.channelCount) {
+            var start = 0
+            while start + window <= frames {
+                var rms: Float = 0
+                vDSP_rmsqv(data[ch] + start, 1, &rms, vDSP_Length(window))
+                best = max(best, rms)
+                start += window / 2
+            }
         }
         return best
     }
