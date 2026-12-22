@@ -515,6 +515,105 @@ final class ReleaseScriptsTests: XCTestCase {
         XCTAssertEqual(try read(cask), before)
     }
 
+    // MARK: - sign_app.sh
+
+    /// codesign, signing nothing: it notes how it was called, and answers
+    /// for an app signed with a certificate of the kind in `kind`:
+    /// "maintainer" meets every requirement, "own" (self-signed, the
+    /// builder's) only one that names its certificate, and "apple" (issued
+    /// by Apple, to another team) only that Apple issued it.
+    private func standInCodesign(kind: String) throws {
+        try kind.write(to: bin.appendingPathComponent("kind"), atomically: true, encoding: .utf8)
+        try standIn("codesign", """
+            here=$(dirname "$0")
+            printf '%s\\n' "$*" >> "$here/codesign.log"
+            mode=""
+            requirement=""
+            for argument in "$@"; do
+                case "$argument" in
+                    --verify) mode=verify ;;
+                    -R=*) requirement=${argument#-R=} ;;
+                    --extract-certificates=*) printf 'a certificate' > "${argument#--extract-certificates=}0" ;;
+                    --verbose) echo "Identifier=io.github.bruno-alumn.thockbox" >&2 ;;
+                esac
+            done
+            [ "$mode" = verify ] && [ -n "$requirement" ] || exit 0
+            case $(cat "$here/kind") in
+                maintainer) exit 0 ;;
+                apple) [ "$requirement" = "anchor apple generic" ] ;;
+                own)
+                    leaf=$(printf 'a certificate' | shasum -a 1 | cut -d' ' -f1)
+                    case "$requirement" in *"certificate leaf = H\\"$leaf\\""*) exit 0 ;; esac
+                    exit 1 ;;
+            esac
+            """)
+    }
+
+    /// Signs with the stand-in, and returns how it went and each signing's
+    /// arguments.
+    private func signApp(as identity: String) throws -> (status: Int32, output: String, signings: [String]) {
+        let signed = try sh("\"$SCRIPTS/sign_app.sh\" Some.app '\(identity)'")
+        let log = (try? read(bin.appendingPathComponent("codesign.log"))) ?? ""
+        return (signed.status, signed.output, log.components(separatedBy: "\n").filter { $0.contains("--sign") })
+    }
+
+    private func releaseRequirement() throws -> String {
+        try read(Self.repository.appendingPathComponent("packaging/designated_requirement.txt"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A build signed with a certificate the release requirement names
+    /// carries that requirement and no other.
+    func testAReleaseIsSignedWithTheRequirementInPackaging() throws {
+        try standInCodesign(kind: "maintainer")
+        let signed = try signApp(as: "Developer ID Application: Bruno Cassina (22R95V8NA5)")
+        XCTAssertEqual(signed.status, 0, signed.output)
+        XCTAssertEqual(signed.signings.count, 1, signed.signings.joined(separator: "\n"))
+        XCTAssertTrue(signed.signings[0].contains("-r=designated => \(try releaseRequirement()) --sign"), signed.signings[0])
+        XCTAssertTrue(signed.signings[0].contains("--timestamp"), "notarization needs it")
+        XCTAssertTrue(signed.signings[0].contains("--options runtime"))
+    }
+
+    /// `make signing-cert` then `make bundle SIGNING=thockbox` on a Mac that
+    /// isn't the maintainer's stopped at "doesn't meet
+    /// packaging/designated_requirement.txt": that requirement names the
+    /// maintainer's certificates. A self-signed certificate of the
+    /// builder's own now gets a requirement that accepts it as well, so its
+    /// builds keep their Accessibility grant from one to the next.
+    func testABuildersOwnCertificateGetsARequirementThatAcceptsIt() throws {
+        try standInCodesign(kind: "own")
+        let signed = try signApp(as: "E05926BB694A3409BA17634AABAEFF2B366020EA")
+        XCTAssertEqual(signed.status, 0, signed.output)
+        XCTAssertTrue(signed.output.contains("signed with your own certificate"), signed.output)
+
+        let leaf = try sh("printf 'a certificate' | shasum -a 1 | cut -d' ' -f1").output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let own = "(\(try releaseRequirement())) or (identifier \"io.github.bruno-alumn.thockbox\" and certificate leaf = H\"\(leaf)\")"
+        XCTAssertEqual(signed.signings.count, 2, signed.signings.joined(separator: "\n"))
+        XCTAssertTrue(try XCTUnwrap(signed.signings.last).contains("-r=designated => \(own) --sign"), signed.signings.joined(separator: "\n"))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: work.appendingPathComponent("tmp").path), [])
+    }
+
+    /// That's for self-signed certificates only. A Developer ID build that
+    /// doesn't meet the requirement in packaging/ is still an error, however
+    /// the identity is given: nothing a release is signed with gets a
+    /// requirement made to fit it.
+    func testADeveloperIDBuildStillHasToMeetTheRequirementInPackaging() throws {
+        // By name, whatever the certificate behind it.
+        try standInCodesign(kind: "own")
+        var signed = try signApp(as: "Developer ID Application: Someone Else (OTHERTEAM1)")
+        XCTAssertEqual(signed.status, 1, signed.output)
+        XCTAssertTrue(signed.output.contains("doesn't meet packaging/designated_requirement.txt"), signed.output)
+        XCTAssertEqual(signed.signings.count, 1, "not signed again with another requirement")
+
+        // By its hash, which doesn't say what it is: Apple issued it.
+        try FileManager.default.removeItem(at: bin.appendingPathComponent("codesign.log"))
+        try standInCodesign(kind: "apple")
+        signed = try signApp(as: "0123456789ABCDEF0123456789ABCDEF01234567")
+        XCTAssertEqual(signed.status, 1, signed.output)
+        XCTAssertTrue(signed.output.contains("doesn't meet packaging/designated_requirement.txt"), signed.output)
+        XCTAssertEqual(signed.signings.count, 1, "not signed again with another requirement")
+    }
+
     // MARK: - make_dmg.sh
 
     /// A minimal ThockBox.app, ad-hoc signed, that the updater would take

@@ -13,7 +13,9 @@ DMG := dist/$(NAME)-$(VERSION).dmg
 #                         (`make signing-cert`), ad-hoc ("-") if this Mac
 #                         doesn't have it, where every rebuild needs a new grant
 # Both carry packaging/designated_requirement.txt, so permissions and updates
-# carry over from one to the other.
+# carry over from one to the other. A "ThockBox Signing" certificate made on
+# another Mac isn't the maintainer's: its builds carry a requirement that
+# accepts it too (scripts/sign_app.sh), and keep their grant between rebuilds.
 SIGNING ?= developer-id
 DEVELOPER_ID := Developer ID Application: Bruno Cassina (22R95V8NA5)
 ifeq ($(SIGNING),developer-id)
@@ -49,7 +51,8 @@ bundle: build
 		echo "note: ad-hoc signed, so each rebuild needs the Accessibility grant again."; \
 	fi
 
-# One-time setup: a self-signed identity that every build is signed with.
+# One-time setup: a self-signed identity to sign builds with
+# (SIGNING=thockbox), so that they keep their Accessibility grant.
 signing-cert:
 	scripts/make_signing_cert.sh
 

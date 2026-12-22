@@ -74,6 +74,15 @@ Two things depend on that requirement:
 - **Updates.** The in-app updater only installs a download that meets the
   running app's own requirement (`Updater.satisfiesOwnRequirement`).
 
+A contributor without these certificates can still make builds that keep
+their permissions from one build to the next: `make signing-cert`, then
+`make bundle SIGNING=thockbox`. Their "ThockBox Signing" certificate isn't
+the one the requirement names, so `scripts/sign_app.sh` signs such a build
+with a requirement that accepts it as well: the one above, `or` their
+certificate. That is only done for a self-signed certificate. A build signed
+with anything Apple issued, a Developer ID included, has to meet the
+requirement in `packaging/` as it is, or signing fails.
+
 `scripts/sign_app.sh` signs with the hardened runtime and
 `packaging/ThockBox.entitlements`, which lists the protected resources the
 hardened runtime would otherwise block: Location (muting at places) and

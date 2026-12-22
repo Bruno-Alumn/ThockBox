@@ -6,9 +6,12 @@
 # macOS ties the Accessibility grant to how an app is signed. Ad-hoc builds
 # get a new identity every time, so each rebuild or update needs the grant
 # again. Signing every build with this one self-signed certificate keeps the
-# identity the same, so the grant carries over. Only the machine that builds
-# releases needs it; keep a backup (Keychain Access → export), since a new
-# certificate means one more round of re-granting for everyone.
+# identity the same, so the grant carries over: `make bundle SIGNING=thockbox`.
+#
+# The maintainer's certificate of this name signed releases up to 1.11.4 and
+# is named in packaging/designated_requirement.txt; keep a backup of that one
+# (Keychain Access → export). One made here on another Mac is yours alone:
+# scripts/sign_app.sh gives your builds a requirement that accepts it too.
 set -eu
 
 NAME="ThockBox Signing"
