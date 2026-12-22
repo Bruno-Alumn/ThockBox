@@ -300,6 +300,35 @@ final class StatsStoreTests: XCTestCase {
         XCTAssertEqual(KeystrokeChart.spoken(1234), 1234.formatted() + " keystrokes")
     }
 
+    /// Each of the day's 24 bars has its own hour's name, on any day. The
+    /// name was taken from today's date, and on the day the clocks go
+    /// forward the hour they skip was given the next one's: "1 AM, 3 AM,
+    /// 3 AM". Where they change at midnight, the first label under the
+    /// chart read "1 AM".
+    ///
+    /// The old names were only wrong on such a day, which today rarely
+    /// is, so this holds them to the hours of a day that has all 24.
+    func testEveryHourOfTheChartHasItsOwnName() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        var hourOnly = Date.FormatStyle.dateTime.hour()
+        hourOnly.timeZone = .gmt
+        let names = (0..<24).map(HourlyChart.hourName)
+        for hour in 0..<24 {
+            let date = calendar.date(from: DateComponents(year: 2026, month: 1, day: 15, hour: hour))!
+            XCTAssertEqual(names[hour], date.formatted(hourOnly), "hour \(hour)")
+        }
+        XCTAssertEqual(Set(names).count, 24, "\(names)")
+
+        // Why not today's date: on the day New York's clocks go forward,
+        // setting the hour to 2 gives 3.
+        var newYork = Calendar(identifier: .gregorian)
+        newYork.timeZone = TimeZone(identifier: "America/New_York")!
+        let springDay = newYork.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 12))!
+        let skipped = newYork.date(bySettingHour: 2, minute: 0, second: 0, of: springDay)
+        XCTAssertEqual(skipped.map { newYork.component(.hour, from: $0) }, 3)
+    }
+
     /// A bar with one keystroke is read in the same digits as its
     /// neighbors. It alone was in Western digits, whatever the region's.
     func testABarWithOneKeystrokeIsInTheRegionsDigits() {

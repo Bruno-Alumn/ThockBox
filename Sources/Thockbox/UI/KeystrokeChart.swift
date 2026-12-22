@@ -71,7 +71,13 @@ struct HourlyChart: View {
 
     /// "6 AM" or "18", whichever the user's clock uses.
     static func hourName(_ hour: Int) -> String {
-        let date = Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: Date()) ?? Date()
-        return date.formatted(.dateTime.hour())
+        // That hour on a day that has all 24, read where the clocks never
+        // change. Taken from today's date, the hour the clocks skip in
+        // spring got the next hour's name ("1 AM, 3 AM, 3 AM"), and where
+        // they change at midnight the first label under the chart read
+        // "1 AM".
+        var name = Date.FormatStyle.dateTime.hour()
+        name.timeZone = .gmt
+        return Date(timeIntervalSinceReferenceDate: TimeInterval(hour) * 3600).formatted(name)
     }
 }
