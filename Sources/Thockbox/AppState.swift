@@ -89,11 +89,16 @@ final class AppState: ObservableObject {
                 // that only picked a set began: it may have changed since.
                 before.enabled = enabled
                 before.offUntil = offUntil
+                // Held from here. Only by the first Focus that turns sounds
+                // off: a timed off running when a second one takes over was
+                // started during the first, and runs out as resumeIfDue has
+                // it. Dropped here, nothing brought back sounds that were
+                // off before the Focus.
+                setOffUntil(nil)
             }
             before.turnedOff = true
             before.turnedBackOn = nil
             enabled = false
-            setOffUntil(nil)
         } else if before.turnedOff {
             // Switched from a Focus that turned sounds off to one that doesn't.
             before.turnedOff = false
