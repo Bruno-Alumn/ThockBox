@@ -27,6 +27,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         self.window = window
         isOpen = true
         if let page { navigation.page = page }
+        followCounts(true)
         NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -87,8 +88,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         isOpen = false
+        followCounts(false)
         Self.backToMenuBar(closing: notification.object as? NSWindow)
     }
+
+    /// Says whether the window is open, which is when its Activity page
+    /// follows the keystroke counts (see StatsStore.windowIsOpen); tests
+    /// replace it.
+    var followCounts: (Bool) -> Void = { AppState.shared.stats.windowIsOpen = $0 }
 
     /// What looks again at things that change outside ThockBox; tests
     /// replace it.
@@ -102,6 +109,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
     /// it again after it was closed.
     func windowDidBecomeKey(_ notification: Notification) {
         refresh()
+        // Also here: a script can bring a closed window back without `show`.
+        followCounts(true)
     }
 
     /// Hides the Dock icon and app menu again, unless another ThockBox

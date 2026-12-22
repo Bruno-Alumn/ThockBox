@@ -51,7 +51,7 @@ struct SettingsPageView: View {
             case .sound: SoundPage(state: state)
             case .keys: KeysPage(state: state)
             case .muting: MutingPage(state: state)
-            case .activity: ActivityPage(store: state.stats)
+            case .activity: ActivityPage(counts: state.stats.activity)
             case .general: GeneralPage(state: state)
             }
         }
@@ -530,8 +530,9 @@ private struct MutingPage: View {
 
 // MARK: - Activity
 
-private struct ActivityPage: View {
-    @ObservedObject var store: StatsStore
+struct ActivityPage: View {
+    /// Not the store itself: these stop coming while the window is closed.
+    @ObservedObject var counts: ActivityCounts
 
     /// "Monday, Nov 2" for a "2026-11-02" stamp, or the stamp if it won't parse.
     static func dayName(_ stamp: String) -> String {
@@ -546,10 +547,10 @@ private struct ActivityPage: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Today") { Text(store.shown.today.formatted()).monospacedDigit() }
-                LabeledContent("All time") { Text(store.shown.total.formatted()).monospacedDigit() }
+                LabeledContent("Today") { Text(counts.shown.today.formatted()).monospacedDigit() }
+                LabeledContent("All time") { Text(counts.shown.total.formatted()).monospacedDigit() }
                 LabeledContent("Typing speed today") {
-                    if let wpm = store.shown.wordsPerMinute {
+                    if let wpm = counts.shown.wordsPerMinute {
                         Text("\(wpm) words per minute").monospacedDigit()
                     } else {
                         Text("Not enough typing yet").foregroundStyle(.secondary)
@@ -561,22 +562,22 @@ private struct ActivityPage: View {
                 formFooter("Typing speed counts five keystrokes as a word and leaves out pauses over two seconds. Only counts are kept, never what you type.")
             }
 
-            if store.shown.today > 0 {
+            if counts.shown.today > 0 {
                 Section("Today by Hour") {
-                    HourlyChart(store: store)
+                    HourlyChart(counts: counts)
                 }
             }
 
             Section("Last 7 Days") {
-                if store.shown.lastWeek().allSatisfy({ $0.count == 0 }) {
+                if counts.shown.lastWeek().allSatisfy({ $0.count == 0 }) {
                     Text("Nothing yet.")
                         .foregroundStyle(.secondary)
                 } else {
-                    KeystrokeChart(store: store)
+                    KeystrokeChart(counts: counts)
                 }
             }
 
-            if let best = store.shown.bestDay {
+            if let best = counts.shown.bestDay {
                 Section("Last 30 Days") {
                     LabeledContent("Best day") {
                         let day = Self.dayName(best.date)
@@ -586,10 +587,10 @@ private struct ActivityPage: View {
                             Text("\(best.count.formatted()) on \(day)").monospacedDigit()
                         }
                     }
-                    if let average = store.shown.dailyAverage {
+                    if let average = counts.shown.dailyAverage {
                         LabeledContent("Daily average", value: average.formatted())
                     }
-                    let streak = store.shown.streak()
+                    let streak = counts.shown.streak()
                     if streak >= 2 {
                         LabeledContent("Streak", value: "\(streak.formatted()) days in a row")
                     }
@@ -611,7 +612,7 @@ private struct ActivityPage: View {
         panel.allowedContentTypes = [.commaSeparatedText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try store.shown.csv().write(to: url, atomically: true, encoding: .utf8)
+            try counts.shown.csv().write(to: url, atomically: true, encoding: .utf8)
         } catch {
             showError("Couldn't Export Daily Counts", error)
         }

@@ -98,6 +98,13 @@ final class SoundEngine {
     private static let decodedSetLimit = 4
     private var currentPack: SoundPack?
     private var packGain: Float = 1
+    /// The loaded set's sounds for each kind of key, pressed and released,
+    /// found once when the set loads. Each key used to find its own: the
+    /// set's list for its kind, then "<set>/<file>" built and hashed for
+    /// the one picked, about 230 ns a sound. From here it takes about 120,
+    /// half of that drawing the random number.
+    private var pressSounds: [KeyClass: [AVAudioPCMBuffer]] = [:]
+    private var releaseSounds: [KeyClass: [AVAudioPCMBuffer]] = [:]
 
     /// Master volume, 0...1.
     var volume: Float = 0.55 {
@@ -417,6 +424,7 @@ final class SoundEngine {
             buffers = cached
             currentPack = pack
             packGain = pow(10, (pack.manifest.gainDb ?? 0) / 20)
+            findKeySounds(in: pack)
             decodedOrder.removeAll { $0 == pack.url }
             decodedOrder.append(pack.url)
             return
@@ -453,7 +461,18 @@ final class SoundEngine {
         }
         currentPack = pack
         packGain = pow(10, (pack.manifest.gainDb ?? 0) / 20)
+        findKeySounds(in: pack)
         klog.notice("pack \(pack.id, privacy: .public): loudness gain \(20 * log10(gain), format: .fixed(precision: 1), privacy: .public) dB")
+    }
+
+    /// Fills in the sounds each kind of key plays, from `buffers`.
+    private func findKeySounds(in pack: SoundPack) {
+        for keyClass in KeyClass.allCases {
+            pressSounds[keyClass] = Self.sounds(for: pack.samples(for: keyClass, up: false),
+                                                packID: pack.id, in: buffers)
+            releaseSounds[keyClass] = Self.sounds(for: pack.samples(for: keyClass, up: true),
+                                                  packID: pack.id, in: buffers)
+        }
     }
 
     /// Where a typical key press lands after normalizing: -32 dBFS, about
@@ -659,7 +678,7 @@ final class SoundEngine {
     /// `velocity` (0...1) scales the gain; see TypingDynamics.
     func playKey(keyClass: KeyClass, up: Bool, x: Float, velocity: Float = 1) -> Bool {
         guard let pack = currentPack else { return false }
-        guard let buffer = Self.sample(from: pack.samples(for: keyClass, up: up), packID: pack.id, in: buffers) else {
+        guard let buffer = sound(for: keyClass, up: up) else {
             if !up {
                 klog.error("no sample for \(keyClass.rawValue, privacy: .public) in pack \(pack.id, privacy: .public)")
             }
@@ -681,15 +700,23 @@ final class SoundEngine {
         return true
     }
 
-    /// One of `candidates`' decoded sounds, at random. A file that's gone or
-    /// didn't decode (a recording deleted from a set's folder, say) is
-    /// passed over for another on the list: picked blindly, it made its key
-    /// stay silent every few presses.
-    static func sample(from candidates: [String], packID: String,
-                       in buffers: [String: AVAudioPCMBuffer]) -> AVAudioPCMBuffer? {
-        guard let rel = candidates.randomElement() else { return nil }
-        if let buffer = buffers["\(packID)/\(rel)"] { return buffer }
-        return candidates.shuffled().lazy.compactMap { buffers["\(packID)/\($0)"] }.first
+    /// One of the loaded set's sounds for this kind of key, at random, or
+    /// nil if it has none.
+    func sound(for keyClass: KeyClass, up: Bool) -> AVAudioPCMBuffer? {
+        guard let sounds = up ? releaseSounds[keyClass] : pressSounds[keyClass] else { return nil }
+        // Most kinds of key have one recording, and no need of a random
+        // number (about 60 ns) to pick it.
+        return sounds.count == 1 ? sounds[0] : sounds.randomElement()
+    }
+
+    /// The decoded sounds among `candidates`, one of which plays. A file
+    /// that's gone or didn't decode (a recording deleted from a set's
+    /// folder, say) is left out, so another on the list plays in its place:
+    /// picked blindly, it made its key stay silent every few presses. A file
+    /// listed twice is here twice, and comes up twice as often, as before.
+    static func sounds(for candidates: [String], packID: String,
+                       in buffers: [String: AVAudioPCMBuffer]) -> [AVAudioPCMBuffer] {
+        candidates.compactMap { buffers["\(packID)/\($0)"] }
     }
 
     /// Voices still rendering a sound (for tests: they must free up again).
