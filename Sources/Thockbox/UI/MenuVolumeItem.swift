@@ -69,6 +69,7 @@ final class MenuVolumeItem: NSObject {
             lastValue = slider.doubleValue
         }
         slider.isEnabled = state.enabled
+        slider.setAccessibilityValueDescription(SpokenValue.percent(slider.floatValue))
     }
 
     private func makeItem() {
@@ -91,6 +92,9 @@ final class MenuVolumeItem: NSObject {
         }
         lastValue = sender.doubleValue
         unsaved = sender.floatValue
+        // VoiceOver says "55%", as it does for the slider in Settings. A
+        // slider that runs from 0 to 1 otherwise gives it the number, 0.55.
+        sender.setAccessibilityValueDescription(SpokenValue.percent(sender.floatValue))
         state?.engine.volume = sender.floatValue
         // Play a sample once the knob is let go, so the new level can be heard.
         if NSApp.currentEvent?.type == .leftMouseUp { state?.playSwitchPreview() }
