@@ -614,6 +614,30 @@ final class ReleaseScriptsTests: XCTestCase {
         XCTAssertEqual(signed.signings.count, 1, "not signed again with another requirement")
     }
 
+    // MARK: - The workflow
+
+    /// A hung test held a runner for GitHub's six hours unless someone
+    /// cancelled it, and the token every job gets could write to the
+    /// repository though no job needs to.
+    func testEveryJobHasATimeLimitAndTheTokenCanOnlyRead() throws {
+        let workflow = try read(Self.repository.appendingPathComponent(".github/workflows/test.yml"))
+        XCTAssertTrue(workflow.contains("\npermissions:\n  contents: read\n"), "no write access for any job")
+        let jobs = try XCTUnwrap(workflow.components(separatedBy: "\njobs:\n").last)
+        // A job starts at a name indented by two spaces.
+        var blocks: [(name: String, body: String)] = []
+        for line in jobs.components(separatedBy: "\n") {
+            if line.hasPrefix("  "), !line.hasPrefix("   "), !line.hasPrefix("  #"), line.hasSuffix(":") {
+                blocks.append((line.trimmingCharacters(in: .whitespaces), ""))
+            } else if !blocks.isEmpty {
+                blocks[blocks.count - 1].body += line + "\n"
+            }
+        }
+        XCTAssertEqual(blocks.map(\.name), ["unit:", "app:", "credits:", "test:"])
+        for job in blocks {
+            XCTAssertTrue(("\n" + job.body).contains("\n    timeout-minutes: "), "\(job.name) has no time limit")
+        }
+    }
+
     // MARK: - make_dmg.sh
 
     /// A minimal ThockBox.app, ad-hoc signed, that the updater would take
