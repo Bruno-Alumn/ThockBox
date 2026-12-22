@@ -958,8 +958,7 @@ final class AppState: ObservableObject {
     }
 
     private static func discoverPacks(bundled: URL, added: URL) -> [SoundPack] {
-        (SoundPack.discover(in: bundled) + SoundPack.discover(in: added))
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        SoundPack.discover(bundled: bundled, added: added)
     }
 
     /// Picks up sets added or removed outside ThockBox, e.g. one of yours

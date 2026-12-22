@@ -388,6 +388,19 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(state.appPacks, [:])
     }
 
+    /// A copy of a bundled set's folder put among your sets by hand isn't
+    /// listed: there's one Cream, the bundled one, and no row under Your
+    /// Sets whose Remove would take the apps' choices of Cream with it.
+    func testACopyOfCreamAmongYourSetsIsNotListed() throws {
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: Self.cream, to: library.appendingPathComponent("cream"))
+        let (state, _, bundled) = try stateWithSets()
+        let creams = state.packs.filter { $0.id == "cream" }
+        XCTAssertEqual(creams.map(\.url.standardizedFileURL), [bundled.appendingPathComponent("cream").standardizedFileURL])
+        XCTAssertEqual(state.packs.filter { UserPacks.isUserPack($0, in: library) }.map(\.id), [])
+        XCTAssertEqual(Set(state.packs.map(\.id)).count, state.packs.count, "one row for each id")
+    }
+
     /// A set of yours deleted in Finder disappears the next time the menu or
     /// Settings opens, sound falls back to Cream, and the set comes back
     /// selected if it's restored.

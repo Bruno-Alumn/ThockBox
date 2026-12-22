@@ -73,4 +73,35 @@ struct SoundPack: Identifiable {
         }
         return packs.sorted { $0.name < $1.name }
     }
+
+    /// The sets every list shows, in the order it shows them: the bundled
+    /// ones and the ones the user added.
+    static func discover(bundled: URL, added: URL) -> [SoundPack] {
+        let builtIn = discover(in: bundled)
+        // A bundled set's id is its own. A folder among the user's sets
+        // that has one too (a copy of "cream" put there by hand) was a
+        // second row under the same id in every list: only one of the two
+        // could ever be chosen, and Remove on the copy also dropped every
+        // app's choice of the bundled set.
+        let builtInIDs = Set(builtIn.map(\.id))
+        let own = discover(in: added).filter { pack in
+            guard builtInIDs.contains(pack.id) else { return true }
+            klog.error("skipping pack \(pack.url.lastPathComponent, privacy: .public): \(pack.id, privacy: .public) is a built-in set's id; Add Your Own gives a set one of its own")
+            return false
+        }
+        return (builtIn + own).sorted(by: isListedBefore)
+    }
+
+    /// By name, the way Finder sorts in the Mac's language: "Set 2" before
+    /// "Set 10", capitals aside. Two sets can have one name (the same
+    /// folder added twice), and those go by id, so the order is the same
+    /// each time the sets are read. The menu reads them again as it opens,
+    /// and a different order is a change, which closes it.
+    static func isListedBefore(_ a: SoundPack, _ b: SoundPack) -> Bool {
+        switch a.name.localizedStandardCompare(b.name) {
+        case .orderedAscending: return true
+        case .orderedDescending: return false
+        case .orderedSame: return a.id < b.id
+        }
+    }
 }
