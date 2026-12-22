@@ -161,8 +161,12 @@ struct ThockBoxFocusFilter: SetFocusFilterIntent {
         return DisplayRepresentation(title: "No change")
     }
 
+    /// How often macOS has run the filter since launch (see `catchUp`).
+    @MainActor static var runs = 0
+
     @MainActor
     func perform() async throws -> some IntentResult {
+        Self.runs += 1
         AppState.shared.applyFocusFilter(soundsOn: soundsOn, packID: switchSet?.id)
         return .result()
     }
@@ -174,19 +178,29 @@ extension ThockBoxFocusFilter {
     /// running then. With no Focus on, or one without a ThockBox filter,
     /// the answer is default values or "not found"; both mean none. Any
     /// other failure says nothing either way, and changes nothing.
+    /// Tests pass the answer in.
     @MainActor
-    static func catchUp() async {
+    static func catchUp(
+        asking current: @MainActor () async throws -> ThockBoxFocusFilter = { try await ThockBoxFocusFilter.current }
+    ) async {
+        let runsBefore = runs
+        var soundsOn = true
+        var packID: String?
         do {
-            let filter = try await current
-            let packID = filter.switchSet?.id
-            klog.notice("focus filter at launch: sounds \(filter.soundsOn ? "on" : "off", privacy: .public), set \(packID ?? "unchanged", privacy: .public)")
-            AppState.shared.catchUpWithFocusFilter(soundsOn: filter.soundsOn, packID: packID)
+            let filter = try await current()
+            soundsOn = filter.soundsOn
+            packID = filter.switchSet?.id
         } catch SetFocusFilterIntentError.notFound {
-            klog.notice("focus filter at launch: none")
-            AppState.shared.catchUpWithFocusFilter(soundsOn: true, packID: nil)
+            // Nothing to read: the default values above stand.
         } catch {
             klog.notice("focus filter at launch: couldn't tell (\(String(describing: error), privacy: .public))")
+            return
         }
+        // A Focus changed while the answer was on its way, and macOS ran
+        // the filter: that is the newer word, and this one may be stale.
+        guard runs == runsBefore else { return }
+        klog.notice("focus filter at launch: \(soundsOn && packID == nil ? "none" : "sounds \(soundsOn ? "on" : "off"), set \(packID ?? "unchanged")", privacy: .public)")
+        AppState.shared.catchUpWithFocusFilter(soundsOn: soundsOn, packID: packID)
     }
 }
 

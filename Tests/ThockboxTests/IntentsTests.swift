@@ -1,3 +1,4 @@
+import AppIntents
 import XCTest
 @testable import Thockbox
 
@@ -181,6 +182,66 @@ final class IntentsTests: XCTestCase {
         _ = try await filter.perform()
         XCTAssertTrue(state.enabled, "sounds come back when the Focus ends")
         XCTAssertEqual(state.selectedPackID, "cream", "and so does the set from before it")
+    }
+
+    private func filter(soundsOn: Bool, set: SwitchSetEntity? = nil) -> ThockBoxFocusFilter {
+        let filter = ThockBoxFocusFilter()
+        filter.soundsOn = soundsOn
+        filter.switchSet = set
+        return filter
+    }
+
+    /// As ThockBox starts it asks macOS for the filter in effect. One that
+    /// is on applies, as when logging in during a scheduled Focus.
+    func testCatchingUpAppliesTheFilterInEffect() async throws {
+        let state = AppState.shared
+        state.enabled = true
+        await ThockBoxFocusFilter.catchUp(asking: { self.filter(soundsOn: false) })
+        XCTAssertFalse(state.enabled)
+        _ = try await filter(soundsOn: true).perform()
+        XCTAssertTrue(state.enabled, "and the Focus ending puts sounds back")
+    }
+
+    /// No filter in effect, which macOS reports as default values or as
+    /// "not found": a Focus that ended while ThockBox wasn't running is
+    /// put back.
+    func testCatchingUpWithNoFilterPutsBackWhatAFocusChanged() async throws {
+        let state = AppState.shared
+        state.enabled = true
+        _ = try await filter(soundsOn: false).perform()
+        await ThockBoxFocusFilter.catchUp(asking: { throw SetFocusFilterIntentError.notFound })
+        XCTAssertTrue(state.enabled, "not found")
+
+        _ = try await filter(soundsOn: false).perform()
+        await ThockBoxFocusFilter.catchUp(asking: { self.filter(soundsOn: true) })
+        XCTAssertTrue(state.enabled, "default values")
+    }
+
+    /// When macOS can't say which filter is in effect, nothing changes: a
+    /// Focus may well be on, and its filter stays applied.
+    func testCatchingUpChangesNothingWhenMacOSCantTell() async throws {
+        let state = AppState.shared
+        state.enabled = true
+        _ = try await filter(soundsOn: false).perform()
+        await ThockBoxFocusFilter.catchUp(asking: { throw CocoaError(.featureUnsupported) })
+        XCTAssertFalse(state.enabled)
+        _ = try await filter(soundsOn: true).perform()
+        XCTAssertTrue(state.enabled)
+    }
+
+    /// A Focus that begins while macOS is still being asked runs the
+    /// filter itself. The answer to the question is older than that, and
+    /// is dropped: here it would have turned sounds back on.
+    func testAFilterRunWhileCatchingUpWins() async throws {
+        let state = AppState.shared
+        state.enabled = true
+        await ThockBoxFocusFilter.catchUp(asking: {
+            _ = try await self.filter(soundsOn: false).perform()
+            throw SetFocusFilterIntentError.notFound
+        })
+        XCTAssertFalse(state.enabled)
+        _ = try await filter(soundsOn: true).perform()
+        XCTAssertTrue(state.enabled)
     }
 
     /// What System Settings shows for a filter under a Focus.
