@@ -256,7 +256,9 @@ final class AppState: ObservableObject {
     private func setNotificationsRefused(_ refused: Bool) {
         // Only a real change is published: this also runs as the menu
         // opens, and a change then closes it again (see refreshPacks).
-        if notificationsRefused != refused { notificationsRefused = refused }
+        guard notificationsRefused != refused else { return }
+        notificationsRefused = refused
+        klog.notice("notifications refused: \(refused, privacy: .public)")
     }
     @Published var toneX: Float {
         didSet {
