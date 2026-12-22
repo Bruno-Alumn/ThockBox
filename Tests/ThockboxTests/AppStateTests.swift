@@ -229,6 +229,58 @@ final class AppStateTests: XCTestCase {
         XCTAssertNil(AppState(defaults: defaults).offUntil)
     }
 
+    /// A key release only sounds if its press did. Sounds going off with a
+    /// key down leave its release silent, and the press has to be forgotten
+    /// with it: kept, it gave that key's next release a click of its own.
+    /// ⌥-clicking the menu bar icon off and on again did that every time.
+    func testAReleaseThatIsntHeardStillEndsItsPress() {
+        let state = AppState(defaults: defaults)
+        keyDown(state, 58, [.option])
+        XCTAssertEqual(state.heldKeys, [58], "heard: its release will be too")
+        state.handle(.optionStatusItemClick)
+        XCTAssertFalse(state.enabled)
+        state.handle(.keyUp(keycode: 58))
+        XCTAssertTrue(state.heldKeys.isEmpty, "⌥ came up with sounds off")
+    }
+
+    /// The same for ⌃ and ⌘ of the on/off shortcut, whose releases are
+    /// swallowed after it turns sounds off.
+    func testSwallowedReleasesEndTheirPressToo() {
+        let state = AppState(defaults: defaults)
+        keyDown(state, 59, [.control])
+        keyDown(state, 55, [.control, .command])
+        XCTAssertEqual(state.heldKeys, [59, 55])
+        keyDown(state, Shortcut.standard.keyCode, [.control, .command])
+        XCTAssertFalse(state.enabled)
+        for code in [Shortcut.standard.keyCode, 55, 59] { state.handle(.keyUp(keycode: code)) }
+        XCTAssertTrue(state.heldKeys.isEmpty)
+    }
+
+    /// And for a key that comes up after a mute began with it down.
+    func testAReleaseWhileMutedEndsItsPressToo() {
+        let state = AppState(defaults: defaults)
+        state.muteWhenLocked = true
+        keyDown(state, 0)
+        state.setScreenLocked(true)
+        state.handle(.keyUp(keycode: 0))
+        XCTAssertTrue(state.heldKeys.isEmpty)
+    }
+
+    /// A release can go missing: a password field takes the keyboard while
+    /// the key is down. The key's next press ends the old one, also when
+    /// that press isn't heard, so its release stays silent.
+    func testAPressThatIsntHeardEndsAnEarlierOne() {
+        let state = AppState(defaults: defaults)
+        state.muteWhenLocked = true
+        keyDown(state, 36)
+        XCTAssertEqual(state.heldKeys, [36])
+        state.setScreenLocked(true)
+        state.handle(.keyDown(keycode: 36, isRepeat: true, flags: []))
+        XCTAssertEqual(state.heldKeys, [36], "a repeat is the same press")
+        keyDown(state, 36)
+        XCTAssertTrue(state.heldKeys.isEmpty)
+    }
+
     /// Turning sounds on with ⌃⌘K mustn't play releases for K, ⌃ and ⌘
     /// that had no press; the next key press ends that.
     func testShortcutReleasesDontClick() {

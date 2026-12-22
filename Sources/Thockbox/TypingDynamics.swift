@@ -34,4 +34,7 @@ struct TypingDynamics {
     mutating func release(_ keycode: UInt16) -> Float? {
         held.removeValue(forKey: keycode)
     }
+
+    /// The keys with a press on record.
+    var heldKeys: Set<UInt16> { Set(held.keys) }
 }

@@ -1040,6 +1040,9 @@ final class AppState: ObservableObject {
 
     private var loggedFirstEvent = false
 
+    /// Keys whose press was heard and whose release is still to come (for tests).
+    var heldKeys: Set<UInt16> { dynamics.heldKeys }
+
     /// Plain copies of what every key press reads. Reading a @Published
     /// value takes ~0.4 µs, and a press with its release read ten of them:
     /// more than the rest of `handle` apart from playing the sound.
@@ -1094,7 +1097,13 @@ final class AppState: ObservableObject {
                 return
             }
             if !isRepeat { suppressedKeyUps.removeAll() }
-            guard keys.enabled, !isAutomaticallyMuted, !isRepeat, audible(keycode) else { return }
+            guard keys.enabled, !isAutomaticallyMuted, !isRepeat, audible(keycode) else {
+                // A press that isn't heard has no release sound. One heard
+                // earlier may still be on record if its release never came
+                // (a password field took the keyboard while it was down).
+                if !isRepeat { _ = dynamics.release(keycode) }
+                return
+            }
             // Sound first; stats and haptics can trail it.
             let info = KeyMap.info(for: keycode)
             let velocity = dynamics.press(keycode, at: ProcessInfo.processInfo.systemUptime)
@@ -1109,9 +1118,14 @@ final class AppState: ObservableObject {
             }
             stats.record()
         case let .keyUp(keycode):
+            // The press is over whether or not its release plays. Left on
+            // record when sounds went off or muted with the key down, it
+            // gave the key's next release a click with no press before it:
+            // ⌥ coming up after an ⌥-click on the menu bar icon, each time.
+            let velocity = dynamics.release(keycode)
             if suppressedKeyUps.remove(keycode) != nil { return }
             guard keys.enabled, !isAutomaticallyMuted, audible(keycode) else { return }
-            guard let velocity = dynamics.release(keycode), keys.keyReleaseSounds else { return }
+            guard let velocity, keys.keyReleaseSounds else { return }
             let info = KeyMap.info(for: keycode)
             engine.playKey(keyClass: info.keyClass, up: true, x: info.x, velocity: velocity)
         case .mouseDown:
