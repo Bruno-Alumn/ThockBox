@@ -12,7 +12,7 @@ struct KeystrokeChart: View {
                 .foregroundStyle(Color.thockCoral)
                 .cornerRadius(3)
                 // VoiceOver reads each bar as "Monday, 1,234 keystrokes".
-                .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide)))
+                .accessibilityLabel(Self.dayName(day.date))
                 .accessibilityValue(Self.spoken(day.count))
         }
         .chartXAxis {
@@ -33,6 +33,16 @@ struct KeystrokeChart: View {
 
     static func spoken(_ count: Int) -> String {
         count == 1 ? "\(count.formatted()) keystroke" : "\(count.formatted()) keystrokes"
+    }
+
+    /// "Monday": the day a bar is for, as VoiceOver reads it. The calendar
+    /// and the language are parameters so tests can pick them.
+    static func dayName(_ day: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        var style = Date.FormatStyle.dateTime.weekday(.wide)
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        style.locale = locale
+        return day.formatted(style)
     }
 }
 
@@ -69,16 +79,20 @@ struct HourlyChart: View {
         .frame(height: 90)
     }
 
-    /// "6 AM" or "18", whichever the user's clock uses.
-    static func hourName(_ hour: Int) -> String {
-        // That hour on a day that has all 24, read where the clocks never
-        // change. Taken from today's date, the hour the clocks skip in
-        // spring got the next hour's name ("1 AM, 3 AM, 3 AM"), and where
-        // they change at midnight the first label under the chart read
-        // "1 AM".
-        var name = Date.FormatStyle.dateTime.hour()
-        name.timeZone = .gmt
-        return Date(timeIntervalSinceReferenceDate: TimeInterval(hour) * 3600).formatted(name)
+    /// "6 AM" or "18", whichever the user's clock uses. The name of that
+    /// hour on any day, so not worked out from today's date: the day the
+    /// clocks go forward has no 2 AM, and the bar for it was read as
+    /// "3 AM", like the bar after it.
+    /// `locale` is a parameter so tests can pick the region.
+    static func hourName(_ hour: Int, locale: Locale = .current) -> String {
+        // A day in a time zone whose clocks never change.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let date = calendar.date(from: DateComponents(year: 2001, month: 1, day: 1, hour: hour)) ?? Date()
+        var style = Date.FormatStyle.dateTime.hour()
+        style.timeZone = .gmt
+        style.locale = locale
+        return date.formatted(style)
     }
 
     /// The hour as VoiceOver reads a bar: "6:00 AM" or "18:00". On a

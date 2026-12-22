@@ -144,8 +144,7 @@ struct KeystrokeStats {
 
     /// The last seven days, oldest first, ending with today. Days without
     /// typing count as zero.
-    func lastWeek(now: Date = Date()) -> [Day] {
-        let calendar = Calendar.current
+    func lastWeek(now: Date = Date(), calendar: Calendar = .current) -> [Day] {
         let start = calendar.startOfDay(for: now)
         return (0..<7).reversed().compactMap { back in
             guard let date = calendar.date(byAdding: .day, value: -back, to: start) else { return nil }
@@ -216,7 +215,7 @@ final class StatsStore: ObservableObject {
     @Published private(set) var shown: KeystrokeStats
     private var stats: KeystrokeStats
     private var refreshPending = false
-    private let refreshDelay = 0.5
+    let refreshDelay: TimeInterval
     /// Counts are saved this long after typing starts or goes on, at the
     /// latest. Every `saveEvery` keys alone left up to 99 for the next quit
     /// to save, and a crash, a force quit or a power cut isn't a quit. A
@@ -225,9 +224,11 @@ final class StatsStore: ObservableObject {
     private let saveDelay: TimeInterval
     private var savePending = false
 
-    init(defaults: UserDefaults, saveDelay: TimeInterval = 10) {
+    /// The delays are parameters so tests need not wait for them.
+    init(defaults: UserDefaults, refreshDelay: TimeInterval = 0.5, saveDelay: TimeInterval = 10) {
         stats = KeystrokeStats(defaults: defaults)
         shown = stats
+        self.refreshDelay = refreshDelay
         self.saveDelay = saveDelay
     }
 
@@ -255,8 +256,9 @@ final class StatsStore: ObservableObject {
         }
     }
 
-    func rollOver() {
-        stats.rollOver()
+    /// `now` is a parameter so tests can change the day.
+    func rollOver(now: Date = Date()) {
+        stats.rollOver(now: now)
         shown = stats
     }
 

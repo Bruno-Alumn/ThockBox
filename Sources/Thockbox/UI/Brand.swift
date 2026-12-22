@@ -18,6 +18,12 @@ enum MenuBarIcon {
     /// draws it fainter in both light and dark menu bars.
     static let offDimmed = make(soundsOn: false, alpha: 0.4)
 
+    /// The icon for the menu bar: on only while keys make a sound, and
+    /// otherwise the off icon, dimmed if the user wants that.
+    static func image(playing: Bool, dimWhenOff: Bool) -> NSImage {
+        playing ? on : dimWhenOff ? offDimmed : off
+    }
+
     private static func make(soundsOn: Bool, alpha: CGFloat = 1) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
             let center = NSPoint(x: rect.midX, y: rect.midY)

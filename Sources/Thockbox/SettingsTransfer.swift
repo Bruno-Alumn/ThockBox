@@ -23,7 +23,7 @@ enum SettingsTransfer {
 
     /// Not a setting: what the switch sets the settings use are called
     /// (id to name), for `missingSets` on the Mac that imports them.
-    private static let setNamesKey = "setNames"
+    private static let setNamesEntry = "setNames"
 
     static func export(from defaults: UserDefaults, setNames: [String: String] = [:]) throws -> Data {
         var values: [String: Any] = [marker: 1]
@@ -32,7 +32,7 @@ enum SettingsTransfer {
         }
         let used = setsUsed(by: values)
         let names = setNames.filter { used.contains($0.key) }
-        if !names.isEmpty { values[setNamesKey] = names }
+        if !names.isEmpty { values[setNamesEntry] = names }
         return try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
     }
 
@@ -51,7 +51,7 @@ enum SettingsTransfer {
     static func missingSets(in data: Data, known: [String]) -> [String] {
         guard let values = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
               values[marker] != nil else { return [] }
-        let names = values[setNamesKey] as? [String: String] ?? [:]
+        let names = values[setNamesEntry] as? [String: String] ?? [:]
         return setsUsed(by: values).subtracting(known).map { names[$0] ?? $0 }.sorted()
     }
 

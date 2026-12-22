@@ -52,8 +52,13 @@ enum DockIcon {
             }
     }
 
+    /// Whether the Dock shows the graphite icon for `state` as it is now.
+    static func wantsGraphite(_ state: AppState) -> Bool {
+        state.dockIconStyle.isGraphite(soundsPlaying: state.status.isPlaying)
+    }
+
     private static func apply(_ state: AppState) {
-        let graphiteNow = state.dockIconStyle.isGraphite(soundsPlaying: state.status.isPlaying)
+        let graphiteNow = wantsGraphite(state)
         guard graphiteNow != shownGraphite, let color else { return }
         shownGraphite = graphiteNow
         NSApp.applicationIconImage = graphiteNow ? (graphite ?? color) : color
