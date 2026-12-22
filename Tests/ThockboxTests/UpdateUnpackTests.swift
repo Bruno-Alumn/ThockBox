@@ -19,6 +19,11 @@ final class UpdateUnpackTests: XCTestCase {
         try? FileManager.default.removeItem(at: work)
     }
 
+    override class func tearDown() {
+        if let shared { try? FileManager.default.removeItem(at: shared.deletingLastPathComponent()) }
+        shared = nil
+    }
+
     /// A minimal app bundle, ad-hoc signed.
     private func makeApp(id: String, version: String, in folder: URL) throws -> URL {
         let app = folder.appendingPathComponent("ThockBox.app")
@@ -40,11 +45,20 @@ final class UpdateUnpackTests: XCTestCase {
         return archive
     }
 
-    /// A disk image holding `app`, like the one a release ships.
-    private func diskImage(of app: URL) throws -> URL {
-        let dmg = work.appendingPathComponent("update.dmg")
+    private static var shared: URL?
+
+    /// A disk image like the one a release ships, holding version 1.2.0 of
+    /// the app running these tests. Made once for all of them: making one
+    /// takes seconds (hdiutil mounts a scratch image to fill it), which was
+    /// most of the time these tests took, and they only read it.
+    private func diskImage() throws -> URL {
+        if let shared = Self.shared { return shared }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("UnpackTests-image-\(UUID().uuidString)")
+        let app = try makeApp(id: ownID, version: "1.2.0", in: folder.appendingPathComponent("stage"))
+        let dmg = folder.appendingPathComponent("update.dmg")
         try Updater.run("/usr/bin/hdiutil", ["create", "-volname", "ThockBox", "-srcfolder", app.deletingLastPathComponent().path,
                                             "-fs", "HFS+", "-format", "UDZO", "-ov", "-quiet", dmg.path])
+        Self.shared = dmg
         return dmg
     }
 
@@ -78,8 +92,7 @@ final class UpdateUnpackTests: XCTestCase {
     }
 
     func testAcceptsOurSignedAppFromADiskImage() throws {
-        let app = try makeApp(id: ownID, version: "1.2.0", in: try stage())
-        XCTAssertEqual(try unpack(diskImage(of: app)).lastPathComponent, "ThockBox.app")
+        XCTAssertEqual(try unpack(diskImage()).lastPathComponent, "ThockBox.app")
     }
 
     /// If hdiutil can't mount it (macOS 27 deprecates `hdiutil attach`),
@@ -87,9 +100,8 @@ final class UpdateUnpackTests: XCTestCase {
     func testMountsWithDiskutilWhenHdiutilFails() throws {
         try XCTSkipUnless((try? Updater.output("/usr/sbin/diskutil", ["image", "attach", "--help"])) != nil,
                           "diskutil image needs a newer macOS")
-        let app = try makeApp(id: ownID, version: "1.2.0", in: try stage())
         let failing = (tool: "/usr/bin/false", arguments: [String]())
-        let mount = try Updater.attach(diskImage(of: app), using: [failing, Updater.attachCommands[1]])
+        let mount = try Updater.attach(diskImage(), using: [failing, Updater.attachCommands[1]])
         defer { Updater.detach(mount) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: mount.appendingPathComponent("ThockBox.app").path))
     }
@@ -97,8 +109,7 @@ final class UpdateUnpackTests: XCTestCase {
     /// The same for unmounting: macOS 27 deprecates `hdiutil detach` too,
     /// and a disk image left mounted would show up as a second ThockBox.
     func testUnmountsWithDiskutilWhenHdiutilFails() throws {
-        let app = try makeApp(id: ownID, version: "1.2.0", in: try stage())
-        let mount = try Updater.attach(diskImage(of: app))
+        let mount = try Updater.attach(diskImage())
         // The volume, not what's at its path: once this one is unmounted,
         // macOS gives "/Volumes/ThockBox" to the next disk image of that
         // name, and the tests in another checkout mount theirs at any moment.
@@ -113,8 +124,7 @@ final class UpdateUnpackTests: XCTestCase {
     /// a read-only copy). It says to move it, before anything is downloaded;
     /// it used to say "The update couldn't be installed." at every try.
     func testAnAppOnAReadOnlyVolumeSaysToMoveIt() throws {
-        let app = try makeApp(id: ownID, version: "1.2.0", in: try stage())
-        let mount = try Updater.attach(diskImage(of: app))
+        let mount = try Updater.attach(diskImage())
         defer { Updater.detach(mount) }
         XCTAssertThrowsError(try Updater.scratchFolder(for: mount.appendingPathComponent("ThockBox.app"))) { error in
             XCTAssertEqual((error as? UpdateError)?.message, "ThockBox can't be updated where it is. "
