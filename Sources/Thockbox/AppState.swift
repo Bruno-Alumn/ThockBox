@@ -561,16 +561,31 @@ final class AppState: ObservableObject {
     @Published var quietEnd: Int {
         didSet { defaults.set(quietEnd, forKey: "quietEnd"); updateQuietTimer() }
     }
-    private var quietTimer: Timer?
+    /// Checks again when quiet hours next start or end. Readable so tests
+    /// can see when that is.
+    private(set) var quietTimer: Timer?
 
     static func isQuiet(minute: Int, start: Int, end: Int) -> Bool {
         if start == end { return false }
         return start < end ? (minute >= start && minute < end) : (minute >= start || minute < end)
     }
 
-    static func minuteOfDay(_ date: Date) -> Int {
-        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+    /// `calendar` is a parameter so tests can pick the time zone.
+    static func minuteOfDay(_ date: Date, calendar: Calendar = .current) -> Int {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
         return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+    }
+
+    /// When quiet hours next start or end after `now`, whichever comes
+    /// first; nil when they never do (the two times are the same). A time
+    /// the clock skips counts as the next one that exists. Apart from the
+    /// timer, and with the calendar a parameter, so tests can ask.
+    static func nextQuietChange(after now: Date, start: Int, end: Int, calendar: Calendar = .current) -> Date? {
+        guard start != end else { return nil }
+        return [start, end].compactMap { minute in
+            calendar.nextDate(after: now, matching: DateComponents(hour: minute / 60, minute: minute % 60),
+                              matchingPolicy: .nextTime)
+        }.min()
     }
 
     /// Re-checks at the next start or end, so the mute begins and ends on time.
@@ -578,13 +593,7 @@ final class AppState: ObservableObject {
         quietTimer?.invalidate()
         quietTimer = nil
         updateAutomaticMute(now: now)
-        guard quietHours, quietStart != quietEnd else { return }
-        let calendar = Calendar.current
-        let next = [quietStart, quietEnd].compactMap { minute in
-            calendar.nextDate(after: now, matching: DateComponents(hour: minute / 60, minute: minute % 60),
-                              matchingPolicy: .nextTime)
-        }.min()
-        guard let next else { return }
+        guard quietHours, let next = Self.nextQuietChange(after: now, start: quietStart, end: quietEnd) else { return }
         let timer = Timer(fire: next.addingTimeInterval(1), interval: 0, repeats: false) { [weak self] _ in
             self?.updateQuietTimer()
         }
