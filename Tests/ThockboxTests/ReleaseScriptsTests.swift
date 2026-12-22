@@ -677,7 +677,14 @@ final class ReleaseScriptsTests: XCTestCase {
     private static func makeDiskImages() throws -> [String: DiskImage] {
         if let diskImages { return diskImages }
         var tools = ["hdiutil"]
-        if (try? Updater.output("/usr/sbin/diskutil", ["image", "create", "from", "--help"])) != nil { tools.append("diskutil") }
+        // By what its help offers, not by the help being there: macOS 15
+        // has `diskutil image create from`, but without what make_dmg.sh
+        // asks of it (a folder as the source, a volume name, UDZO), and
+        // refuses those as a wrong way to call it.
+        if let help = try? Updater.output("/usr/sbin/diskutil", ["image", "create", "from", "--help"]),
+           ["--volumeName", "UDZO", "folder"].allSatisfy(String(decoding: help, as: UTF8.self).contains) {
+            tools.append("diskutil")
+        }
         var running: [(tool: String, root: URL, file: URL, process: Process)] = []
         for tool in tools {
             let root = try sharedFolder().appendingPathComponent("image-\(tool)")

@@ -337,10 +337,13 @@ final class UpdateUnpackTests: XCTestCase {
     /// that comes with macOS. Apple signs those itself and not as a
     /// developer team, so like a self-signed build it has none.
     func testASignersCertificateIsRead() throws {
-        let signer = try XCTUnwrap(Updater.signer(of: URL(fileURLWithPath: "/usr/bin/codesign")))
+        let tool = URL(fileURLWithPath: "/usr/bin/codesign")
+        let signer = try XCTUnwrap(Updater.signer(of: tool))
         XCTAssertFalse(signer.certificate.isEmpty)
         XCTAssertNil(signer.team)
-        XCTAssertEqual(Updater.signer(of: URL(fileURLWithPath: "/usr/bin/ditto"))?.certificate, signer.certificate)
+        // The same each time it's read. (Not the same as another tool's:
+        // on macOS 15 Apple signs its tools with more than one certificate.)
+        XCTAssertEqual(Updater.signer(of: tool), signer)
         XCTAssertTrue(Updater.keepsGrant(signedByUs: true, running: signer, download: signer))
     }
 
