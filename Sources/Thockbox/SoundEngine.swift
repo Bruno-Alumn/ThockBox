@@ -317,9 +317,6 @@ final class SoundEngine {
         engine.outputNode.presentationLatency
     }
 
-    /// After any engine stop→start cycle, player nodes report a stale
-    /// `isPlaying == true` and `play()` alone is a no-op — they render
-    /// silence forever. A stop()+play() per node fully revives them.
     private func configureSpatial() {
         let running = engine.isRunning
         engine.stop()
@@ -381,6 +378,9 @@ final class SoundEngine {
         return out
     }
 
+    /// After any engine stop→start cycle, player nodes report a stale
+    /// `isPlaying == true` and `play()` alone is a no-op — they render
+    /// silence forever. A stop()+play() per node fully revives them.
     private func reviveVoices() {
         for v in spatialVoices + voices {
             v.player.stop()
@@ -470,20 +470,24 @@ final class SoundEngine {
         return min(targetLevel / median, ceiling)
     }
 
-    /// RMS of the loudest 10 ms of the first channel: the click itself,
-    /// regardless of how much quiet surrounds it.
+    /// RMS of the loudest 10 ms of the louder channel: the click itself,
+    /// regardless of how much quiet surrounds it. Every channel is looked
+    /// at: a recording with its sound on the right only read as silent
+    /// from the left, and its set wasn't leveled at all.
     static func loudestLevel(_ buf: AVAudioPCMBuffer) -> Float {
-        guard let data = buf.floatChannelData?[0] else { return 0 }
+        guard let data = buf.floatChannelData else { return 0 }
         let frames = Int(buf.frameLength)
         let window = max(1, Int(buf.format.sampleRate * 0.01))
         guard frames >= window else { return 0 }
         var best: Float = 0
-        var start = 0
-        while start + window <= frames {
-            var rms: Float = 0
-            vDSP_rmsqv(data + start, 1, &rms, vDSP_Length(window))
-            best = max(best, rms)
-            start += window / 2
+        for ch in 0..<Int(buf.format.channelCount) {
+            var start = 0
+            while start + window <= frames {
+                var rms: Float = 0
+                vDSP_rmsqv(data[ch] + start, 1, &rms, vDSP_Length(window))
+                best = max(best, rms)
+                start += window / 2
+            }
         }
         return best
     }
@@ -507,14 +511,33 @@ final class SoundEngine {
         }
     }
 
-    private static func decode(url: URL, to format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    /// Reads a recording as `format`, or nil if it's empty or isn't audio.
+    ///
+    /// Only the start is read, as long as a key's sound can be. A set made
+    /// by hand can list any file, and sets load on the main thread at every
+    /// launch: a ten-minute recording was read whole (230 MB once decoded),
+    /// and a file with more frames than a buffer's 32-bit count crashed.
+    static func decode(url: URL, to format: AVAudioFormat) -> AVAudioPCMBuffer? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
-        let srcFormat = file.processingFormat
-        let capacity = AVAudioFrameCount(file.length)
-        guard capacity > 0,
-              let src = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: capacity),
+        var srcFormat = file.processingFormat
+        let longest = UserPacks.longestSound * srcFormat.sampleRate
+        guard file.length > 0, longest >= 1, longest < Double(AVAudioFrameCount.max) else { return nil }
+        if Double(file.length) > longest {
+            klog.notice("\(url.path, privacy: .public) is longer than \(Int(UserPacks.longestSound), privacy: .public) s; only its start is used")
+        }
+        let capacity = AVAudioFrameCount(min(Double(file.length), longest))
+        guard var src = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: capacity),
               (try? file.read(into: src)) != nil else { return nil }
         if srcFormat == format { return src }
+        // The converter turns more than two channels (a field recorder's
+        // four, a 5.1 export) into silence without reporting an error, so
+        // those are mixed to one channel first.
+        if srcFormat.channelCount > 2 {
+            guard let oneChannel = AVAudioFormat(standardFormatWithSampleRate: srcFormat.sampleRate, channels: 1),
+                  let mixed = mono(src, format: oneChannel) else { return nil }
+            src = mixed
+            srcFormat = oneChannel
+        }
         guard let converter = AVAudioConverter(from: srcFormat, to: format) else { return nil }
         let ratio = format.sampleRate / srcFormat.sampleRate
         let outCapacity = AVAudioFrameCount((Double(src.frameLength) * ratio).rounded(.up)) + 64
@@ -636,10 +659,7 @@ final class SoundEngine {
     /// `velocity` (0...1) scales the gain; see TypingDynamics.
     func playKey(keyClass: KeyClass, up: Bool, x: Float, velocity: Float = 1) -> Bool {
         guard let pack = currentPack else { return false }
-        let candidates = pack.samples(for: keyClass, up: up)
-        guard !candidates.isEmpty,
-              let rel = candidates.randomElement(),
-              let buffer = buffers["\(pack.id)/\(rel)"] else {
+        guard let buffer = Self.sample(from: pack.samples(for: keyClass, up: up), packID: pack.id, in: buffers) else {
             if !up {
                 klog.error("no sample for \(keyClass.rawValue, privacy: .public) in pack \(pack.id, privacy: .public)")
             }
@@ -661,8 +681,17 @@ final class SoundEngine {
         return true
     }
 
-    /// The next voice in turn that isn't sounding. Only when every voice is
-    /// busy (e.g. under a long ding) does the next one in turn get cut off.
+    /// One of `candidates`' decoded sounds, at random. A file that's gone or
+    /// didn't decode (a recording deleted from a set's folder, say) is
+    /// passed over for another on the list: picked blindly, it made its key
+    /// stay silent every few presses.
+    static func sample(from candidates: [String], packID: String,
+                       in buffers: [String: AVAudioPCMBuffer]) -> AVAudioPCMBuffer? {
+        guard let rel = candidates.randomElement() else { return nil }
+        if let buffer = buffers["\(packID)/\(rel)"] { return buffer }
+        return candidates.shuffled().lazy.compactMap { buffers["\(packID)/\($0)"] }.first
+    }
+
     /// Voices still rendering a sound (for tests: they must free up again).
     var busyVoiceCount: Int { (voices + spatialVoices).filter(\.isSounding).count }
 
@@ -677,6 +706,8 @@ final class SoundEngine {
     /// engine, the way a device does when it changes mode.
     var outputUnit: AudioUnit? { engine.outputNode.audioUnit }
 
+    /// The next voice in turn that isn't sounding. Only when every voice is
+    /// busy (e.g. under a long ding) does the next one in turn get cut off.
     static func voiceIndex(next: Int, count: Int, isBusy: (Int) -> Bool) -> Int {
         (0..<count).lazy.map { (next + $0) % count }.first { !isBusy($0) } ?? next
     }
