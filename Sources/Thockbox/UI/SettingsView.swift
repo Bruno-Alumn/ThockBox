@@ -127,6 +127,7 @@ private struct SoundPage: View {
                     formFooter("Back on at \(until.formatted(date: .omitted, time: .shortened)).")
                 } else {
                     formFooter("Shortcut: \(state.toggleShortcut.display)")
+                        .accessibilityLabel("Shortcut: \(state.toggleShortcut.spoken)")
                 }
             }
 
@@ -323,6 +324,7 @@ private struct KeysPage: View {
                 Toggle("Modifier keys (⌃ ⌥ ⇧ ⌘)", isOn: Binding(
                     get: { !state.muteModifiers },
                     set: { state.muteModifiers = !$0 }))
+                    .accessibilityLabel("Modifier keys: Control, Option, Shift, Command")
                 Toggle("Function keys", isOn: $state.functionKeysAudible)
                 Toggle("Key releases", isOn: $state.keyReleaseSounds)
                 Toggle(isOn: $state.generatedKeySounds) {
