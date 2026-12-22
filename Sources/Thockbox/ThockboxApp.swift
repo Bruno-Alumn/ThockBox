@@ -34,8 +34,8 @@ private struct MenuBarLabel: View {
     let stats: StatsStore
 
     var body: some View {
-        let icon = Image(nsImage: state.status.isPlaying ? MenuBarIcon.on
-                         : state.dimIconWhenOff ? MenuBarIcon.offDimmed : MenuBarIcon.off)
+        let icon = Image(nsImage: MenuBarIcon.image(playing: state.status.isPlaying,
+                                                    dimWhenOff: state.dimIconWhenOff))
         if state.showKeystrokesInMenuBar || state.showSpeedInMenuBar {
             KeystrokeLabel(stats: stats, icon: icon,
                            count: state.showKeystrokesInMenuBar, speed: state.showSpeedInMenuBar)
