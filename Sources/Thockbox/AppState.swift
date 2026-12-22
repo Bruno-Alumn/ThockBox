@@ -108,6 +108,20 @@ final class AppState: ObservableObject {
         beforeFocus = before
     }
 
+    /// The Focus filter macOS says is in effect as ThockBox starts, with
+    /// default values when none is. A Focus that began or ended while
+    /// ThockBox wasn't running told nobody: sounds stayed on through a
+    /// Focus that turns them off, or stayed off after one had ended, and
+    /// what was saved from before it was put back at the end of some later
+    /// Focus. A filter already applied before ThockBox quit is left as it
+    /// is, so starting again doesn't undo what was changed by hand since.
+    func catchUpWithFocusFilter(soundsOn: Bool, packID: String?, now: Date = Date()) {
+        let filters = !soundsOn || packID != nil
+        if filters, let before = beforeFocus, before.turnedOff == !soundsOn,
+           packID == nil || packID == before.pickedPackID { return }
+        applyFocusFilter(soundsOn: soundsOn, packID: packID, now: now)
+    }
+
     /// On or off as it was before a Focus turned sounds off. A timed off
     /// from before it carries on if there's time left, and is over if not.
     private func restoreOnOff(_ before: FocusBefore, now: Date) {
@@ -905,6 +919,8 @@ final class AppState: ObservableObject {
             self?.placeMonitor?.refresh()
         }
         klog.notice("startup: trusted=\(self.accessibilityTrusted, privacy: .public) packs=\(self.packs.count, privacy: .public) device=\(self.outputDeviceUID ?? "default", privacy: .public)")
+        // A Focus may have begun or ended while ThockBox wasn't running.
+        Task { await ThockBoxFocusFilter.catchUp() }
 
         // Monitors registered without Accessibility access don't recover
         // in-process. Watch both directions so a revoked then restored grant

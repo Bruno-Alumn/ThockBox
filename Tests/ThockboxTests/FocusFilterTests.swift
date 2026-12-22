@@ -101,4 +101,75 @@ final class FocusFilterTests: XCTestCase {
         state.applyFocusFilter(soundsOn: true, packID: nil)
         XCTAssertEqual(state.selectedPackID, "cream")
     }
+
+    // MARK: Catching up when ThockBox starts
+
+    /// A Focus that turns sounds off ended while ThockBox wasn't running:
+    /// nobody was told, so sounds stayed off. Starting with no filter in
+    /// effect turns them back on, and leaves nothing to put back later.
+    func testAFocusThatEndedWhileNotRunningIsPutBackAtLaunch() {
+        makeState().applyFocusFilter(soundsOn: false, packID: nil)
+        let relaunched = makeState()
+        XCTAssertFalse(relaunched.enabled, "as the Focus left it")
+        relaunched.catchUpWithFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertTrue(relaunched.enabled)
+
+        // What was saved from before that Focus is gone: turning sounds off
+        // by hand now isn't undone by the end of a later Focus's set.
+        relaunched.enabled = false
+        relaunched.applyFocusFilter(soundsOn: true, packID: "holy-panda")
+        relaunched.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertFalse(relaunched.enabled)
+        XCTAssertEqual(relaunched.selectedPackID, "cream")
+    }
+
+    /// ThockBox started while a Focus is already on (logging in during a
+    /// scheduled Focus): its filter applies from the start, and the Focus
+    /// ending puts things back as usual.
+    func testAFocusAlreadyOnAtLaunchApplies() {
+        let state = makeState()
+        state.catchUpWithFocusFilter(soundsOn: false, packID: "holy-panda")
+        XCTAssertFalse(state.enabled)
+        XCTAssertEqual(state.selectedPackID, "holy-panda")
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertTrue(state.enabled)
+        XCTAssertEqual(state.selectedPackID, "cream")
+    }
+
+    /// Restarting during a Focus whose filter was already applied (an
+    /// update, say) doesn't apply it a second time: sounds turned on by
+    /// hand during the Focus stay on, and so does a set chosen by hand.
+    func testAFilterAlreadyAppliedIsLeftAloneAtLaunch() {
+        let state = makeState()
+        state.applyFocusFilter(soundsOn: false, packID: "holy-panda")
+        state.enabled = true
+        state.selectedPackID = "oreo"
+        let relaunched = makeState()
+        relaunched.catchUpWithFocusFilter(soundsOn: false, packID: "holy-panda")
+        XCTAssertTrue(relaunched.enabled)
+        XCTAssertEqual(relaunched.selectedPackID, "oreo")
+    }
+
+    /// One Focus ended and another began while ThockBox wasn't running:
+    /// the new one's filter applies, and what's put back at its end is
+    /// still from before the first.
+    func testAnotherFocusAtLaunchTakesOverFromTheLast() {
+        makeState().applyFocusFilter(soundsOn: true, packID: "holy-panda")
+        let relaunched = makeState()
+        relaunched.catchUpWithFocusFilter(soundsOn: false, packID: nil)
+        XCTAssertFalse(relaunched.enabled)
+        relaunched.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertTrue(relaunched.enabled)
+        XCTAssertEqual(relaunched.selectedPackID, "cream")
+    }
+
+    /// With no Focus before or now, starting changes nothing.
+    func testNoFocusAtLaunchChangesNothing() {
+        let state = makeState()
+        state.enabled = false
+        state.selectedPackID = "oreo"
+        state.catchUpWithFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertFalse(state.enabled)
+        XCTAssertEqual(state.selectedPackID, "oreo")
+    }
 }

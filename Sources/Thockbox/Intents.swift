@@ -168,6 +168,28 @@ struct ThockBoxFocusFilter: SetFocusFilterIntent {
     }
 }
 
+extension ThockBoxFocusFilter {
+    /// Asks macOS which filter is in effect now, as ThockBox starts: it
+    /// only runs the filter when a Focus changes, and only if ThockBox is
+    /// running then. With no Focus on, or one without a ThockBox filter,
+    /// the answer is default values or "not found"; both mean none. Any
+    /// other failure says nothing either way, and changes nothing.
+    @MainActor
+    static func catchUp() async {
+        do {
+            let filter = try await current
+            let packID = filter.switchSet?.id
+            klog.notice("focus filter at launch: sounds \(filter.soundsOn ? "on" : "off", privacy: .public), set \(packID ?? "unchanged", privacy: .public)")
+            AppState.shared.catchUpWithFocusFilter(soundsOn: filter.soundsOn, packID: packID)
+        } catch SetFocusFilterIntentError.notFound {
+            klog.notice("focus filter at launch: none")
+            AppState.shared.catchUpWithFocusFilter(soundsOn: true, packID: nil)
+        } catch {
+            klog.notice("focus filter at launch: couldn't tell (\(String(describing: error), privacy: .public))")
+        }
+    }
+}
+
 /// A switch set, as Shortcuts lists and picks it.
 struct SwitchSetEntity: AppEntity {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Switch Set"
