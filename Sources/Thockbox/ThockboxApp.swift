@@ -77,6 +77,9 @@ enum MenuBarText {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Read first: what started this copy can only be told while it
+        // finishes launching.
+        let launch = Launch.current(opensAtLogin: UserDefaults.standard.bool(forKey: "launchAtLogin"))
         AppState.shared.startUp()
         // After startUp, which adds the key listener's own mouse monitor:
         // the monitor added last is asked first, and this one has to keep
@@ -98,7 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainWindow.shared.show(askingForAccess: true)
         } else if let notes {
             WhatsNewWindow.shared.show(notes)
+        } else if Launch.opensSettings(iconShown: AppState.shared.showMenuBarIcon, launch: launch) {
+            // No menu bar icon to start in: see Launch.opensSettings.
+            MainWindow.shared.show()
         }
+        klog.notice("launch: \(String(describing: launch), privacy: .public), menu bar icon \(AppState.shared.showMenuBarIcon ? "shown" : "hidden", privacy: .public), Settings \(MainWindow.shared.isOpen ? "open" : "closed", privacy: .public)")
     }
 
     /// Opening ThockBox again (Finder, Launchpad, Spotlight, Dock) while it's
