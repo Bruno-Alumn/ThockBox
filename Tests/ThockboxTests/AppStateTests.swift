@@ -25,6 +25,22 @@ final class AppStateTests: XCTestCase {
         return defaults.integer(forKey: "statsToday")
     }
 
+    /// Loads the bundled sets from the checkout, and none of this Mac's own.
+    /// `reloadPacks()` looks in the folder the tests were launched from and
+    /// in Application Support: started from anywhere but the package root it
+    /// finds no sets, and a set the user added there joins the bundled ones.
+    private func loadBundledSets(_ state: AppState, file: StaticString = #filePath, line: UInt = #line) throws {
+        let sounds = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/Sounds")
+        let nothingAdded = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ThockboxTests-no-sets-\(UUID().uuidString)")
+        state.reloadPacks(bundled: sounds, added: nothingAdded)
+        // Two, or the tests that use this have nothing to switch between.
+        _ = try XCTUnwrap(state.packs.count >= 2 ? state.packs : nil,
+                          "needs two bundled sets, found \(state.packs.map(\.id))", file: file, line: line)
+    }
+
     func testFirstLaunchDefaults() {
         let state = AppState(defaults: defaults)
         XCTAssertTrue(state.enabled)
@@ -58,11 +74,10 @@ final class AppStateTests: XCTestCase {
 
     /// An app with its own set plays it while in front; others play the
     /// selected set, and the choice is saved.
-    func testAppSetsFollowTheFrontApp() {
+    func testAppSetsFollowTheFrontApp() throws {
         let state = AppState(defaults: defaults)
-        state.reloadPacks()
+        try loadBundledSets(state)
         let sets = state.packs.map(\.id)
-        guard sets.count >= 2 else { return XCTFail("needs two bundled sets, found \(sets)") }
         state.selectedPackID = sets[0]
         state.appPacks = ["com.apple.Terminal": sets[1]]
         state.setFrontApp(id: "com.apple.Terminal", name: "Terminal")
@@ -73,19 +88,19 @@ final class AppStateTests: XCTestCase {
     }
 
     /// A set that's gone (removed in Finder) falls back to the selected one.
-    func testAMissingAppSetFallsBack() {
+    func testAMissingAppSetFallsBack() throws {
         let state = AppState(defaults: defaults)
-        state.reloadPacks()
+        try loadBundledSets(state)
         state.appPacks = ["com.apple.Terminal": "no-such-set"]
         state.setFrontApp(id: "com.apple.Terminal", name: "Terminal")
         XCTAssertEqual(state.playingPack?.id, state.currentPack?.id)
     }
 
     /// The next-set shortcut steps through the sets in order and wraps.
-    func testNextSetWrapsAround() {
+    func testNextSetWrapsAround() throws {
         let state = AppState(defaults: defaults)
         state.postsNotifications = false
-        state.reloadPacks()
+        try loadBundledSets(state)
         let sets = state.packs.map(\.id)
         state.selectedPackID = sets[sets.count - 2]
         state.switchToNextSet()
@@ -96,10 +111,10 @@ final class AppStateTests: XCTestCase {
 
     /// With a set each day, the first check on a new day moves to the next
     /// set; more checks that day, or the option off, change nothing.
-    func testANewSetEachDay() {
+    func testANewSetEachDay() throws {
         let state = AppState(defaults: defaults)
         state.postsNotifications = false
-        state.reloadPacks()
+        try loadBundledSets(state)
         let sets = state.packs.map(\.id)
         state.selectedPackID = sets[0]
         // Noon, so an hour later is still the same day whenever this runs.
@@ -516,6 +531,9 @@ final class AutoMuteTests: XCTestCase {
     /// With two reasons at once (say a call during a calendar event), Play Anyway on each one plays, rather than swapping them.
     func testPlayAnywayTwiceClearsTwoReasons() {
         let state = AppState(defaults: defaults)
+        // Or turning the setting on asks macOS for the calendars, which
+        // prompts on a Mac that hasn't answered yet.
+        state.readsCalendars = false
         state.muteWhenLocked = true
         state.muteDuringMeetings = true
         state.setScreenLocked(true)
@@ -687,7 +705,6 @@ final class AutoMuteTests: XCTestCase {
     /// Quiet while the screen is shared or recorded, only with the setting
     /// on, and back once sharing stops.
     func testMutesWhileTheScreenIsShared() {
-        let defaults = UserDefaults(suiteName: "AutoMute.sharing.\(UUID().uuidString)")!
         let state = AppState(defaults: defaults)
         state.setAccessibilityTrusted(true)
         state.isScreenCaptured = { false }
@@ -705,7 +722,6 @@ final class AutoMuteTests: XCTestCase {
     /// a screenshot tool) mutes right away. This used to depend on whether
     /// the Mac was being captured while the tests ran.
     func testTurningSharingMuteOnDuringACaptureMutes() {
-        let defaults = UserDefaults(suiteName: "AutoMute.sharing.\(UUID().uuidString)")!
         let state = AppState(defaults: defaults)
         state.isScreenCaptured = { true }
         state.setScreenShared(true)
