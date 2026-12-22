@@ -90,7 +90,7 @@ struct WhatsNew: Equatable {
         return false
     }
 
-    private static var bundledChangelog: String? {
+    static var bundledChangelog: String? {
         Bundle.main.url(forResource: "CHANGELOG", withExtension: "md")
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
     }
@@ -109,13 +109,16 @@ struct WhatsNew: Equatable {
 
     /// Records this launch's version; returns the notes to show, if this
     /// launch is the first after an update and the notes cover it.
-    static func afterLaunch(defaults: UserDefaults = .standard, usedBefore: Bool) -> WhatsNew? {
-        guard let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        else { return nil }
+    /// The version and the changelog are parameters so tests can give
+    /// their own: the test runner has neither.
+    static func afterLaunch(defaults: UserDefaults = .standard, usedBefore: Bool,
+                            version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                            changelog: String? = bundledChangelog) -> WhatsNew? {
+        guard let current = version else { return nil }
         let last = defaults.string(forKey: lastVersionKey)
         defaults.set(current, forKey: lastVersionKey)
         guard isUpdate(lastVersion: last, current: current, usedBefore: usedBefore) else { return nil }
-        return bundledChangelog.flatMap { since(changelog: $0, after: last, upTo: current) }
+        return changelog.flatMap { since(changelog: $0, after: last, upTo: current) }
     }
 }
 
