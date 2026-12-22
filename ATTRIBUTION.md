@@ -21,8 +21,8 @@ use the closest-sounding MIT-licensed sets: Alpaca (deep smooth linear) and
 Topre (dampened thock). PRs with clean recordings of the real switches are
 welcome.
 
-The catalog is fully reproducible: `make sounds` re-downloads and rebuilds
-everything from the upstream repos.
+The catalog is reproducible: `make sounds` rebuilds it from the upstream
+repos. Files it has already downloaded are kept, not fetched again.
 
 Do **not** add sound packs from mechvibes.com community uploads, YouTube rips,
 or other unlicensed sources.
