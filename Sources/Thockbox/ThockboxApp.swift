@@ -9,6 +9,9 @@ struct ThockboxApp: App {
         if CommandLine.arguments.contains("--test-audio") {
             AudioSmokeTest.run()
         }
+        // First of all, before the settings are read: a second copy quits
+        // here and leaves them to the one already running.
+        OtherCopy.giveWayIfRunning()
     }
 
     var body: some Scene {
@@ -77,7 +80,13 @@ enum MenuBarText {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Read first: what started this copy can only be told while it
+        // finishes launching.
+        let launch = Launch.current(opensAtLogin: UserDefaults.standard.bool(forKey: "launchAtLogin"))
         AppState.shared.startUp()
+        // After startUp, which adds the key listener's own mouse monitor:
+        // the monitor added last is asked first, and this one has to keep
+        // a click on the icon from that one (see IconClick).
         IconClick.install(state: AppState.shared)
         DockIcon.install(state: AppState.shared)
         Updater.shared.startUp()
@@ -90,18 +99,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let notes = WhatsNew.afterLaunch(usedBefore: !isNew)
         if isNew {
             WelcomeWindow.shared.show(askingForAccess: true)
-        } else if defaults.bool(forKey: "showSettingsAfterUpdate") {
-            defaults.set(false, forKey: "showSettingsAfterUpdate")
-            MainWindow.shared.show()
+        } else if defaults.bool(forKey: MainWindow.needsAccessAgainKey) {
+            defaults.set(false, forKey: MainWindow.needsAccessAgainKey)
+            MainWindow.shared.show(askingForAccess: true)
         } else if let notes {
             WhatsNewWindow.shared.show(notes)
+        } else if Launch.opensSettings(iconShown: AppState.shared.showMenuBarIcon, launch: launch) {
+            // No menu bar icon to start in: see Launch.opensSettings.
+            MainWindow.shared.show()
         }
+        klog.notice("launch: \(String(describing: launch), privacy: .public), menu bar icon \(AppState.shared.showMenuBarIcon ? "shown" : "hidden", privacy: .public), Settings \(MainWindow.shared.isOpen ? "open" : "closed", privacy: .public)")
     }
 
     /// Opening ThockBox again (Finder, Launchpad, Spotlight, Dock) while it's
-    /// running brings up the settings window.
+    /// running brings up the settings window, unless another of its windows
+    /// is up: then it just comes forward.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        MainWindow.shared.show()
+        let showsSettings = MainWindow.reopenOpensSettings
+        klog.notice("opened again: \(showsSettings ? "showing Settings" : "a window is already up", privacy: .public)")
+        if showsSettings {
+            MainWindow.shared.show()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
         return true
     }
 

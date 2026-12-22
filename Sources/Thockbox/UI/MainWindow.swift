@@ -15,14 +15,44 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private var titleUpdates: AnyCancellable?
     let navigation = SettingsNavigation()
 
-    /// Brings up the window, on `page` if given.
-    func show(_ page: SettingsPage? = nil) {
+    /// Whether Settings has been opened and not closed since. Minimized
+    /// counts as open.
+    private(set) var isOpen = false
+
+    /// Brings up the window, on `page` if given. `askingForAccess` when it
+    /// opens because this build needs Accessibility access again: macOS's
+    /// prompt follows the window.
+    func show(_ page: SettingsPage? = nil, askingForAccess: Bool = false) {
         let window = self.window ?? makeWindow()
         self.window = window
+        isOpen = true
         if let page { navigation.page = page }
         NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if askingForAccess { Self.askForAccessOverWindow() }
+    }
+
+    /// Set by the updater when the new build can't keep its Accessibility
+    /// grant: the next launch opens Settings, which says why.
+    nonisolated static let needsAccessAgainKey = "showSettingsAfterUpdate"
+
+    /// Whether a window that opens at launch asks for Accessibility access
+    /// once it's up, so startup mustn't ask before it: the welcome window
+    /// on a new install, Settings after an update that lost the grant.
+    nonisolated static func launchWindowAsksForAccess(defaults: UserDefaults) -> Bool {
+        WelcomeWindow.isNeeded(defaults: defaults) || defaults.bool(forKey: needsAccessAgainKey)
+    }
+
+    /// macOS's Accessibility prompt, after a window of ours is up: asked
+    /// any earlier, the window opens over it and hides its buttons. The
+    /// prompt only comes forward once ThockBox steps back from the front.
+    static func askForAccessOverWindow() {
+        guard !Permissions.isTrusted else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            _ = Permissions.requestIfNeeded()
+            NSApp.deactivate()
+        }
     }
 
     private func makeWindow() -> NSWindow {
@@ -56,6 +86,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        isOpen = false
         Self.backToMenuBar(closing: notification.object as? NSWindow)
     }
 
@@ -74,14 +105,48 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     /// Hides the Dock icon and app menu again, unless another ThockBox
-    /// window (Settings or the welcome window) is still open. A minimized
-    /// window is still open, though it doesn't count as visible: without
-    /// the Dock icon there'd be nowhere to bring it back from.
+    /// window (Settings or the welcome window) is still open.
     static func backToMenuBar(closing: NSWindow?) {
-        let othersOpen = NSApp.windows.contains {
-            $0 !== closing && ($0.isVisible || $0.isMiniaturized) && $0.styleMask.contains(.titled)
+        if !keepsDockIcon(shared.windows(except: closing)) { NSApp.setActivationPolicy(.accessory) }
+    }
+
+    /// One of the app's windows, as far as its Dock icon goes.
+    struct Shown: Equatable {
+        var visible: Bool
+        var minimized = false
+        /// Has a title bar: Settings, Welcome, What's New, an alert, a file
+        /// panel. The menu bar item sits in a window of its own without one.
+        var titled = true
+    }
+
+    private func windows(except closing: NSWindow?) -> [Shown] {
+        NSApp.windows.filter { $0 !== closing }.map {
+            // Settings closed while it was minimized (from its Dock tile)
+            // is closed, whatever the window still says of itself.
+            Shown(visible: $0.isVisible, minimized: $0.isMiniaturized && ($0 !== window || isOpen),
+                  titled: $0.styleMask.contains(.titled))
         }
-        if !othersOpen { NSApp.setActivationPolicy(.accessory) }
+    }
+
+    /// Whether ThockBox stays in the Dock with these windows left. A
+    /// minimized window is still open, though it doesn't count as visible:
+    /// without the Dock icon there'd be nowhere to bring it back from.
+    nonisolated static func keepsDockIcon(_ others: [Shown]) -> Bool {
+        others.contains { $0.titled && ($0.visible || $0.minimized) }
+    }
+
+    /// Whether opening ThockBox again, or a click on its Dock icon, should
+    /// bring up Settings.
+    static var reopenOpensSettings: Bool {
+        reopenOpensSettings(welcomeUp: WelcomeWindow.shared.isUp, whatsNewUp: WhatsNewWindow.shared.isUp)
+    }
+
+    /// With the Welcome or What's New window up, opening ThockBox again
+    /// just brings it forward: Settings used to open on top, covering the
+    /// welcome window someone clicked the Dock icon to get back to.
+    /// Otherwise it opens Settings, or brings it back from the Dock.
+    nonisolated static func reopenOpensSettings(welcomeUp: Bool, whatsNewUp: Bool) -> Bool {
+        !welcomeUp && !whatsNewUp
     }
 }
 

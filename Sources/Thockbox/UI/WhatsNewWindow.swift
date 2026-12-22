@@ -125,6 +125,9 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
 
+    /// On screen right now.
+    var isUp: Bool { window?.isVisible == true }
+
     /// The notes for this version, or the newest ones when it has none.
     func show(_ notes: WhatsNew? = nil) {
         guard let notes = notes ?? WhatsNew.bundled() else { return }

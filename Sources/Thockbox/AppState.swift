@@ -949,9 +949,10 @@ final class AppState: ObservableObject {
         listener.handler = { [weak self] event in
             self?.handle(event)
         }
-        // A new install sees the welcome window first; it asks once it's up,
-        // so macOS's prompt lands on top of it instead of behind it.
-        accessibilityTrusted = WelcomeWindow.isNeeded(defaults: defaults)
+        // A new install sees the welcome window first, and an update that
+        // lost the grant sees Settings; the window asks once it's up, so
+        // macOS's prompt lands on top of it instead of behind it.
+        accessibilityTrusted = MainWindow.launchWindowAsksForAccess(defaults: defaults)
             ? Permissions.isTrusted : Permissions.requestIfNeeded()
         listener.listensToMouse = mouseClicks
         listener.listensToScroll = scrollSounds
