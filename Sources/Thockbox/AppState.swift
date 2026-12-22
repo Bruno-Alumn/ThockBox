@@ -222,11 +222,20 @@ final class AppState: ObservableObject {
     @Published var notifySetChanges: Bool {
         didSet {
             defaults.set(notifySetChanges, forKey: "notifySetChanges")
-            if notifySetChanges && postsNotifications { SetChangeNotifier.requestPermission() }
+            askToNotify()
         }
     }
     /// Tests turn this off: notifications need a signed app bundle.
     var postsNotifications = true
+
+    /// Asks for permission to notify if macOS hasn't asked yet. Also run
+    /// at launch: settings imported with the switch on never went through
+    /// its didSet, so on a Mac that hadn't asked, nothing asked and no
+    /// notification ever showed.
+    private func askToNotify() {
+        guard notifySetChanges, postsNotifications else { return }
+        SetChangeNotifier.requestPermission()
+    }
     @Published var toneX: Float {
         didSet {
             defaults.set(toneX, forKey: "toneX")
@@ -839,6 +848,7 @@ final class AppState: ObservableObject {
         updateMediaMonitor()
         updateCalendarMonitor()
         updatePlaceMonitor()
+        askToNotify()
         updateScreenShareWatch()
         outputRouteChanged()
         outputListeners = SystemAudioListener.outputRoute { [weak self] in self?.outputRouteChanged() }
