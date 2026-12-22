@@ -297,6 +297,61 @@ final class AppStateTests: XCTestCase {
         }
     }
 
+    /// "Open at login" that macOS refuses goes back off, and says so with
+    /// macOS's reason. It used to go back without a word. When the switch
+    /// ends up as asked, there's nothing to say.
+    func testOpenAtLoginThatMacOSRefusesSaysWhy() {
+        struct Refused: LocalizedError {
+            var errorDescription: String? { "Operation not permitted." }
+        }
+        let state = AppState(defaults: defaults)
+        var registered = false
+        var refuses = true
+        var said: [String] = []
+        state.loginItemIsOn = { registered }
+        state.setLoginItem = { on in
+            if refuses { throw Refused() }
+            registered = on
+        }
+        state.showLoginItemProblem = { turningOn, reason in said.append("\(turningOn ? "on" : "off"): \(reason)") }
+
+        state.launchAtLogin = true
+        XCTAssertFalse(state.launchAtLogin, "the switch goes back")
+        XCTAssertEqual(said, ["on: Operation not permitted."])
+        XCTAssertFalse(AppState(defaults: defaults).launchAtLogin, "and isn't saved as on")
+
+        refuses = false
+        state.launchAtLogin = true
+        XCTAssertTrue(state.launchAtLogin)
+        XCTAssertTrue(registered)
+        XCTAssertEqual(said.count, 1, "nothing to say when it works")
+
+        // Changed in System Settings meanwhile: followed, without a word.
+        registered = false
+        state.reconcileLoginItem()
+        XCTAssertFalse(state.launchAtLogin)
+        XCTAssertEqual(said.count, 1)
+
+        // An error that still leaves it as asked (macOS reports one for a
+        // login item that's there already) isn't a failure to report.
+        registered = true
+        state.reconcileLoginItem()
+        state.setLoginItem = { _ in throw Refused() }
+        state.launchAtLogin = false
+        XCTAssertTrue(state.launchAtLogin, "still on: macOS refused to remove it")
+        XCTAssertEqual(said.last, "off: Operation not permitted.")
+        registered = false
+        state.reconcileLoginItem()
+        state.setLoginItem = { _ in registered = true; throw Refused() }
+        state.launchAtLogin = true
+        XCTAssertTrue(state.launchAtLogin)
+        XCTAssertEqual(said.count, 2, "on, as asked")
+
+        let text = "macOS didn't allow it (Operation not permitted). You can change it yourself in System Settings › General › Login Items."
+        XCTAssertEqual(AppState.loginItemProblemText(reason: "Operation not permitted."), text)
+        XCTAssertEqual(AppState.loginItemProblemText(reason: "Operation not permitted"), text)
+    }
+
     func testSettingsSurviveARelaunch() {
         let state = AppState(defaults: defaults)
         state.muteModifiers = true

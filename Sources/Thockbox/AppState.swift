@@ -1356,23 +1356,54 @@ final class AppState: ObservableObject {
         if secureInputApp != holder { secureInputApp = holder }
     }
 
+    /// Opening at login, as macOS keeps it. Tests replace these two: the
+    /// real ones would put whatever runs the tests among the login items.
+    var loginItemIsOn: () -> Bool = { SMAppService.mainApp.status == .enabled }
+    var setLoginItem: (Bool) throws -> Void = { on in
+        if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+    }
+    /// Says that "Open at login" couldn't be switched, and macOS's reason
+    /// for it; tests replace it.
+    var showLoginItemProblem: (_ turningOn: Bool, _ reason: String) -> Void = AppState.alertLoginItemProblem
+
     private func updateLoginItem() {
+        let wanted = launchAtLogin
         do {
-            if launchAtLogin {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
+            try setLoginItem(wanted)
         } catch {
             klog.error("login item update failed: \(error, privacy: .public)")
             reconcileLoginItem()
+            // The switch has gone back by itself. Without a word it looked
+            // like a click that didn't take, however often it was tried.
+            if launchAtLogin != wanted { showLoginItemProblem(wanted, error.localizedDescription) }
         }
+    }
+
+    /// Not shown from inside the switch's own change, which is where the
+    /// failure is found out: after it.
+    private static func alertLoginItemProblem(turningOn: Bool, reason: String) {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = turningOn ? "Couldn't Set ThockBox to Open at Login"
+                                          : "Couldn't Stop ThockBox Opening at Login"
+            alert.informativeText = loginItemProblemText(reason: reason)
+            alert.addButton(withTitle: "Open Login Items Settings")
+            alert.addButton(withTitle: "OK")
+            if alert.runModal() == .alertFirstButtonReturn { SMAppService.openSystemSettingsLoginItems() }
+        }
+    }
+
+    /// macOS's reason comes with or without a full stop.
+    static func loginItemProblemText(reason: String) -> String {
+        let reason = reason.hasSuffix(".") ? String(reason.dropLast()) : reason
+        return "macOS didn't allow it (\(reason)). You can change it yourself in System Settings › General › Login Items."
     }
 
     /// Keep the checkbox truthful: reflect the actual SMAppService status
     /// (registration can fail, or be changed in System Settings).
     func reconcileLoginItem() {
-        let enabled = SMAppService.mainApp.status == .enabled
+        let enabled = loginItemIsOn()
         // Only on a change: it also runs whenever the menu or Settings opens.
         guard launchAtLogin != enabled else { return }
         reconcilingLoginItem = true
