@@ -11,9 +11,24 @@ enum SetChangeNotifier {
         Bundle.main.bundleIdentifier == nil ? nil : .current()
     }
 
-    /// Asks once; macOS remembers the answer.
-    static func requestPermission() {
-        center?.requestAuthorization(options: [.alert]) { _, _ in }
+    /// Asks once; macOS remembers the answer. `done` then hears whether
+    /// notifications are refused, on the main thread.
+    static func requestPermission(_ done: @escaping (_ refused: Bool) -> Void) {
+        center?.requestAuthorization(options: [.alert]) { _, _ in checkRefused(done) }
+    }
+
+    /// Whether notifications are turned off for ThockBox in System
+    /// Settings, where the answer can change at any time.
+    static func checkRefused(_ done: @escaping (_ refused: Bool) -> Void) {
+        center?.getNotificationSettings { settings in
+            let refused = isRefused(settings.authorizationStatus)
+            DispatchQueue.main.async { done(refused) }
+        }
+    }
+
+    /// Not asked yet isn't a refusal: the prompt may still be on screen.
+    static func isRefused(_ status: UNAuthorizationStatus) -> Bool {
+        status == .denied
     }
 
     static func post(setName: String) {

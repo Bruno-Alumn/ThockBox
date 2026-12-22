@@ -227,14 +227,30 @@ final class AppState: ObservableObject {
     }
     /// Tests turn this off: notifications need a signed app bundle.
     var postsNotifications = true
+    /// Notifications are turned off for ThockBox in System Settings, so
+    /// the switch above does nothing; Settings says so under it. Only
+    /// looked at while that switch is on.
+    @Published private(set) var notificationsRefused = false
 
-    /// Asks for permission to notify if macOS hasn't asked yet. Also run
-    /// at launch: settings imported with the switch on never went through
-    /// its didSet, so on a Mac that hadn't asked, nothing asked and no
-    /// notification ever showed.
+    /// Asks for permission to notify if macOS hasn't asked yet, and notes
+    /// a refusal. Also run at launch: settings imported with the switch on
+    /// never went through its didSet, so on a Mac that hadn't asked,
+    /// nothing asked and no notification ever showed.
     private func askToNotify() {
+        guard notifySetChanges, postsNotifications else { return setNotificationsRefused(false) }
+        SetChangeNotifier.requestPermission { [weak self] in self?.setNotificationsRefused($0) }
+    }
+
+    /// Picks up notifications turned off or on in System Settings since.
+    private func refreshNotificationAccess() {
         guard notifySetChanges, postsNotifications else { return }
-        SetChangeNotifier.requestPermission()
+        SetChangeNotifier.checkRefused { [weak self] in self?.setNotificationsRefused($0) }
+    }
+
+    private func setNotificationsRefused(_ refused: Bool) {
+        // Only a real change is published: this also runs as the menu
+        // opens, and a change then closes it again (see refreshPacks).
+        if notificationsRefused != refused { notificationsRefused = refused }
     }
     @Published var toneX: Float {
         didSet {
@@ -1285,6 +1301,7 @@ final class AppState: ObservableObject {
     func refreshOnOpen() {
         refreshAccessibilityStatus()
         calendarMonitor?.refreshAccess()
+        refreshNotificationAccess()
         refreshPacks()
         resumeIfDue()
         // Picks up "Open at login" changed in System Settings meanwhile.

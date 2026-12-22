@@ -635,7 +635,11 @@ private struct GeneralPage: View {
                 }
                 Toggle(isOn: $state.notifySetChanges) {
                     Text("Notify when the switch set changes")
-                    Text("When a Focus, Shortcuts, AppleScript, your next-set shortcut or a new day picks a different set.")
+                    if state.notifySetChanges && state.notificationsRefused {
+                        Text("ThockBox isn't allowed to show notifications. Allow them in System Settings › Notifications.")
+                    } else {
+                        Text("When a Focus, Shortcuts, AppleScript, your next-set shortcut or a new day picks a different set.")
+                    }
                 }
             }
 
