@@ -125,6 +125,11 @@ final class AppState: ObservableObject {
     /// On or off as it was before a Focus turned sounds off. A timed off
     /// from before it carries on if there's time left, and is over if not.
     private func restoreOnOff(_ before: FocusBefore, now: Date) {
+        // Sounds turned on during the Focus, by hand or a shortcut, stay
+        // on. They were turned off again if they had been off before it,
+        // and until its time if a timed off was being held, though turning
+        // sounds on ends a timed off everywhere else.
+        guard !enabled else { return }
         guard !before.enabled, let until = before.offUntil else {
             enabled = before.enabled
             return

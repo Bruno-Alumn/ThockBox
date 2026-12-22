@@ -102,6 +102,36 @@ final class FocusFilterTests: XCTestCase {
         XCTAssertEqual(state.selectedPackID, "cream")
     }
 
+    /// Sounds turned on during a Focus that turns them off stay on when it
+    /// ends, also when they were off before it began. The Focus ending
+    /// used to turn them off again: for good, or until the time of a timed
+    /// off it had been holding, which turning sounds on is meant to end.
+    func testSoundsTurnedOnDuringAFocusStayOn() {
+        let now = Date()
+        let state = makeState()
+        state.enabled = false
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.enabled = true
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertTrue(state.enabled, "off before the Focus, turned on during it")
+
+        state.turnOff(for: 3600, now: now)
+        state.applyFocusFilter(soundsOn: false, packID: nil, now: now)
+        state.enabled = true
+        state.applyFocusFilter(soundsOn: true, packID: nil, now: now.addingTimeInterval(600))
+        XCTAssertTrue(state.enabled, "a timed off held by the Focus, turned on during it")
+        XCTAssertNil(state.offUntil)
+
+        // Going on to a Focus that only picks a set is the same.
+        state.enabled = false
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.enabled = true
+        state.applyFocusFilter(soundsOn: true, packID: "holy-panda")
+        XCTAssertTrue(state.enabled)
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertTrue(state.enabled)
+    }
+
     // MARK: Catching up when ThockBox starts
 
     /// A Focus that turns sounds off ended while ThockBox wasn't running:
