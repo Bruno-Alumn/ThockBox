@@ -381,10 +381,13 @@ final class AppState: ObservableObject {
         [toggleShortcut] + [nextSetShortcut, volumeUpShortcut, volumeDownShortcut].compactMap { $0 }
     }
 
-    /// One volume step, as the volume shortcuts take; stays within 5%–100%
-    /// so a press never silences it outright (the on/off shortcut does that).
+    /// One volume step, as the volume shortcuts take. A step down stops at 5%
+    /// so a press never silences it outright (the on/off shortcut does that),
+    /// and leaves alone a volume the slider already set lower than that:
+    /// volume down used to bring 0% up to 5%.
     func stepVolume(by step: Float) {
-        volume = min(1, max(0.05, ((volume + step) * 20).rounded() / 20))
+        let stepped = min(1, max(0.05, ((volume + step) * 20).rounded() / 20))
+        volume = step < 0 ? min(volume, stepped) : stepped
     }
 
     /// A different set each day: the next one in the list on the first
@@ -401,7 +404,13 @@ final class AppState: ObservableObject {
     func rotateSetIfNewDay(now: Date = Date()) {
         guard newSetEachDay else { return }
         let today = KeystrokeStats.dayStamp(now)
-        guard defaults.string(forKey: "setDay") != today else { return }
+        let last = defaults.string(forKey: "setDay")
+        guard last != today else { return }
+        // The date can also go back a day or two (flying west, the clock set
+        // back). That day had its set already, and so has the one the date
+        // then comes back to: keep the set and the day it was chosen on.
+        // Further back than time zones reach, the clock was wrong before.
+        if let last, today < last, last <= KeystrokeStats.dayStamp(now.addingTimeInterval(2 * 86_400)) { return }
         defaults.set(today, forKey: "setDay")
         // Nobody asked for this change just now: no sample click at midnight.
         switchToNextSet(preview: false)

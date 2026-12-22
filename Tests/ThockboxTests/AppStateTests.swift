@@ -116,6 +116,32 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(state.selectedPackID, sets[1], "once a day")
     }
 
+    /// The date going back a day (flying west over midnight, the clock set
+    /// back) isn't a new day: the set stays, and stays when the date comes
+    /// back to the day it was chosen on. It used to change both times.
+    func testTheDateGoingBackKeepsTheDaysSet() {
+        let state = AppState(defaults: defaults)
+        state.postsNotifications = false
+        state.reloadPacks()
+        let sets = state.packs.map(\.id)
+        guard sets.count >= 3 else { return XCTFail("needs three bundled sets, found \(sets)") }
+        state.selectedPackID = sets[0]
+        let today = Calendar.current.startOfDay(for: Date()).addingTimeInterval(12 * 3600)
+        state.newSetEachDay = true
+        state.rotateSetIfNewDay(now: today.addingTimeInterval(86_400))
+        XCTAssertEqual(state.selectedPackID, sets[1])
+        state.rotateSetIfNewDay(now: today)
+        XCTAssertEqual(state.selectedPackID, sets[1], "back on yesterday's date: it had its set")
+        state.rotateSetIfNewDay(now: today.addingTimeInterval(86_400))
+        XCTAssertEqual(state.selectedPackID, sets[1], "and so has the day it comes back to")
+        state.rotateSetIfNewDay(now: today.addingTimeInterval(2 * 86_400))
+        XCTAssertEqual(state.selectedPackID, sets[2], "the next new day")
+        // Weeks back isn't a time zone: the clock was wrong, and waiting for
+        // it to catch up would stop the sets changing for as long.
+        state.rotateSetIfNewDay(now: today.addingTimeInterval(-30 * 86_400))
+        XCTAssertNotEqual(state.selectedPackID, sets[2])
+    }
+
     /// Volume steps by 10%, lands on round values, and never goes silent.
     func testVolumeSteps() {
         let state = AppState(defaults: defaults)
@@ -128,6 +154,20 @@ final class AppStateTests: XCTestCase {
         state.volume = 0.1
         state.stepVolume(by: -0.1)
         XCTAssertEqual(state.volume, 0.05, accuracy: 0.001, "a step down never mutes")
+    }
+
+    /// The slider goes below the 5% a step down stops at. Volume down from
+    /// there used to turn it up to 5%.
+    func testVolumeDownNeverTurnsItUp() {
+        let state = AppState(defaults: defaults)
+        state.volume = 0
+        state.stepVolume(by: -0.1)
+        XCTAssertEqual(state.volume, 0)
+        state.volume = 0.02
+        state.stepVolume(by: -0.1)
+        XCTAssertEqual(state.volume, 0.02)
+        state.stepVolume(by: 0.1)
+        XCTAssertEqual(state.volume, 0.1, accuracy: 0.001, "up still steps")
     }
 
     func testVolumeShortcutsAreSaved() {
