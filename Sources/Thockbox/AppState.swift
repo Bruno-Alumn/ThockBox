@@ -428,6 +428,8 @@ final class AppState: ObservableObject {
     private var registersHotKeys = false
     /// Whether the shortcut is a system hotkey right now (for tests).
     var usesSystemHotKey: Bool { hotKey != nil }
+    /// How many of the optional shortcuts are system hotkeys (for tests).
+    var optionalHotKeyCount: Int { volumeHotKeys.count + (nextSetHotKey == nil ? 0 : 1) }
 
     /// Internal so tests can turn hotkeys on without starting the app.
     func startHotKeys() {
@@ -445,15 +447,17 @@ final class AppState: ObservableObject {
         guard !isRecordingShortcut, !CommandLine.arguments.contains("--health-check") else { return }
         // A shortcut saved before the stricter rule (⌥K, ⌘⇧S) stays with the
         // key monitor, which only listens: as a system hotkey it would stop
-        // reaching every app.
-        guard Shortcut.isAllowed(toggleShortcut.flags) else { return }
-        hotKey = GlobalHotKey(toggleShortcut) { [weak self] in
-            guard let self else { return }
-            enabled.toggle()
-            // The key-ups still reach the monitors; don't let them play.
-            suppressReleasesAfterShortcut()
+        // reaching every app. Only this one is left out: the others below
+        // have no key monitor to fall back on, and used to stay dead.
+        if Shortcut.isAllowed(toggleShortcut.flags) {
+            hotKey = GlobalHotKey(toggleShortcut) { [weak self] in
+                guard let self else { return }
+                enabled.toggle()
+                // The key-ups still reach the monitors; don't let them play.
+                suppressReleasesAfterShortcut()
+            }
+            if hotKey == nil { klog.error("couldn't register \(self.toggleShortcut.display, privacy: .public) as a hotkey") }
         }
-        if hotKey == nil { klog.error("couldn't register \(self.toggleShortcut.display, privacy: .public) as a hotkey") }
         // The optional shortcuts (volume, next set) are only ever system
         // hotkeys: the recorder only accepts ones that meet the stricter rule.
         for (id, shortcut, step) in [(UInt32(3), volumeUpShortcut, Float(0.1)), (UInt32(4), volumeDownShortcut, Float(-0.1))] {
