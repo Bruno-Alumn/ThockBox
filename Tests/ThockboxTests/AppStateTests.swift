@@ -983,6 +983,26 @@ final class AutoMuteTests: XCTestCase {
         XCTAssertEqual(state.automaticMute, .game("Game"))
     }
 
+    /// Play Anyway for the app in front lasts until another app comes
+    /// forward. Opening Settings from it and going back isn't that: the
+    /// app's mute only steps aside for ThockBox's own window, and came
+    /// back afterwards as if Play Anyway had never been chosen.
+    func testPlayAnywayInAnAppLastsThroughAVisitToThockBoxsWindows() {
+        let state = AppState(defaults: defaults)
+        state.mutedApps = ["com.example.editor"]
+        state.setFrontApp(id: "com.example.editor", name: "Editor")
+        state.playAnyway()
+        XCTAssertNil(state.automaticMute)
+        state.ownAppActive = true
+        XCTAssertNil(state.automaticMute)
+        state.ownAppActive = false
+        XCTAssertNil(state.automaticMute, "back in the app, still playing")
+        // Its reason ending still ends it.
+        state.setFrontApp(id: "com.example.other", name: "Other")
+        state.setFrontApp(id: "com.example.editor", name: "Editor")
+        XCTAssertEqual(state.automaticMute, .app("Editor"))
+    }
+
     func testMenuBarIconIsShownByDefaultAndRemembered() {
         let state = AppState(defaults: defaults)
         XCTAssertTrue(state.showMenuBarIcon)

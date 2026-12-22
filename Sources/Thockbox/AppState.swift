@@ -1640,12 +1640,8 @@ final class AppState: ObservableObject {
         if muteWhileSharing && screenShared { reasons.append(.screenShared) }
         if muteWhileMedia && mediaPlaying { reasons.append(.media(mediaAppName)) }
         if headphonesOnly && outputIsSpeaker { reasons.append(.speakers) }
-        // Not while ThockBox's own window is in front: `frontApp` is still
-        // the app you came from, and its mute kept the Try it field and the
-        // sample of a newly picked set silent, under "Muted in <that app>".
-        // With "only in chosen apps" they were silent coming from any other.
-        if !ownAppActive, let frontApp, listMutes(frontApp.id) { reasons.append(.app(frontApp.name)) }
-        if !ownAppActive, muteWhileGaming, let frontApp, frontApp.isGame { reasons.append(.game(frontApp.name)) }
+        if let frontApp, listMutes(frontApp.id) { reasons.append(.app(frontApp.name)) }
+        if muteWhileGaming, let frontApp, frontApp.isGame { reasons.append(.game(frontApp.name)) }
         if let placeMute { reasons.append(placeMute) }
         if quietHours && Self.isQuiet(minute: Self.quietMinute(now), start: quietStart, end: quietEnd) {
             reasons.append(.quietHours)
@@ -1654,7 +1650,16 @@ final class AppState: ObservableObject {
         // Play Anyway sets a reason aside while it lasts; the others still
         // count (going idle still mutes), and once it's gone, so is the override.
         overriddenMutes.removeAll { old in !reasons.contains { $0.isSame(as: old) } }
-        let reason = reasons.first { reason in !overriddenMutes.contains { reason.isSame(as: $0) } }
+        let reason = reasons.first { reason in
+            // The app list and a game don't mute ThockBox's own window:
+            // `frontApp` is still the app you came from, and its mute kept
+            // the Try it field and the sample of a newly picked set silent,
+            // under "Muted in <that app>". With "only in chosen apps" they
+            // were silent coming from any other. The reason isn't over,
+            // though, so Play Anyway for that app lasts through the visit.
+            if ownAppActive, reason.isAboutTheFrontApp { return false }
+            return !overriddenMutes.contains { reason.isSame(as: $0) }
+        }
         guard reason != automaticMute else { return }
         let wasMuted = isAutomaticallyMuted
         automaticMute = reason

@@ -50,6 +50,14 @@ enum AutomaticMute: Equatable {
         return self == other
     }
 
+    /// Because of the app in front, rather than the Mac, the place or the time.
+    var isAboutTheFrontApp: Bool {
+        switch self {
+        case .app, .game: true
+        default: false
+        }
+    }
+
     var message: String {
         switch self {
         case .call: "Muted while another app uses the microphone."
