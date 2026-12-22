@@ -13,7 +13,9 @@ DMG := dist/$(NAME)-$(VERSION).dmg
 #                         (`make signing-cert`), ad-hoc ("-") if this Mac
 #                         doesn't have it, where every rebuild needs a new grant
 # Both carry packaging/designated_requirement.txt, so permissions and updates
-# carry over from one to the other.
+# carry over from one to the other. A "ThockBox Signing" certificate made on
+# another Mac isn't the maintainer's: its builds carry a requirement that
+# accepts it too (scripts/sign_app.sh), and keep their grant between rebuilds.
 SIGNING ?= developer-id
 DEVELOPER_ID := Developer ID Application: Bruno Cassina (22R95V8NA5)
 ifeq ($(SIGNING),developer-id)
@@ -23,7 +25,7 @@ else
 CODESIGN_ID ?= $(or $(shell security find-identity -p codesigning 2>/dev/null | awk -F'"' '/"ThockBox Signing"/ {split($$1, a, " "); print a[2]; exit}'),-)
 endif
 
-.PHONY: all build bundle zip dmg release cask signing-cert test bench sounds icon clean run
+.PHONY: all build bundle zip dmg release cask bump signing-cert test bench sounds icon clean run
 
 all: bundle
 
@@ -49,7 +51,8 @@ bundle: build
 		echo "note: ad-hoc signed, so each rebuild needs the Accessibility grant again."; \
 	fi
 
-# One-time setup: a self-signed identity that every build is signed with.
+# One-time setup: a self-signed identity to sign builds with
+# (SIGNING=thockbox), so that they keep their Accessibility grant.
 signing-cert:
 	scripts/make_signing_cert.sh
 
@@ -91,6 +94,11 @@ dmg: bundle
 	@if [ "$(CODESIGN_ID)" = "$(DEVELOPER_ID)" ]; then scripts/notarize.sh $(BUNDLE); fi
 	scripts/make_dmg.sh $(BUNDLE) $(DMG) "$(CODESIGN_ID)"
 	@if [ "$(CODESIGN_ID)" = "$(DEVELOPER_ID)" ]; then scripts/notarize.sh $(DMG); fi
+
+# Step 1 of a release: raise the version and the build number, and name the
+# changelog's Unreleased section after the version (make bump TO=2.1.0).
+bump:
+	scripts/bump_version.sh "$(TO)"
 
 # Publish the disk image as GitHub release v<version>. GitHub adds the
 # source archives itself. The app's updater installs from the newest

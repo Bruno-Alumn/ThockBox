@@ -2,12 +2,18 @@
 
 ## Steps
 
-1. In one PR, bump `CFBundleShortVersionString` and `CFBundleVersion` in
-   `Resources/Info.plist` and rename `## Unreleased` in `CHANGELOG.md` to
+1. Run `make bump TO=<version>` (`scripts/bump_version.sh`). It raises
+   `CFBundleShortVersionString` and `CFBundleVersion` in
+   `Resources/Info.plist` and renames `## Unreleased` in `CHANGELOG.md` to
    `## <version>`. The What's New window shows the section whose heading
-   matches the version. Merge it.
-2. On an up-to-date `main`, run `make release` (Developer ID signing and
-   notarization; see below). This builds and signs
+   matches the version. It changes nothing, and says why, if the version
+   isn't three numbers and higher than the current one, or the changelog
+   has no Unreleased section with entries in it. Commit the two files in
+   one PR and merge it. No new `## Unreleased` heading is left behind: the
+   next change brings it.
+2. Wait for the checks on that commit of `main` to pass on GitHub (a few
+   minutes), then on an up-to-date `main` run `make release` (Developer ID
+   signing and notarization; see below). This builds and signs
    the app, makes the disk image, updates `packaging/thockbox.rb`, and
    publishes `v<version>` on GitHub with that version's changelog section as
    the release notes.
@@ -15,10 +21,14 @@
    Before it builds or changes anything, it checks
    (`scripts/release_check.sh`) and stops with a list if any of these isn't
    so: the Developer ID is in the keychain; `CHANGELOG.md` has the version's
-   section; the checkout is `main`, with nothing uncommitted or untracked
+   section, and nothing is left under `## Unreleased`, which would ship
+   without being listed; `Resources/Info.plist` has the version being
+   released, and a build number higher than the last release's; the
+   checkout is `main`, with nothing uncommitted or untracked
    (the cask aside), at the same commit as `main` on GitHub, so the commit
    the tag goes on is there (the tag is put on the commit that was built,
-   even if `main` moves on while Apple notarizes); `v<version>` isn't
+   even if `main` moves on while Apple notarizes); the checks on GitHub have
+   passed for that commit; `v<version>` isn't
    published yet, and isn't a tag
    only this checkout has (GitHub makes the tag; don't tag by hand); Xcode
    is selected, not just the command line tools, which build an app without
@@ -63,6 +73,15 @@ Two things depend on that requirement:
   was granted.
 - **Updates.** The in-app updater only installs a download that meets the
   running app's own requirement (`Updater.satisfiesOwnRequirement`).
+
+A contributor without these certificates can still make builds that keep
+their permissions from one build to the next: `make signing-cert`, then
+`make bundle SIGNING=thockbox`. Their "ThockBox Signing" certificate isn't
+the one the requirement names, so `scripts/sign_app.sh` signs such a build
+with a requirement that accepts it as well: the one above, `or` their
+certificate. That is only done for a self-signed certificate. A build signed
+with anything Apple issued, a Developer ID included, has to meet the
+requirement in `packaging/` as it is, or signing fails.
 
 `scripts/sign_app.sh` signs with the hardened runtime and
 `packaging/ThockBox.entitlements`, which lists the protected resources the
@@ -115,13 +134,24 @@ Tested in a VM (2026-11-07): Accessibility granted under 1.11.3 was lost on
 the Developer ID build, and Calendars granted under the bridge build was
 kept.
 
-The updater handles this. It compares the download's signing certificate
-with the running app's, and when they differ (the first Developer ID update)
-it resets the stale Accessibility grant and opens Settings after relaunch,
-so ThockBox asks for access cleanly rather than looking broken. This logic
-has to ship in the bridge release, since the bridge's updater is the one that
-installs the first Developer ID build. Location and Calendars simply ask
-again the next time they're needed.
+The updater handles this (`Updater.keepsGrant`). When an update is signed
+with another certificate, and not one of the same Apple developer team (the
+first Developer ID update, coming from ThockBox Signing), it resets the stale
+Accessibility grant and opens Settings after relaunch, so ThockBox asks for
+access cleanly rather than looking broken. This logic had to ship in the
+bridge release, since the bridge's updater is the one that installs the first
+Developer ID build. Location and Calendars simply ask again the next time
+they're needed.
+
+### Renewing the Developer ID
+
+A Developer ID certificate lasts five years. The renewed one is another
+certificate of the same team, which the requirement above goes by, so macOS
+keeps every permission and the updater leaves the Accessibility grant alone.
+Copies up to 2.0.1 compared certificates only: a copy that old asks for
+Accessibility again when it installs the first build signed with a renewed
+certificate, though macOS would have kept the grant. Builds already released
+stay valid after their certificate expires, since they carry a timestamp.
 
 Keep a backup of the ThockBox Signing certificate (Keychain Access → export).
 Until every release is signed with the Developer ID, losing it would mean one

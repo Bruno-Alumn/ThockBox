@@ -5,12 +5,19 @@ on:
     branches: [main]
   pull_request:
 
+# No job writes to the repository, so the token each gets can only read it.
+permissions:
+  contents: read
+
 # The unit tests and the app check run side by side, so a run takes about as
 # long as the slower of the two instead of both added together.
 jobs:
   unit:
     name: Unit tests
     runs-on: macos-15
+    # A run takes two to three minutes. Without a limit, a test that hangs
+    # holds the runner for six hours unless someone cancels it.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -24,6 +31,7 @@ jobs:
     # icon (Resources/AppIcon.icon) crashes on older macOS. The launch check
     # then also runs on the newest macOS.
     runs-on: macos-26
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -50,6 +58,7 @@ jobs:
     name: No AI credits
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -70,6 +79,7 @@ jobs:
     needs: [unit, app, credits]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Both jobs passed
         run: |
