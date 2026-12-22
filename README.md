@@ -105,21 +105,23 @@ or muted and why.
 
 ### Your own switch sets
 
-Choose **Settings › Sound › Add Your Own…**, or drop a folder onto the switch
-list. ThockBox reads [Mechvibes](https://github.com/hainguyents13/mechvibes)
+Choose **Settings › Sound › Add Your Own…**, or drop a folder onto the Sound
+page. ThockBox reads [Mechvibes](https://github.com/hainguyents13/mechvibes)
 packs, sets exported from ThockBox, and plain folders of recordings: files
 named with *space*, *return* or *backspace* play for those keys, files named
-with *up* or *release* play when a key is let go. Added sets are trimmed and
-loudness-matched like the built-in ones, and survive updates.
+with *up* or *release* play when a key is let go. Your own recordings can be
+WAV, MP3, CAF, AIFF or M4A; ones longer than 10 seconds are left out. Added
+sets are trimmed and loudness-matched like the built-in ones, and survive
+updates.
 
 <details>
 <summary><strong>Settings, page by page</strong></summary>
 <br>
 
-- **Sound:** on and off, the switch set with a field to try it, volume,
-  output device, spatial audio on headphones (following your head with
-  AirPods), tone (brightness, pitch and variation) and sets for specific
-  apps.
+- **Sound:** on and off, the switch set with a field to try it, a different
+  set each day, adding your own sets, volume, output device, spatial audio on
+  headphones (following your head with AirPods, on macOS 14 or later), tone
+  (brightness, pitch and variation) and sets for specific apps.
 - **Keys:** shortcuts for on/off, the next switch set and volume, which keys play (and key releases, keys typed by other apps, mouse clicks and scrolling), the
   Return ding, and a trackpad tap with each key.
 - **Muting:** during calls and while other apps play sound (both macOS 14.2
@@ -132,8 +134,9 @@ loudness-matched like the built-in ones, and survive updates.
   daily average and streak, today's
   typing speed, and a
   CSV export of the last 30 days.
-- **General:** login, the menu bar icon (dimmed while sounds are off, if you
-  like, and today's keystrokes or typing speed beside it), the app icon
+- **General:** login, the menu bar icon (shown or hidden, what a click on it
+  does, dimmed while sounds are off, if you like, and today's keystrokes or
+  typing speed beside it), the app icon
   (Color, Graphite or Graphite while sounds are off),
   a notification when an automation changes the switch set, updates, and
   help, including the Welcome and What's New windows and exporting settings
@@ -171,6 +174,9 @@ tell application "ThockBox"
 end tell
 ```
 
+The other mutes are switches too: `mute during meetings`, `mute while media
+plays`, `mute while gaming`, `mute while sharing` and `mute when locked`.
+
 Read-only: `automatically muted`, `mute reason`, `keystrokes today` and
 `keystrokes total`. Setting `off until` to `missing value` turns sounds back
 on.
@@ -188,9 +194,9 @@ is blocking key presses. Also check that sounds are on
 (<kbd>⌃</kbd><kbd>⌘</kbd><kbd>K</kbd>) and the volume isn’t at zero.
 
 If ThockBox is switched on in System Settings › Privacy & Security ›
-Accessibility but the menu still says access is needed, open Settings and
-click **Reset…** next to Open System Settings at the top of the page, then
-allow it again when asked.
+Accessibility but the menu still says access is needed, open Settings ›
+General and click **Reset…** next to Open System Settings at the top of the
+page, then allow it again when asked.
 </details>
 
 <details>
@@ -325,8 +331,9 @@ How releases are signed, notarized and published: [docs/RELEASING.md](docs/RELEA
 <summary><strong>Switch set format</strong></summary>
 <br>
 
-For per-row sounds or a gain trim, add a folder under `Resources/Sounds/`
-with your samples and a `pack.json`, then run `make bundle`.
+For per-row sounds or a gain trim, make a folder with your samples and a
+`pack.json`. Add it with **Add Your Own…**, or to build it into the app, put
+it under `Resources/Sounds/` and run `make bundle`.
 
 ```json
 {
@@ -342,10 +349,12 @@ with your samples and a `pack.json`, then run `make bundle`.
 }
 ```
 
-`default` is required; `space`, `enter`, `backspace` and `row0` to `row4`
-(top to bottom) fall back to it. Several files in a list are picked at
-random. WAV, MP3, CAF, AIFF and M4A all work. A pack with an invalid
-`pack.json` is skipped and the reason logged.
+`id`, `name` and `keys` are required, and `keys` needs a `default` with at
+least one `down` file; `space`, `enter`, `backspace` and `row0` to `row4`
+(top to bottom) fall back to it. `up`, the release sounds, is optional, and
+so is a top-level `"gainDb"`, the gain trim in decibels. Several files in a
+list are picked at random. WAV, MP3, CAF, AIFF and M4A all work. A pack with
+an invalid `pack.json` is skipped and the reason logged.
 
 </details>
 
@@ -384,7 +393,7 @@ by Amruth Niranjan. The switch recordings come from
 [mechvibes](https://github.com/hainguyents13/mechvibes), both MIT licensed.
 
 **MIT License:** OpenKlack © 2026 Amruth Niranjan and contributors; ThockBox
-changes © 2026 Bruno-Alumn. See [LICENSE](LICENSE) and
+changes © 2026 Bruno-Alumn and contributors. See [LICENSE](LICENSE) and
 [ATTRIBUTION.md](ATTRIBUTION.md).
 
 <sub>More Mac apps by Bruno-Alumn: [SolStream](https://github.com/Bruno-Alumn/SolStream) · [Tuckaway](https://github.com/Bruno-Alumn/Tuckaway)</sub>
