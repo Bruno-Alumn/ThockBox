@@ -46,11 +46,12 @@ final class MenuStatsItemTests: XCTestCase {
         MenuStatsItem.shared.install(state: state)
 
         // The menu bar menu, as far as the line cares: a status, a divider
-        // to go above, and the volume heading that says which menu this is.
+        // to go above, and the two items that say which menu this is.
         let menu = NSMenu()
         menu.addItem(withTitle: "Playing Cream", action: nil, keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: MenuVolumeItem.heading, action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: MenuView.quitTitle, action: nil, keyEquivalent: "q")
         NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
         defer { NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: menu) }
 

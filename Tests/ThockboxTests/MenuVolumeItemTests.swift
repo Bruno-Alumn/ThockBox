@@ -17,9 +17,11 @@ final class MenuVolumeItemTests: XCTestCase {
         MenuVolumeItem.shared.install(state: state)
 
         // The menu bar menu, as far as the slider cares: it goes under the
-        // "Volume" heading, a moment after the menu opens.
+        // "Volume" heading, a moment after the menu opens. Quit is the
+        // other item the menu is known by.
         let menu = NSMenu()
         menu.addItem(withTitle: MenuVolumeItem.heading, action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: MenuView.quitTitle, action: nil, keyEquivalent: "q")
         NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
         defer { NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: menu) }
         var slider: NSSlider?
