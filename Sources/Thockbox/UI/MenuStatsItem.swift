@@ -30,7 +30,7 @@ final class MenuStatsItem: NSObject {
 
     static func text(today: Int, wordsPerMinute: Int?) -> String {
         guard today > 0 else { return "Today: no typing yet" }
-        let keys = today == 1 ? "1 key" : "\(today.formatted()) keys"
-        return wordsPerMinute.map { "Today: \(keys) · \($0) wpm" } ?? "Today: \(keys)"
+        let keys = today == 1 ? "\(today.formatted()) key" : "\(today.formatted()) keys"
+        return wordsPerMinute.map { "Today: \(keys) · \($0.formatted()) wpm" } ?? "Today: \(keys)"
     }
 }

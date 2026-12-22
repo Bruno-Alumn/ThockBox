@@ -589,7 +589,7 @@ private struct ActivityPage: View {
                     }
                     let streak = store.shown.streak()
                     if streak >= 2 {
-                        LabeledContent("Streak", value: "\(streak) days in a row")
+                        LabeledContent("Streak", value: "\(streak.formatted()) days in a row")
                     }
                 }
             }

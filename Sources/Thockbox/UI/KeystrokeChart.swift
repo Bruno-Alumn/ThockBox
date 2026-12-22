@@ -32,7 +32,7 @@ struct KeystrokeChart: View {
     }
 
     static func spoken(_ count: Int) -> String {
-        count == 1 ? "1 keystroke" : "\(count.formatted()) keystrokes"
+        count == 1 ? "\(count.formatted()) keystroke" : "\(count.formatted()) keystrokes"
     }
 }
 

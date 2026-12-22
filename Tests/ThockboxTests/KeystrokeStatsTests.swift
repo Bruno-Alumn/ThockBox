@@ -296,7 +296,14 @@ final class StatsStoreTests: XCTestCase {
     func testChartBarsReadAsKeystrokes() {
         // In the Mac's own digits, like the last line: "٠" where the region is set to Arabic.
         XCTAssertEqual(KeystrokeChart.spoken(0), 0.formatted() + " keystrokes")
-        XCTAssertEqual(KeystrokeChart.spoken(1), "1 keystroke")
+        XCTAssertEqual(KeystrokeChart.spoken(1), 1.formatted() + " keystroke")
         XCTAssertEqual(KeystrokeChart.spoken(1234), 1234.formatted() + " keystrokes")
+    }
+
+    /// A bar with one keystroke is read in the same digits as its
+    /// neighbors. It alone was in Western digits, whatever the region's.
+    func testABarWithOneKeystrokeIsInTheRegionsDigits() {
+        XCTAssertDigitsOfTheRegion(KeystrokeChart.spoken(1))
+        XCTAssertDigitsOfTheRegion(KeystrokeChart.spoken(1234))
     }
 }

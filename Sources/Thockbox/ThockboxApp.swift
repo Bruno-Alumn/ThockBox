@@ -70,7 +70,7 @@ enum MenuBarText {
     static func text(today: Int?, wordsPerMinute: Int?) -> String {
         var parts: [String] = []
         if let today { parts.append(today.formatted(.number.notation(.compactName))) }
-        if let wordsPerMinute { parts.append("\(wordsPerMinute) wpm") }
+        if let wordsPerMinute { parts.append("\(wordsPerMinute.formatted()) wpm") }
         return parts.joined(separator: " · ")
     }
 }
