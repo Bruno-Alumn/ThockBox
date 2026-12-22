@@ -66,6 +66,12 @@ final class UpdateUnpackTests: XCTestCase {
         return folder
     }
 
+    /// Which volume is mounted at `mount`, nil if none is. Asked through a
+    /// new URL each time: one that was asked before answers from memory.
+    private func volumeID(at mount: URL) -> String? {
+        try? URL(fileURLWithPath: mount.path).resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+    }
+
     func testAcceptsOurSignedAppFromAZip() throws {
         let app = try makeApp(id: ownID, version: "1.2.0", in: try stage())
         XCTAssertEqual(try unpack(zip(app)).lastPathComponent, "ThockBox.app")
@@ -93,9 +99,13 @@ final class UpdateUnpackTests: XCTestCase {
     func testUnmountsWithDiskutilWhenHdiutilFails() throws {
         let app = try makeApp(id: ownID, version: "1.2.0", in: try stage())
         let mount = try Updater.attach(diskImage(of: app))
+        // The volume, not what's at its path: once this one is unmounted,
+        // macOS gives "/Volumes/ThockBox" to the next disk image of that
+        // name, and the tests in another checkout mount theirs at any moment.
+        let volume = try XCTUnwrap(volumeID(at: mount))
         let failing = (tool: "/usr/bin/false", arguments: [String]())
         Updater.detach(mount, using: [failing, Updater.detachCommands[1]])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: mount.appendingPathComponent("ThockBox.app").path))
+        XCTAssertNotEqual(volumeID(at: mount), volume, "still mounted")
     }
 
     func testRefusesAnotherVersion() throws {
