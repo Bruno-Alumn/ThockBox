@@ -716,10 +716,19 @@ private struct GeneralPage: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.propertyList]
         panel.prompt = "Import"
+        // Nothing else asks before the settings here are replaced.
+        panel.message = "Choose a settings file exported from ThockBox. Its settings replace the ones on this Mac, and ThockBox restarts."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try SettingsTransfer.importSettings(Data(contentsOf: url), into: .standard)
-            Relaunch.now()
+            Relaunch.now { _ in
+                // Still running on the old settings, and nothing said so.
+                // The words the updater uses when it can't reopen ThockBox.
+                let alert = NSAlert()
+                alert.messageText = "Settings Imported"
+                alert.informativeText = "Quit and reopen ThockBox to finish."
+                alert.runModal()
+            }
         } catch {
             showError("Couldn't Import Settings", error)
         }
