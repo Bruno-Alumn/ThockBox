@@ -274,17 +274,20 @@ about what you tested.
 <summary><strong>Build from source</strong></summary>
 <br>
 
-You need the Xcode command line tools.
+You need the Xcode command line tools. With the full Xcode the build also
+gets its Shortcuts actions, and with Xcode 26 or later the Liquid Glass icon.
 
 ```sh
 git clone https://github.com/Bruno-Alumn/ThockBox.git
 cd ThockBox
-make signing-cert   # once: lets every build keep its Accessibility permission
 make run            # build dist/ThockBox.app and open it
 ```
 
-Without `make signing-cert`, builds are ad-hoc signed and each rebuild needs
-the permission again (`tccutil reset Accessibility io.github.bruno-alumn.thockbox`).
+Builds are signed with the release certificate only on a Mac that has it.
+Anywhere else they are ad-hoc signed, and each rebuild needs the
+Accessibility permission again
+(`tccutil reset Accessibility io.github.bruno-alumn.thockbox`, then allow it
+when asked).
 
 ```sh
 make test     # unit tests, a smoke test that plays every pack, and a launch check
@@ -293,7 +296,7 @@ make sounds   # rebuild the bundled sound sets (requires uv)
 make icon     # rebuild the app icon from art/logo-source.png
 make dmg      # dist/ThockBox-<version>.dmg
 make cask     # point the Homebrew cask at this version
-make release  # publish the disk image as a GitHub release (requires gh)
+make release  # publish the disk image as a GitHub release (requires gh and the Developer ID)
 ```
 
 How releases are signed, notarized and published: [docs/RELEASING.md](docs/RELEASING.md).
@@ -312,8 +315,8 @@ How releases are signed, notarized and published: [docs/RELEASING.md](docs/RELEA
 - `SoundEngine` plays samples through AVAudioEngine: eight voices, each with
   its own pitch shifter, into an EQ for the tone controls. Samples are decoded
   when a pack loads, so a key press is a single buffer schedule.
-- `MenuView` and `SettingsView` are SwiftUI and both show `AppState.status`,
-  so they always agree on what’s happening.
+- `MenuView` and `SettingsWindowView` are SwiftUI and both show
+  `AppState.status`, so they always agree on what’s happening.
 
 </details>
 
