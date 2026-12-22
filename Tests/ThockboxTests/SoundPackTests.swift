@@ -17,6 +17,17 @@ final class SoundPackTests: XCTestCase {
         XCTAssertEqual(p.samples(for: .enter, up: false), ["d.wav"], "missing class uses default")
     }
 
+    /// A hand-written pack.json can leave a key's press list empty. The key
+    /// plays the default sounds; it used to be the one silent key.
+    func testAnEmptyPressListUsesTheDefault() {
+        let p = pack([
+            "default": .init(down: ["d.wav"], up: ["u.wav"]),
+            "space": .init(down: [], up: nil),
+        ])
+        XCTAssertEqual(p.samples(for: .space, up: false), ["d.wav"])
+        XCTAssertEqual(p.samples(for: .space, up: true), ["u.wav"])
+    }
+
     func testDownOnlyPackHasNoReleaseSamples() {
         let p = pack(["default": .init(down: ["d.wav"], up: nil)])
         XCTAssertEqual(p.samples(for: .row2, up: true), [])

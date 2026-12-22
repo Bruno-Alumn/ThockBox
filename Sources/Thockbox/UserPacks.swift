@@ -30,6 +30,10 @@ enum UserPacks {
 
     struct ImportError: LocalizedError {
         let errorDescription: String?
+
+        static func tooLong(_ name: String) -> ImportError {
+            ImportError(errorDescription: "\(name) is longer than \(Int(longestSound)) seconds. Add recordings of single key presses.")
+        }
     }
 
     /// Copies the audio files in `sources` (files, or folders of them) into
@@ -67,9 +71,8 @@ enum UserPacks {
             return seconds <= longestSound
         }
         guard !files.isEmpty else {
-            throw ImportError(errorDescription: tooLong.map {
-                "\($0.lastPathComponent) is longer than \(Int(longestSound)) seconds. Add recordings of single key presses."
-            } ?? "These files couldn't be read as audio. This version of macOS may not support their format.")
+            throw tooLong.map { ImportError.tooLong($0.lastPathComponent) } ?? ImportError(errorDescription:
+                "These files couldn't be read as audio. This version of macOS may not support their format.")
         }
 
         // Named after the chosen folder, or the folder the files are in.
@@ -80,14 +83,16 @@ enum UserPacks {
         do {
             var copied: [String] = []
             for file in files {
-                // Two folders can hold files with the same name.
+                // Two folders can hold files with the same name. The disk is
+                // asked, not the list: to a Mac's disk "Key.wav" and "key.wav"
+                // are one name, and the second copy failed the whole import.
                 var target = file.lastPathComponent
                 var suffix = 2
-                while copied.contains(target) {
+                while fm.fileExists(atPath: folder.appendingPathComponent(target).path) {
                     target = "\(suffix)-\(file.lastPathComponent)"
                     suffix += 1
                 }
-                try fm.copyItem(at: file, to: folder.appendingPathComponent(target))
+                try copySound(file, to: folder.appendingPathComponent(target))
                 copied.append(target)
             }
             try write(manifest(id: id, name: name, files: copied), to: folder)
@@ -104,8 +109,8 @@ enum UserPacks {
         FileManager.default.fileExists(atPath: folder.appendingPathComponent("pack.json").path)
     }
 
-    /// Copies a ThockBox set as it is, under an id of its own so it never
-    /// replaces a set you already have.
+    /// Copies a ThockBox set's sounds as its pack.json lists them, under an
+    /// id of its own so it never replaces a set you already have.
     private static func importThockBoxPack(from source: URL, into directory: URL) throws -> String {
         let data = try Data(contentsOf: source.appendingPathComponent("pack.json"))
         guard var manifest = try? JSONDecoder().decode(SoundPackManifest.self, from: data),
@@ -117,11 +122,34 @@ enum UserPacks {
             let more = unusable.count > 1 ? " and \(unusable.count - 1) more" : ""
             throw ImportError(errorDescription: "This set lists sounds that are missing or can't be played: \(unusable[0])\(more).")
         }
+        // The limit loose recordings have. A set is loaded whole when it's
+        // chosen and again at every launch, so one long file made each of
+        // those slow, or with a length only its header claims, crashed them.
+        let sounds = listedFiles(in: manifest)
+        if let long = sounds.first(where: { (duration(of: source.appendingPathComponent($0)) ?? 0) > longestSound }) {
+            throw ImportError.tooLong(long)
+        }
+        // The name is a row in every list of sets: not a blank one.
+        let name = manifest.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        manifest.name = name.isEmpty ? source.lastPathComponent : name
         let (id, folder) = try makeFolder(named: manifest.name, in: directory)
         do {
             let fm = FileManager.default
-            for item in try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)
-            where item.lastPathComponent != "pack.json" {
+            // Only what the set plays. The folder can hold anything else: a
+            // pack.json dropped from Downloads took all of Downloads along,
+            // and exporting the set then passed that on.
+            for sound in sounds {
+                let target = folder.appendingPathComponent(sound)
+                // Listed twice under two spellings ("a.wav", "./a.wav").
+                guard !fm.fileExists(atPath: target.path) else { continue }
+                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try copySound(source.appendingPathComponent(sound), to: target)
+            }
+            // And the licence its sounds came with, as the bundled sets have.
+            for item in try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: [.isRegularFileKey])
+            where item.deletingPathExtension().lastPathComponent.uppercased() == "LICENSE"
+                && (try? item.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                && !fm.fileExists(atPath: folder.appendingPathComponent(item.lastPathComponent).path) {
                 try fm.copyItem(at: item, to: folder.appendingPathComponent(item.lastPathComponent))
             }
             manifest.id = id
@@ -133,14 +161,28 @@ enum UserPacks {
         }
     }
 
+    /// Copies one recording into a set. A link is followed to the file it
+    /// stands for: copied as a link, one that points beside itself ("../a.wav")
+    /// points at nothing from the set's folder, and that key stays silent.
+    private static func copySound(_ file: URL, to target: URL) throws {
+        try FileManager.default.copyItem(at: file.resolvingSymlinksInPath(), to: target)
+    }
+
+    /// Every file a manifest names, once each.
+    private static func listedFiles(in manifest: SoundPackManifest) -> [String] {
+        Set(manifest.keys.values.flatMap { $0.down + ($0.up ?? []) }).sorted()
+    }
+
     /// The files a manifest lists that don't exist inside `folder` or can't
     /// be opened as audio, so a set that would play nothing isn't added.
     static func unusableFiles(in manifest: SoundPackManifest, at folder: URL) -> [String] {
         let root = folder.standardizedFileURL.path + "/"
-        let listed = Set(manifest.keys.values.flatMap { $0.down + ($0.up ?? []) })
-        return listed.sorted().filter { name in
+        return listedFiles(in: manifest).filter { name in
             let url = folder.appendingPathComponent(name).standardizedFileURL
-            guard url.path.hasPrefix(root) else { return true }
+            // No ".." at all, even one that comes back in ("../Sets/a.wav"
+            // from a folder called Sets): each sound is copied under the name
+            // it's listed by, and that one would land outside the new set.
+            guard url.path.hasPrefix(root), !name.split(separator: "/").contains("..") else { return true }
             return duration(of: url) == nil
         }
     }
@@ -172,7 +214,11 @@ enum UserPacks {
         let base = "user-" + (slug.isEmpty ? "switches" : slug)
         var id = base
         var suffix = 2
-        while fm.fileExists(atPath: directory.appendingPathComponent(id).path) {
+        // A folder put here by hand keeps the id in its pack.json, whatever
+        // the folder is called. A new set given the same id is skipped as a
+        // duplicate from then on: added, and never listed.
+        let taken = Set(SoundPack.discover(in: directory).map(\.id))
+        while fm.fileExists(atPath: directory.appendingPathComponent(id).path) || taken.contains(id) {
             id = "\(base)-\(suffix)"
             suffix += 1
         }
