@@ -144,6 +144,12 @@ final class AppState: ObservableObject {
     func turnOff() {
         enabled = false
         setOffUntil(nil)
+        // So would one a Focus is holding (see applyFocusFilter), once the
+        // Focus ended and it started again.
+        if var before = beforeFocus, before.offUntil != nil {
+            before.offUntil = nil
+            beforeFocus = before
+        }
     }
 
     /// Seconds until the next 8 am, for Turn Off For › Until 8 AM.

@@ -560,6 +560,23 @@ final class AppStateTests: XCTestCase {
         XCTAssertFalse(state.enabled, "the first one's time means nothing now")
     }
 
+    /// "Off" from a script or a shortcut ends a timed off that a Focus is
+    /// holding, as it ends one that's running. The held one used to start
+    /// again when the Focus ended and turn sounds back on at its time.
+    func testTurningSoundsOffEndsATimedOffAFocusHolds() {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        for focusEnds in [300.0, 7200] {
+            state.enabled = true
+            state.turnOff(for: 3600, now: now)
+            state.applyFocusFilter(soundsOn: false, packID: nil, now: now.addingTimeInterval(60))
+            state.turnOff()
+            state.applyFocusFilter(soundsOn: true, packID: nil, now: now.addingTimeInterval(focusEnds))
+            XCTAssertFalse(state.enabled, "the Focus ended after \(focusEnds) s")
+            XCTAssertNil(state.offUntil, "nothing is left to turn them back on")
+        }
+    }
+
     /// A Focus that turns sounds off, applied while one already does (one
     /// Focus taking over from another, or macOS applying the same one
     /// again), leaves a timed off started during the first running. It was
