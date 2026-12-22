@@ -9,6 +9,9 @@ struct ThockboxApp: App {
         if CommandLine.arguments.contains("--test-audio") {
             AudioSmokeTest.run()
         }
+        // First of all, before the settings are read: a second copy quits
+        // here and leaves them to the one already running.
+        OtherCopy.giveWayIfRunning()
     }
 
     var body: some Scene {
