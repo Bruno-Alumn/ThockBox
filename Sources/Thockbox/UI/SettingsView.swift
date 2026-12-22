@@ -376,13 +376,28 @@ private struct CalendarChoice: View {
     }
 }
 
+/// A quiet hours time, saved as minutes after midnight, as the date its
+/// DatePicker shows.
+enum QuietTime {
+    /// That hour and minute on `day`, not that long after its midnight: on
+    /// the two days a year the clocks change, 22 hours after midnight is
+    /// 23:00 or 21:00, and the picker showed that for quiet hours that
+    /// start at 22:00. A time the clock skips shows the next one after it,
+    /// which is also when quiet hours start that day.
+    static func date(_ minutes: Int, on day: Date = Date(), calendar: Calendar = .current) -> Date {
+        let midnight = calendar.startOfDay(for: day)
+        return calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: midnight)
+            ?? midnight.addingTimeInterval(Double(minutes) * 60)
+    }
+}
+
 private struct MutingPage: View {
     @ObservedObject var state: AppState
 
     /// Minutes after midnight as a time of day for a DatePicker.
     static func time(_ minutes: Binding<Int>) -> Binding<Date> {
         Binding(
-            get: { Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(minutes.wrappedValue) * 60) },
+            get: { QuietTime.date(minutes.wrappedValue) },
             set: { minutes.wrappedValue = AppState.minuteOfDay($0) })
     }
 
