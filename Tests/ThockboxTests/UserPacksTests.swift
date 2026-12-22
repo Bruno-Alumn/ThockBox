@@ -308,6 +308,86 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(Set(SoundPack.discover(in: library).map(\.name)), ["Desk Board", "Board"])
     }
 
+    /// The app's state with the bundled sets and this test's own folder of
+    /// added ones, on a settings store of its own.
+    private func stateWithSets() throws -> (state: AppState, defaults: UserDefaults, bundled: URL) {
+        let suite = TestStore.name()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        state.postsNotifications = false
+        let bundled = Self.cream.deletingLastPathComponent()
+        state.reloadPacks(bundled: bundled, added: library)
+        return (state, defaults, bundled)
+    }
+
+    /// Stands in for the Trash: a folder beside the test's sets.
+    private func moveToTestTrash(_ pack: SoundPack) throws {
+        let trash = work.appendingPathComponent("Trash")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: pack.url, to: trash.appendingPathComponent(pack.url.lastPathComponent))
+    }
+
+    /// Adding a set switches to it, and the choice is saved, so it's still
+    /// the set after the next launch. One that can't be added changes nothing.
+    func testAnAddedSetBecomesTheSelectedOne() throws {
+        let (state, defaults, bundled) = try stateWithSets()
+        XCTAssertEqual(state.currentPack?.id, "cream")
+        let folder = try recordings("Desk Board", ["a.mp3": "press/GENERIC_R1.mp3"])
+        try state.importSwitchSet(from: [folder], bundled: bundled, added: library)
+        XCTAssertEqual(state.selectedPackID, "user-desk-board")
+        XCTAssertEqual(state.currentPack?.name, "Desk Board", "and it's listed")
+        XCTAssertEqual(defaults.string(forKey: "pack"), "user-desk-board", "saved")
+
+        let nothing = try recordings("Empty", ["readme.txt": "LICENSE"])
+        XCTAssertThrowsError(try state.importSwitchSet(from: [nothing], bundled: bundled, added: library))
+        XCTAssertEqual(state.selectedPackID, "user-desk-board")
+    }
+
+    /// Removing the selected set goes back to Cream and drops the apps'
+    /// choices of it: kept, they'd go to whatever set is added next under
+    /// the same name. Other apps keep theirs. If the Trash refuses (a disk
+    /// without one), nothing changes.
+    func testRemovingTheSelectedSetGoesBackToCream() throws {
+        let (state, defaults, bundled) = try stateWithSets()
+        let folder = try recordings("Desk Board", ["a.mp3": "press/GENERIC_R1.mp3"])
+        try state.importSwitchSet(from: [folder], bundled: bundled, added: library)
+        let added = try XCTUnwrap(state.currentPack)
+        state.appPacks = ["com.apple.Terminal": added.id, "com.apple.TextEdit": "oreo"]
+
+        struct NoTrash: Error {}
+        XCTAssertThrowsError(try state.removeSwitchSet(added, bundled: bundled, added: library) { _ in throw NoTrash() })
+        XCTAssertEqual(state.currentPack?.id, added.id)
+        XCTAssertEqual(state.appPacks.count, 2)
+
+        try state.removeSwitchSet(added, bundled: bundled, added: library, moveToTrash: moveToTestTrash)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: added.url.path))
+        XCTAssertFalse(state.packs.contains { $0.id == added.id }, "no longer listed")
+        XCTAssertEqual(state.selectedPackID, "cream")
+        XCTAssertEqual(defaults.string(forKey: "pack"), "cream", "saved")
+        XCTAssertEqual(state.appPacks, ["com.apple.TextEdit": "oreo"])
+        XCTAssertEqual(defaults.dictionary(forKey: "appPacks") as? [String: String], ["com.apple.TextEdit": "oreo"], "saved")
+    }
+
+    /// Removing a set that isn't the selected one leaves the selection
+    /// where it is, and a bundled set is never removed.
+    func testRemovingAnotherSetKeepsTheSelectedOne() throws {
+        let (state, _, bundled) = try stateWithSets()
+        let folder = try recordings("Desk Board", ["a.mp3": "press/GENERIC_R1.mp3"])
+        try state.importSwitchSet(from: [folder], bundled: bundled, added: library)
+        let added = try XCTUnwrap(state.currentPack)
+        state.selectedPackID = "oreo"
+        state.appPacks = ["com.apple.Terminal": added.id]
+
+        let cream = try XCTUnwrap(state.packs.first { $0.id == "cream" })
+        try state.removeSwitchSet(cream, bundled: bundled, added: library) { _ in XCTFail("a bundled set") }
+        XCTAssertTrue(state.packs.contains { $0.id == "cream" })
+
+        try state.removeSwitchSet(added, bundled: bundled, added: library, moveToTrash: moveToTestTrash)
+        XCTAssertEqual(state.selectedPackID, "oreo")
+        XCTAssertEqual(state.appPacks, [:])
+    }
+
     /// A set of yours deleted in Finder disappears the next time the menu or
     /// Settings opens, sound falls back to Cream, and the set comes back
     /// selected if it's restored.
