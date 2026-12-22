@@ -317,9 +317,6 @@ final class SoundEngine {
         engine.outputNode.presentationLatency
     }
 
-    /// After any engine stop→start cycle, player nodes report a stale
-    /// `isPlaying == true` and `play()` alone is a no-op — they render
-    /// silence forever. A stop()+play() per node fully revives them.
     private func configureSpatial() {
         let running = engine.isRunning
         engine.stop()
@@ -381,6 +378,9 @@ final class SoundEngine {
         return out
     }
 
+    /// After any engine stop→start cycle, player nodes report a stale
+    /// `isPlaying == true` and `play()` alone is a no-op — they render
+    /// silence forever. A stop()+play() per node fully revives them.
     private func reviveVoices() {
         for v in spatialVoices + voices {
             v.player.stop()
@@ -659,10 +659,7 @@ final class SoundEngine {
     /// `velocity` (0...1) scales the gain; see TypingDynamics.
     func playKey(keyClass: KeyClass, up: Bool, x: Float, velocity: Float = 1) -> Bool {
         guard let pack = currentPack else { return false }
-        let candidates = pack.samples(for: keyClass, up: up)
-        guard !candidates.isEmpty,
-              let rel = candidates.randomElement(),
-              let buffer = buffers["\(pack.id)/\(rel)"] else {
+        guard let buffer = Self.sample(from: pack.samples(for: keyClass, up: up), packID: pack.id, in: buffers) else {
             if !up {
                 klog.error("no sample for \(keyClass.rawValue, privacy: .public) in pack \(pack.id, privacy: .public)")
             }
@@ -684,8 +681,17 @@ final class SoundEngine {
         return true
     }
 
-    /// The next voice in turn that isn't sounding. Only when every voice is
-    /// busy (e.g. under a long ding) does the next one in turn get cut off.
+    /// One of `candidates`' decoded sounds, at random. A file that's gone or
+    /// didn't decode (a recording deleted from a set's folder, say) is
+    /// passed over for another on the list: picked blindly, it made its key
+    /// stay silent every few presses.
+    static func sample(from candidates: [String], packID: String,
+                       in buffers: [String: AVAudioPCMBuffer]) -> AVAudioPCMBuffer? {
+        guard let rel = candidates.randomElement() else { return nil }
+        if let buffer = buffers["\(packID)/\(rel)"] { return buffer }
+        return candidates.shuffled().lazy.compactMap { buffers["\(packID)/\($0)"] }.first
+    }
+
     /// Voices still rendering a sound (for tests: they must free up again).
     var busyVoiceCount: Int { (voices + spatialVoices).filter(\.isSounding).count }
 
@@ -700,6 +706,8 @@ final class SoundEngine {
     /// engine, the way a device does when it changes mode.
     var outputUnit: AudioUnit? { engine.outputNode.audioUnit }
 
+    /// The next voice in turn that isn't sounding. Only when every voice is
+    /// busy (e.g. under a long ding) does the next one in turn get cut off.
     static func voiceIndex(next: Int, count: Int, isBusy: (Int) -> Bool) -> Int {
         (0..<count).lazy.map { (next + $0) % count }.first { !isBusy($0) } ?? next
     }
