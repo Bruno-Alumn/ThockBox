@@ -107,7 +107,7 @@ enum PlaybackStatus: Equatable {
     var title: String {
         switch self {
         case .needsAccess: "Needs Accessibility access"
-        case .off(_, let until?): "Sounds off until \(until.formatted(date: .omitted, time: .shortened))"
+        case .off(_, let until?): "Sounds off until \(Self.time(of: until))"
         case .off: "Sounds off"
         case .blocked(let app): "Paused by \(app)"
         case .muted(.call): "Muted during a call"
@@ -125,6 +125,16 @@ enum PlaybackStatus: Equatable {
         case .muted(.place): "Muted away from your places"
         case .playing(let pack): "Playing \(pack)"
         }
+    }
+
+    /// When a timed off ends: the time alone while that's within a day,
+    /// which is all the menu's Turn Off For sets, and with its date from
+    /// then on. A script can set any date, and three days ahead "until
+    /// 9:00 AM" read as tomorrow morning.
+    static func time(of until: Date, now: Date = Date()) -> String {
+        until.timeIntervalSince(now) < 86_400
+            ? until.formatted(date: .omitted, time: .shortened)
+            : until.formatted(date: .abbreviated, time: .shortened)
     }
 
     /// One sentence of explanation, when the title alone isn't enough.

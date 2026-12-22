@@ -45,6 +45,27 @@ final class PlaybackStatusTests: XCTestCase {
         XCTAssertEqual(DockIconStyle.followsSounds.title, "Graphite while sounds are off or muted")
     }
 
+    /// A timed off that ends more than a day from now says which day. A
+    /// script can set any date (`set off until to …`), and three days
+    /// ahead the status read "Sounds off until 9:00 AM", as if that were
+    /// tomorrow morning. Within a day, which is all the menu's Turn Off For
+    /// sets, the time alone is enough.
+    func testATimedOffMoreThanADayAheadSaysTheDay() {
+        let now = Date()
+        let soon = now.addingTimeInterval(4 * 3600)
+        let far = now.addingTimeInterval(3 * 86_400)
+        let time = Date.FormatStyle(date: .omitted, time: .shortened)
+        let dayAndTime = Date.FormatStyle(date: .abbreviated, time: .shortened)
+        XCTAssertEqual(PlaybackStatus.off(shortcut: "⌃⌘K", until: soon).title, "Sounds off until \(soon.formatted(time))")
+        XCTAssertEqual(PlaybackStatus.off(shortcut: "⌃⌘K", until: far).title, "Sounds off until \(far.formatted(dayAndTime))")
+        XCTAssertNotEqual(far.formatted(dayAndTime), far.formatted(time), "the day is part of it")
+        // A day ahead to the second, as "for 1440 minutes" in Shortcuts sets it.
+        XCTAssertEqual(PlaybackStatus.time(of: now.addingTimeInterval(86_400 - 1), now: now),
+                       now.addingTimeInterval(86_400 - 1).formatted(time))
+        XCTAssertEqual(PlaybackStatus.time(of: now.addingTimeInterval(86_400), now: now),
+                       now.addingTimeInterval(86_400).formatted(dayAndTime))
+    }
+
     func testWording() {
         XCTAssertEqual(status(mute: .app("Safari")).title, "Muted in Safari")
         XCTAssertEqual(status(enabled: false).detail, "Turn it on here or with ⌃⌘K.")
