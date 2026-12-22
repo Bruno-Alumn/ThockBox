@@ -6,7 +6,7 @@ final class KeystrokeStatsTests: XCTestCase {
     private var defaults: UserDefaults!
 
     override func setUp() {
-        suite = "ThockboxTests.\(UUID().uuidString)"
+        suite = TestStore.name()
         defaults = UserDefaults(suiteName: suite)
     }
 
@@ -274,7 +274,7 @@ final class KeystrokeStatsTests: XCTestCase {
 
 final class StatsStoreTests: XCTestCase {
     func testMenuCountRefreshesOnceAfterABurst() {
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = StatsStore(defaults: defaults)

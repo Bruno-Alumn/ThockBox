@@ -5,7 +5,7 @@ final class SettingsTransferTests: XCTestCase {
     private var names: [ObjectIdentifier: String] = [:]
 
     private func suite() -> (UserDefaults, () -> Void) {
-        let name = "ThockboxTests.\(UUID().uuidString)"
+        let name = TestStore.name()
         let defaults = UserDefaults(suiteName: name)!
         names[ObjectIdentifier(defaults)] = name
         return (defaults, { defaults.removePersistentDomain(forName: name) })

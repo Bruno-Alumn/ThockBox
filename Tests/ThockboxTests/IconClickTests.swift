@@ -18,7 +18,7 @@ final class IconClickTests: XCTestCase {
     }
 
     func testTheChoiceSurvivesARelaunch() {
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         XCTAssertEqual(AppState(defaults: defaults).iconClickAction, .openMenu, "the default")

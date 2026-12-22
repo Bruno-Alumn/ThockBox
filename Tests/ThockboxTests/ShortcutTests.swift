@@ -36,7 +36,7 @@ final class ShortcutTests: XCTestCase {
         XCTAssertNotEqual(Shortcut(event: event(17, "t", [.command, .control])), onDvorak, "T on a US keyboard is another key")
         XCTAssertNotEqual(Shortcut(event: event(40, "k", [.command, .option])), .standard, "other modifiers")
 
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         XCTAssertTrue(AppState(defaults: defaults).allShortcuts.contains(onDvorak), "what the recorder asks")

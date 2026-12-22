@@ -313,7 +313,7 @@ final class UserPacksTests: XCTestCase {
     /// selected if it's restored.
     func testSetDeletedOutsideTheAppIsDropped() throws {
         let bundled = Self.cream.deletingLastPathComponent()
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
@@ -341,7 +341,7 @@ final class UserPacksTests: XCTestCase {
     @MainActor
     func testRefreshWithNothingChangedPublishesNothing() throws {
         let bundled = Self.cream.deletingLastPathComponent()
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)

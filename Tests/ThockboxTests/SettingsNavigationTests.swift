@@ -5,7 +5,7 @@ import XCTest
 @MainActor
 final class SettingsNavigationTests: XCTestCase {
     func testOpensOnTheLastPageUsed() {
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 

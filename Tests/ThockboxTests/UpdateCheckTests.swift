@@ -31,7 +31,7 @@ final class UpdateCheckTests: XCTestCase {
     private var defaults: UserDefaults!
 
     override func setUp() {
-        suite = "ThockboxTests.\(UUID().uuidString)"
+        suite = TestStore.name()
         defaults = UserDefaults(suiteName: suite)
     }
 

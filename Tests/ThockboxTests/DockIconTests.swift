@@ -25,7 +25,7 @@ final class DockIconTests: XCTestCase {
     }
 
     func testTheChoiceSurvivesARelaunch() {
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         XCTAssertEqual(AppState(defaults: defaults).dockIconStyle, .color)

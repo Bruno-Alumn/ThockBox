@@ -3,7 +3,7 @@ import XCTest
 
 final class WelcomeTests: XCTestCase {
     func testOnlyNewInstallsSeeTheWelcome() throws {
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 

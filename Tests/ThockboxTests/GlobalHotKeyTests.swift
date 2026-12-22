@@ -24,7 +24,7 @@ final class GlobalHotKeyTests: XCTestCase {
     /// every app. One that meets the rule becomes a hotkey.
     @MainActor
     func testOnlyShortcutsThatMeetTheRuleBecomeHotKeys() throws {
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let legacy = Shortcut(keyCode: 40, flags: [.option], key: "K")
@@ -48,7 +48,7 @@ final class GlobalHotKeyTests: XCTestCase {
     /// and the volume shortcuts could be recorded but never did anything.
     @MainActor
     func testALegacyOnOffShortcutLeavesTheOthersWorking() throws {
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(try JSONEncoder().encode(Shortcut(keyCode: 40, flags: [.option], key: "K")), forKey: "toggleShortcut")
