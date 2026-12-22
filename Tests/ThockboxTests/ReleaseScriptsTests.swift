@@ -465,6 +465,56 @@ final class ReleaseScriptsTests: XCTestCase {
         XCTAssertEqual(bumped.status, 0, bumped.output)
     }
 
+    // MARK: - update_cask.sh
+
+    private var cask: URL { work.appendingPathComponent("packaging/thockbox.rb") }
+
+    /// The real cask in a folder of its own, and a file for the disk image.
+    private func makeCask() throws -> String {
+        try FileManager.default.createDirectory(at: cask.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: Self.repository.appendingPathComponent("packaging/thockbox.rb"), to: cask)
+        try FileManager.default.createDirectory(at: work.appendingPathComponent("dist"), withIntermediateDirectories: true)
+        try Data("a disk image".utf8).write(to: work.appendingPathComponent("dist/ThockBox-9.9.9.dmg"))
+        return try read(cask)
+    }
+
+    func testTheCaskGetsTheVersionAndTheDiskImagesChecksum() throws {
+        let before = try makeCask()
+        let updated = try sh("\"$SCRIPTS/update_cask.sh\" 9.9.9 dist/ThockBox-9.9.9.dmg")
+        XCTAssertEqual(updated.status, 0, updated.output)
+        let sum = try sh("shasum -a 256 dist/ThockBox-9.9.9.dmg | cut -d' ' -f1").output.trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(sum.count, 64)
+        let after = try read(cask)
+        XCTAssertTrue(after.contains("  version \"9.9.9\"\n  sha256 \"\(sum)\"\n"), after)
+        // Those two lines and nothing else.
+        XCTAssertEqual(after.components(separatedBy: "\n").filter { !$0.hasPrefix("  version ") && !$0.hasPrefix("  sha256 ") },
+                       before.components(separatedBy: "\n").filter { !$0.hasPrefix("  version ") && !$0.hasPrefix("  sha256 ") })
+    }
+
+    /// Given a path with no disk image at it, the cask got the new version
+    /// and an empty sha256, and the script said it had worked.
+    func testTheCaskIsLeftAloneWithoutTheDiskImage() throws {
+        let before = try makeCask()
+        for (arguments, reason) in [
+            ("9.9.9 dist/ThockBox-9.9.9.dmgg", "isn't ThockBox-9.9.9.dmg"),
+            ("9.9.9 elsewhere/ThockBox-9.9.9.dmg", "there's no disk image at elsewhere/ThockBox-9.9.9.dmg"),
+            // Another version's image: the cask would download one file and
+            // check it against the other's checksum.
+            ("9.9.8 dist/ThockBox-9.9.9.dmg", "isn't ThockBox-9.9.8.dmg"),
+            ("'' dist/ThockBox-9.9.9.dmg", "isn't a version"),
+        ] {
+            let updated = try sh("\"$SCRIPTS/update_cask.sh\" \(arguments)")
+            XCTAssertEqual(updated.status, 1, updated.output)
+            XCTAssertTrue(updated.output.contains(reason), updated.output)
+            XCTAssertTrue(updated.output.contains("packaging/thockbox.rb is unchanged"), updated.output)
+            XCTAssertEqual(try read(cask), before, "after: \(arguments)")
+        }
+        try Data().write(to: work.appendingPathComponent("dist/ThockBox-9.9.9.dmg"))
+        let updated = try sh("\"$SCRIPTS/update_cask.sh\" 9.9.9 dist/ThockBox-9.9.9.dmg")
+        XCTAssertEqual(updated.status, 1, "an empty file is no disk image: \(updated.output)")
+        XCTAssertEqual(try read(cask), before)
+    }
+
     // MARK: - make_dmg.sh
 
     /// A minimal ThockBox.app, ad-hoc signed, that the updater would take
