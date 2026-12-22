@@ -109,6 +109,20 @@ final class MainWindow: NSObject, NSWindowDelegate {
     nonisolated static func keepsDockIcon(_ others: [Shown]) -> Bool {
         others.contains { $0.titled && ($0.visible || $0.minimized) }
     }
+
+    /// Whether opening ThockBox again, or a click on its Dock icon, should
+    /// bring up Settings.
+    static var reopenOpensSettings: Bool {
+        reopenOpensSettings(welcomeUp: WelcomeWindow.shared.isUp, whatsNewUp: WhatsNewWindow.shared.isUp)
+    }
+
+    /// With the Welcome or What's New window up, opening ThockBox again
+    /// just brings it forward: Settings used to open on top, covering the
+    /// welcome window someone clicked the Dock icon to get back to.
+    /// Otherwise it opens Settings, or brings it back from the Dock.
+    nonisolated static func reopenOpensSettings(welcomeUp: Bool, whatsNewUp: Bool) -> Bool {
+        !welcomeUp && !whatsNewUp
+    }
 }
 
 /// Which page the settings window shows; remembered between launches, like

@@ -102,9 +102,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Opening ThockBox again (Finder, Launchpad, Spotlight, Dock) while it's
-    /// running brings up the settings window.
+    /// running brings up the settings window, unless another of its windows
+    /// is up: then it just comes forward.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        MainWindow.shared.show()
+        let showsSettings = MainWindow.reopenOpensSettings
+        klog.notice("opened again: \(showsSettings ? "showing Settings" : "a window is already up", privacy: .public)")
+        if showsSettings {
+            MainWindow.shared.show()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
         return true
     }
 

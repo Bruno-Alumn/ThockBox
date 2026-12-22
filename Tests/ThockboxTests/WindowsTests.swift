@@ -1,7 +1,8 @@
 import XCTest
 @testable import Thockbox
 
-/// Which of ThockBox's windows keep it in the Dock.
+/// Which of ThockBox's windows keep it in the Dock, and what opening it
+/// again does with them.
 final class WindowsTests: XCTestCase {
     private typealias Shown = MainWindow.Shown
     private let statusItem = MainWindow.Shown(visible: true, titled: false)
@@ -19,5 +20,20 @@ final class WindowsTests: XCTestCase {
     func testWithNoWindowLeftItGoesBackToTheMenuBar() {
         XCTAssertFalse(MainWindow.keepsDockIcon([statusItem, Shown(visible: false)]))
         XCTAssertFalse(MainWindow.keepsDockIcon([]))
+    }
+
+    /// A click on the Dock icon with the Welcome or What's New window up
+    /// used to open Settings on top of it, covering the window the click
+    /// was meant to bring back (macOS's Accessibility prompt sends
+    /// ThockBox to the back on first launch).
+    func testOpeningItAgainLeavesTheWelcomeAndWhatsNewWindowsInFront() {
+        XCTAssertFalse(MainWindow.reopenOpensSettings(welcomeUp: true, whatsNewUp: false))
+        XCTAssertFalse(MainWindow.reopenOpensSettings(welcomeUp: false, whatsNewUp: true))
+    }
+
+    /// With neither up it shows Settings, as the hint for a hidden menu
+    /// bar icon promises, whatever else is on screen.
+    func testOpeningItAgainOtherwiseShowsSettings() {
+        XCTAssertTrue(MainWindow.reopenOpensSettings(welcomeUp: false, whatsNewUp: false))
     }
 }

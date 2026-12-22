@@ -12,6 +12,9 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
     private nonisolated static let finishedKey = "hasFinishedWelcome"
     private var window: NSWindow?
 
+    /// On screen right now.
+    var isUp: Bool { window?.isVisible == true }
+
     /// New installs only: someone who has used Settings before isn't new.
     nonisolated static func isNeeded(defaults: UserDefaults = .standard) -> Bool {
         !defaults.bool(forKey: finishedKey) && !defaults.bool(forKey: "hasShownSettingsWindow")
