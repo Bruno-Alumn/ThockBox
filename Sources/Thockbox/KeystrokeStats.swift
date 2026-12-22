@@ -218,8 +218,9 @@ final class StatsStore: ObservableObject {
         }
     }
 
-    func rollOver() {
-        stats.rollOver()
+    /// `now` is a parameter so tests can change the day.
+    func rollOver(now: Date = Date()) {
+        stats.rollOver(now: now)
         shown = stats
     }
 
