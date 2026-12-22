@@ -18,7 +18,9 @@ struct SetSoundsIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        AppState.shared.enabled = on
+        // Off is off until something turns sounds on again, so it also ends
+        // a timed off that would have brought them back by itself.
+        if on { AppState.shared.enabled = true } else { AppState.shared.turnOff() }
         return .result()
     }
 }

@@ -39,6 +39,17 @@ final class IntentsTests: XCTestCase {
         XCTAssertNil(AppState.shared.offUntil)
     }
 
+    /// "Turn ThockBox Sounds Off" during a timed off keeps them off: the
+    /// timer used to turn them back on after an automation had said off.
+    func testTurningSoundsOffEndsATimedOff() async throws {
+        AppState.shared.turnOff(for: 30 * 60)
+        let set = SetSoundsIntent()
+        set.on = false
+        _ = try await set.perform()
+        XCTAssertFalse(AppState.shared.enabled)
+        XCTAssertNil(AppState.shared.offUntil, "nothing left to turn them back on")
+    }
+
     func testSetVolumeClampsToRange() async throws {
         let intent = SetVolumeIntent()
         intent.percent = 30
