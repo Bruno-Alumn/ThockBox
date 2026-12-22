@@ -40,11 +40,16 @@ final class SystemStateDecisionsTests: XCTestCase {
         XCTAssertEqual(holder(apps: [4321: (nil, "Helper")]), "Helper", "a name is enough")
     }
 
-    /// A process ID no process can have is nobody, not a crash.
+    /// A process ID no process can have is nobody: not a crash, and not the
+    /// app whose process ID the low half of the number happens to be.
     func testAProcessIDThatCannotBeOneIsAnotherApp() {
-        for id in [Int.max, Int.min, Int(Int32.max) + 1, -1] {
-            XCTAssertEqual(holder(session: ["kCGSSessionSecureInputPID": id], apps: [:]), "Another app", "\(id)")
+        for id in [Int.max, Int.min, Int(Int32.max) + 1, Int(UInt32.max) + 1 + 4321] {
+            let cutShort = pid_t(truncatingIfNeeded: id)
+            XCTAssertEqual(holder(session: ["kCGSSessionSecureInputPID": id],
+                                  apps: [cutShort: ("com.example.other", "Some Other App")]),
+                           "Another app", "\(id)")
         }
+        XCTAssertEqual(holder(session: ["kCGSSessionSecureInputPID": -1], apps: [:]), "Another app")
     }
 
     /// The lock screen always holds Secure Input. The screen-lock mute

@@ -200,11 +200,13 @@ final class StatsStore: ObservableObject {
     @Published private(set) var shown: KeystrokeStats
     private var stats: KeystrokeStats
     private var refreshPending = false
-    private let refreshDelay = 0.5
+    let refreshDelay: TimeInterval
 
-    init(defaults: UserDefaults) {
+    /// `refreshDelay` is a parameter so tests need not wait half a second.
+    init(defaults: UserDefaults, refreshDelay: TimeInterval = 0.5) {
         stats = KeystrokeStats(defaults: defaults)
         shown = stats
+        self.refreshDelay = refreshDelay
     }
 
     func record() {

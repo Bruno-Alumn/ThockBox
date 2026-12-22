@@ -277,7 +277,9 @@ final class StatsStoreTests: XCTestCase {
         let suite = TestStore.name()
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let store = StatsStore(defaults: defaults)
+        // The app waits half a second before it shows a count; the test a
+        // hundredth, and looks a tenth of a second on.
+        let store = StatsStore(defaults: defaults, refreshDelay: 0.01)
         var publishes = 0
         let sub = store.objectWillChange.sink { publishes += 1 }
         defer { sub.cancel() }
@@ -286,10 +288,35 @@ final class StatsStoreTests: XCTestCase {
         XCTAssertEqual(store.shown.today, 0, "no re-render per key press")
 
         let refreshed = expectation(description: "refreshed")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { refreshed.fulfill() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { refreshed.fulfill() }
         wait(for: [refreshed], timeout: 2)
         XCTAssertEqual(store.shown.today, 50)
         XCTAssertEqual(publishes, 1, "one refresh for the whole burst")
+    }
+
+    /// After a refresh, the next key press starts a new wait: the count in
+    /// the menu keeps up for as long as the app runs, not only for the
+    /// first burst. Left waiting for a refresh that had already come, it
+    /// showed the first burst's count until ThockBox was reopened.
+    /// The app's own wait is half a second: "at most twice a second".
+    func testTheMenuCountKeepsRefreshingAfterTheFirstBurst() {
+        let suite = TestStore.name()
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(StatsStore(defaults: defaults).refreshDelay, 0.5)
+        let store = StatsStore(defaults: defaults, refreshDelay: 0.01)
+        for burst in 1...2 {
+            store.record()
+            store.record()
+            XCTAssertEqual(store.shown.today, (burst - 1) * 2, "not yet")
+            // Fulfilled by the refresh itself, so the test waits no longer
+            // than the refresh takes.
+            let refreshed = expectation(description: "burst \(burst) is shown")
+            let sub = store.$shown.dropFirst().sink { _ in refreshed.fulfill() }
+            wait(for: [refreshed], timeout: 2)
+            sub.cancel()
+            XCTAssertEqual(store.shown.today, burst * 2)
+        }
     }
 
 

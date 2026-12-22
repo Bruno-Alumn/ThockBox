@@ -71,6 +71,11 @@ final class ChartNamesTests: XCTestCase {
         honolulu.timeZone = TimeZone(identifier: "Pacific/Honolulu")!
         XCTAssertEqual(KeystrokeChart.dayName(at(3, 15, 0, in: honolulu), calendar: honolulu,
                                               locale: Locale(identifier: "en_US")), "Monday")
+        // Late on Sunday evening in Honolulu it is Monday in most of the
+        // world, Monday evening in Tokyo: with this and the Tokyo midnight
+        // above, no time zone the Mac could be in gives both names by itself.
+        XCTAssertEqual(KeystrokeChart.dayName(at(3, 14, 23, in: honolulu), calendar: honolulu,
+                                              locale: Locale(identifier: "en_US")), "Sunday")
     }
 
     /// The week's chart has a bar for each of the last seven days, today
