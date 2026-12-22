@@ -17,8 +17,14 @@
    so: the Developer ID is in the keychain; `CHANGELOG.md` has the version's
    section; the checkout is `main`, with nothing uncommitted or untracked
    (the cask aside), at the same commit as `main` on GitHub, which is where
-   GitHub puts the tag; `v<version>` isn't published yet; `gh` is signed in;
-   and notarytool can sign in with its keychain profile.
+   GitHub puts the tag; `v<version>` isn't published yet, and isn't a tag
+   only this checkout has (GitHub makes the tag; don't tag by hand); Xcode
+   is selected, not just the command line tools, which build an app without
+   its Shortcuts actions; `gh` is signed in; and notarytool can sign in with
+   its keychain profile.
+
+   The build then stops if the Liquid Glass icon can't be compiled (it needs
+   Xcode 26 or later), where `make bundle` alone would leave it out.
 3. Land the cask's new version and checksum through a PR.
 4. Copy `packaging/thockbox.rb` to `Casks/thockbox.rb` in
    `Bruno-Alumn/homebrew-thockbox`, then commit and push.
