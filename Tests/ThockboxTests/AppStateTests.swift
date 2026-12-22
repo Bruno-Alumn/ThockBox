@@ -507,6 +507,9 @@ final class AppStateTests: XCTestCase {
         let state = AppState(defaults: defaults)
         state.turnOff(for: 3600, now: now)
         state.applyFocusFilter(soundsOn: false, packID: nil, now: now.addingTimeInterval(600))
+        // Held, not left running to be waited out: the menu would go on
+        // showing a time at which, with the Focus still on, nothing happens.
+        XCTAssertNil(state.offUntil, "held by the Focus")
         state.resumeIfDue(now: now.addingTimeInterval(3600))
         XCTAssertFalse(state.enabled, "the Focus still says off")
         XCTAssertNil(AppState(defaults: defaults).offUntil, "also after a relaunch during the Focus")
