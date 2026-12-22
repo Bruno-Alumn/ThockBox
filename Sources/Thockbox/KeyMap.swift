@@ -2,7 +2,7 @@ import Carbon.HIToolbox
 import Foundation
 
 /// Sound class a physical key belongs to. Packs map these to sample files.
-enum KeyClass: String {
+enum KeyClass: String, CaseIterable {
     case space, enter, backspace
     case row0, row1, row2, row3, row4
     case `default`
