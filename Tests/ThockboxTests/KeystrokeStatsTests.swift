@@ -235,7 +235,8 @@ final class StatsStoreTests: XCTestCase {
 
 
     func testChartBarsReadAsKeystrokes() {
-        XCTAssertEqual(KeystrokeChart.spoken(0), "0 keystrokes")
+        // In the Mac's own digits, like the last line: "٠" where the region is set to Arabic.
+        XCTAssertEqual(KeystrokeChart.spoken(0), 0.formatted() + " keystrokes")
         XCTAssertEqual(KeystrokeChart.spoken(1), "1 keystroke")
         XCTAssertEqual(KeystrokeChart.spoken(1234), 1234.formatted() + " keystrokes")
     }
