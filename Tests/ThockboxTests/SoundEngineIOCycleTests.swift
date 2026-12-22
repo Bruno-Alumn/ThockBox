@@ -16,6 +16,10 @@ final class SoundEngineIOCycleTests: XCTestCase {
     /// No call on the main thread may take longer than this. A player that
     /// waits for a render takes 5 s, so the margin is wide on both sides.
     private static let longestCall: TimeInterval = 0.5
+    /// Restarting the engine and its eight players may take longer than a
+    /// key: 0.8 s has been seen on a hosted runner with nothing waiting.
+    /// Still half of what one player waiting for a render takes.
+    private static let longestRestart: TimeInterval = 2.5
     private static let longerCycle: UInt32 = 512
 
     private func ioCycle(_ unit: AudioUnit) -> UInt32 {
@@ -102,13 +106,13 @@ final class SoundEngineIOCycleTests: XCTestCase {
 
         // Switching spatial audio restarts the engine and every player.
         let on = seconds { engine.spatial = true }
-        XCTAssertLessThan(on, Self.longestCall, "switching spatial audio on blocked the main thread")
+        XCTAssertLessThan(on, Self.longestRestart, "switching spatial audio on blocked the main thread")
         try XCTSkipIf(ioCycle(unit) != Self.longerCycle, "the cycle didn't grow at the restart")
         playKeys(on: engine, "spatial")
         try assertRendered(engine, "spatial")
 
         let off = seconds { engine.spatial = false }
-        XCTAssertLessThan(off, Self.longestCall, "switching spatial audio off blocked the main thread")
+        XCTAssertLessThan(off, Self.longestRestart, "switching spatial audio off blocked the main thread")
         try XCTSkipIf(ioCycle(unit) != Self.longerCycle, "the cycle didn't grow at the restart")
         playKeys(on: engine, "spatial off again")
         try assertRendered(engine, "spatial off again")
