@@ -203,6 +203,36 @@ final class UserPacksTests: XCTestCase {
         XCTAssertNoThrow(try attempt(["a.mp3"]))
     }
 
+    /// A pack.json written by hand that can't be read is refused with what's
+    /// wrong with it. "Isn't a valid ThockBox switch set" was all it said,
+    /// whichever entry was missing or of the wrong kind.
+    func testAnInvalidPackJSONSaysWhatIsWrong() throws {
+        let folder = try recordings("Hand Made", ["a.mp3": "press/GENERIC_R1.mp3"])
+        func refusal(_ json: String) throws -> String {
+            try json.write(to: folder.appendingPathComponent("pack.json"), atomically: true, encoding: .utf8)
+            var said = ""
+            XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library), json) {
+                said = $0.localizedDescription
+            }
+            let start = "This folder's pack.json isn't a valid ThockBox switch set: "
+            XCTAssertTrue(said.hasPrefix(start), said)
+            return String(said.dropFirst(start.count))
+        }
+        let keys = #""keys":{"default":{"down":["a.mp3"]}}"#
+        XCTAssertEqual(try refusal(#"{"id":"x","name":"X",\#(keys),"gainDb":"loud"}"#), #""gainDb" should be a number."#)
+        XCTAssertEqual(try refusal(#"{"id":"x",\#(keys)}"#), #""name" is missing."#)
+        XCTAssertEqual(try refusal(#"{"id":"x","name":7,\#(keys)}"#), #""name" should be text in quotes."#)
+        XCTAssertEqual(try refusal(#"{"id":"x","name":"X","keys":{"default":{"down":"a.mp3"}}}"#),
+                       #""keys › default › down" should be a list in [ ]."#)
+        XCTAssertEqual(try refusal(#"{"id":"x","name":"X","keys":{"default":{"up":["a.mp3"]}}}"#),
+                       #""keys › default › down" is missing."#)
+        XCTAssertEqual(try refusal(#"{"id":"x","name":"X","keys":["a.mp3"]}"#), #""keys" should be a group in { }."#)
+        XCTAssertEqual(try refusal(#"{"id":"x","name":"X","keys":{"space":{"down":["a.mp3"]}}}"#),
+                       #""keys" needs a "default" with at least one "down" sound."#)
+        XCTAssertEqual(try refusal(#"{"id":"x","name":"X",\#(keys)"#), "it isn't valid JSON.")
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
+    }
+
     /// Eleven seconds of a quiet tone: far longer than any key.
     private func longRecording(at url: URL) throws {
         let format = AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1)!

@@ -131,9 +131,17 @@ enum UserPacks {
     /// id of its own so it never replaces a set you already have.
     private static func importThockBoxPack(from source: URL, into directory: URL) throws -> String {
         let data = try Data(contentsOf: source.appendingPathComponent("pack.json"))
-        guard var manifest = try? JSONDecoder().decode(SoundPackManifest.self, from: data),
-              manifest.keys[KeyClass.default.rawValue]?.down.isEmpty == false else {
-            throw ImportError(errorDescription: "This folder's pack.json isn't a valid ThockBox switch set.")
+        // With what's wrong, for a pack.json written by hand: "isn't valid"
+        // alone left its writer to guess which entry.
+        let invalid = "This folder's pack.json isn't a valid ThockBox switch set"
+        var manifest: SoundPackManifest
+        do {
+            manifest = try JSONDecoder().decode(SoundPackManifest.self, from: data)
+        } catch {
+            throw ImportError(errorDescription: "\(invalid): \(SoundPackManifest.problem(in: error)).")
+        }
+        guard manifest.keys[KeyClass.default.rawValue]?.down.isEmpty == false else {
+            throw ImportError(errorDescription: "\(invalid): \"keys\" needs a \"default\" with at least one \"down\" sound.")
         }
         let sounds = listedFiles(in: manifest)
         guard sounds.count <= mostSounds else {

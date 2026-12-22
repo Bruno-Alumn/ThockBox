@@ -26,6 +26,31 @@ struct SoundPackManifest: Codable {
     /// hundred times over, at full scale wherever the volume slider was.
     /// Under -24 dB a set is close to silent, with nothing to say why.
     static let gainRange: ClosedRange<Float> = -24...12
+
+    /// What's wrong with a pack.json that couldn't be read, for the person
+    /// who wrote it: which entry, and what it should have been.
+    static func problem(in error: Error) -> String {
+        func entry(_ path: [CodingKey]) -> String {
+            "\"" + path.map(\.stringValue).joined(separator: " › ") + "\""
+        }
+        switch error as? DecodingError {
+        case .keyNotFound(let key, let context)?:
+            return "\(entry(context.codingPath + [key])) is missing"
+        case .valueNotFound(_, let context)?:
+            return "\(entry(context.codingPath)) is empty"
+        case .typeMismatch(let type, let context)?:
+            // The decoder names a list and a group by these two types,
+            // whatever they hold.
+            let wanted = type == String.self ? "text in quotes"
+                : type == Float.self ? "a number"
+                : type == [Any].self ? "a list in [ ]"
+                : type == [String: Any].self ? "a group in { }"
+                : "another kind of value"
+            return "\(entry(context.codingPath)) should be \(wanted)"
+        default:
+            return "it isn't valid JSON"
+        }
+    }
 }
 
 struct SoundPack: Identifiable {
