@@ -51,7 +51,7 @@ struct SettingsPageView: View {
             case .sound: SoundPage(state: state)
             case .keys: KeysPage(state: state)
             case .muting: MutingPage(state: state)
-            case .activity: ActivityPage(store: state.stats)
+            case .activity: ActivityPage(counts: state.stats.activity)
             case .general: GeneralPage(state: state)
             }
         }
@@ -124,9 +124,10 @@ private struct SoundPage: View {
                 Toggle("Play keyboard sounds", isOn: $state.enabled)
             } footer: {
                 if let until = state.offUntil {
-                    formFooter("Back on at \(until.formatted(date: .omitted, time: .shortened)).")
+                    formFooter("Back on \(PlaybackStatus.resumeTime(until, bareTimePrefix: "at ")).")
                 } else {
                     formFooter("Shortcut: \(state.toggleShortcut.display)")
+                        .accessibilityLabel("Shortcut: \(state.toggleShortcut.spoken)")
                 }
             }
 
@@ -240,7 +241,7 @@ private struct SoundPage: View {
         panel.allowedContentTypes = [.audio, .folder]
         panel.allowsMultipleSelection = true
         panel.prompt = "Add"
-        panel.message = "Choose a Mechvibes sound pack folder, a folder of key recordings, or the recordings themselves."
+        panel.message = "Choose a Mechvibes pack folder, a folder of key recordings, or the recordings themselves."
         guard panel.runModal() == .OK else { return }
         importSwitchSet(from: panel.urls)
     }
@@ -255,7 +256,7 @@ private struct SoundPage: View {
 
     private func export(_ pack: SoundPack) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = pack.name
+        panel.nameFieldStringValue = UserPacks.exportName(for: pack)
         panel.canCreateDirectories = true
         panel.prompt = "Export"
         panel.message = "\(pack.name) is saved as a folder. Anyone can add it with Add Your Own."
@@ -323,6 +324,7 @@ private struct KeysPage: View {
                 Toggle("Modifier keys (⌃ ⌥ ⇧ ⌘)", isOn: Binding(
                     get: { !state.muteModifiers },
                     set: { state.muteModifiers = !$0 }))
+                    .accessibilityLabel("Modifier keys: Control, Option, Shift, Command")
                 Toggle("Function keys", isOn: $state.functionKeysAudible)
                 Toggle("Key releases", isOn: $state.keyReleaseSounds)
                 Toggle(isOn: $state.generatedKeySounds) {
@@ -376,20 +378,35 @@ private struct CalendarChoice: View {
     }
 }
 
+/// A quiet hours time, saved as minutes after midnight, as the date its
+/// DatePicker shows.
+enum QuietTime {
+    /// That hour and minute on `day`, not that long after its midnight: on
+    /// the two days a year the clocks change, 22 hours after midnight is
+    /// 23:00 or 21:00, and the picker showed that for quiet hours that
+    /// start at 22:00. A time the clock skips shows the next one after it,
+    /// which is also when quiet hours start that day.
+    static func date(_ minutes: Int, on day: Date = Date(), calendar: Calendar = .current) -> Date {
+        let midnight = calendar.startOfDay(for: day)
+        return calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: midnight)
+            ?? midnight.addingTimeInterval(Double(minutes) * 60)
+    }
+}
+
 private struct MutingPage: View {
     @ObservedObject var state: AppState
 
     /// Minutes after midnight as a time of day for a DatePicker.
     static func time(_ minutes: Binding<Int>) -> Binding<Date> {
         Binding(
-            get: { Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(minutes.wrappedValue) * 60) },
+            get: { QuietTime.date(minutes.wrappedValue) },
             set: { minutes.wrappedValue = AppState.minuteOfDay($0) })
     }
 
     /// One line for each Mute During option that's on, where it isn't obvious.
     private var muteDuringNote: String? {
         let notes = [
-            state.muteDuringMeetings ? "All-day, free and declined events don't count." : nil,
+            state.muteDuringMeetings ? "All-day, free, declined and canceled events don't count." : nil,
             ScreenCapture.isAvailable && state.muteWhileSharing ? "Screen sharing includes mirroring and apps that watch the screen." : nil,
             AudioActivityMonitor.isSupported && state.muteWhileMedia ? "If an app keeps its sound open while silent, uncheck it under Playing now." : nil,
             state.muteWhileGaming ? "Games are apps filed under Games or installed by Steam." : nil,
@@ -513,8 +530,9 @@ private struct MutingPage: View {
 
 // MARK: - Activity
 
-private struct ActivityPage: View {
-    @ObservedObject var store: StatsStore
+struct ActivityPage: View {
+    /// Not the store itself: these stop coming while the window is closed.
+    @ObservedObject var counts: ActivityCounts
 
     /// "Monday, Nov 2" for a "2026-11-02" stamp, or the stamp if it won't parse.
     static func dayName(_ stamp: String) -> String {
@@ -529,10 +547,10 @@ private struct ActivityPage: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Today") { Text(store.shown.today.formatted()).monospacedDigit() }
-                LabeledContent("All time") { Text(store.shown.total.formatted()).monospacedDigit() }
+                LabeledContent("Today") { Text(counts.shown.today.formatted()).monospacedDigit() }
+                LabeledContent("All time") { Text(counts.shown.total.formatted()).monospacedDigit() }
                 LabeledContent("Typing speed today") {
-                    if let wpm = store.shown.wordsPerMinute {
+                    if let wpm = counts.shown.wordsPerMinute {
                         Text("\(wpm) words per minute").monospacedDigit()
                     } else {
                         Text("Not enough typing yet").foregroundStyle(.secondary)
@@ -544,22 +562,22 @@ private struct ActivityPage: View {
                 formFooter("Typing speed counts five keystrokes as a word and leaves out pauses over two seconds. Only counts are kept, never what you type.")
             }
 
-            if store.shown.today > 0 {
+            if counts.shown.today > 0 {
                 Section("Today by Hour") {
-                    HourlyChart(store: store)
+                    HourlyChart(counts: counts)
                 }
             }
 
             Section("Last 7 Days") {
-                if store.shown.lastWeek().allSatisfy({ $0.count == 0 }) {
+                if counts.shown.lastWeek().allSatisfy({ $0.count == 0 }) {
                     Text("Nothing yet.")
                         .foregroundStyle(.secondary)
                 } else {
-                    KeystrokeChart(store: store)
+                    KeystrokeChart(counts: counts)
                 }
             }
 
-            if let best = store.shown.bestDay {
+            if let best = counts.shown.bestDay {
                 Section("Last 30 Days") {
                     LabeledContent("Best day") {
                         let day = Self.dayName(best.date)
@@ -569,12 +587,12 @@ private struct ActivityPage: View {
                             Text("\(best.count.formatted()) on \(day)").monospacedDigit()
                         }
                     }
-                    if let average = store.shown.dailyAverage {
+                    if let average = counts.shown.dailyAverage {
                         LabeledContent("Daily average", value: average.formatted())
                     }
-                    let streak = store.shown.streak()
+                    let streak = counts.shown.streak()
                     if streak >= 2 {
-                        LabeledContent("Streak", value: "\(streak) days in a row")
+                        LabeledContent("Streak", value: "\(streak.formatted()) days in a row")
                     }
                 }
             }
@@ -594,7 +612,7 @@ private struct ActivityPage: View {
         panel.allowedContentTypes = [.commaSeparatedText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try store.shown.csv().write(to: url, atomically: true, encoding: .utf8)
+            try counts.shown.csv().write(to: url, atomically: true, encoding: .utf8)
         } catch {
             showError("Couldn't Export Daily Counts", error)
         }
@@ -620,7 +638,11 @@ private struct GeneralPage: View {
                 }
                 Toggle(isOn: $state.notifySetChanges) {
                     Text("Notify when the switch set changes")
-                    Text("When a Focus, Shortcuts or AppleScript picks a different set.")
+                    if state.notifySetChanges && state.notificationsRefused {
+                        Text("ThockBox isn't allowed to show notifications. Allow them in System Settings › Notifications.")
+                    } else {
+                        Text("When a Focus, Shortcuts, AppleScript, your next-set shortcut or a new day picks a different set.")
+                    }
                 }
             }
 
@@ -642,7 +664,7 @@ private struct GeneralPage: View {
                     }
                     Toggle("Show today's keystrokes", isOn: $state.showKeystrokesInMenuBar)
                     Toggle("Show today's typing speed", isOn: $state.showSpeedInMenuBar)
-                    Toggle("Dim the icon while sounds are off", isOn: $state.dimIconWhenOff)
+                    Toggle("Dim the icon while sounds are off or muted", isOn: $state.dimIconWhenOff)
                 }
             }
 
@@ -690,7 +712,9 @@ private struct GeneralPage: View {
         panel.allowedContentTypes = [.propertyList]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try SettingsTransfer.export(from: .standard).write(to: url)
+            // With what the sets in use are called, for a Mac that lacks one.
+            let names = Dictionary(state.packs.map { ($0.id, $0.name) }) { first, _ in first }
+            try SettingsTransfer.export(from: .standard, setNames: names).write(to: url)
         } catch {
             showError("Couldn't Export Settings", error)
         }
@@ -701,10 +725,31 @@ private struct GeneralPage: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.propertyList]
         panel.prompt = "Import"
+        // Nothing else asks before the settings here are replaced.
+        panel.message = "Choose a settings file exported from ThockBox. Its settings replace the ones on this Mac, and ThockBox restarts."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try SettingsTransfer.importSettings(Data(contentsOf: url), into: .standard)
-            Relaunch.now()
+            let data = try Data(contentsOf: url)
+            // Sets added on the other Mac don't come with its settings. Said
+            // before anything changes, while it can still be called off.
+            let missing = SettingsTransfer.missingSets(in: data, known: state.packs.map(\.id))
+            if !missing.isEmpty {
+                let alert = NSAlert()
+                alert.messageText = missing.count == 1 ? "A Switch Set Isn't on This Mac" : "Some Switch Sets Aren't on This Mac"
+                alert.informativeText = SettingsTransfer.missingSetsNote(missing)
+                alert.addButton(withTitle: "Import")
+                alert.addButton(withTitle: "Cancel")
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+            }
+            try SettingsTransfer.importSettings(data, into: .standard)
+            Relaunch.now { _ in
+                // Still running on the old settings, and nothing said so.
+                // The words the updater uses when it can't reopen ThockBox.
+                let alert = NSAlert()
+                alert.messageText = "Settings Imported"
+                alert.informativeText = "Quit and reopen ThockBox to finish."
+                alert.runModal()
+            }
         } catch {
             showError("Couldn't Import Settings", error)
         }

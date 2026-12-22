@@ -8,7 +8,7 @@ final class PlacesTests: XCTestCase {
     private var defaults: UserDefaults!
 
     override func setUp() {
-        suite = "ThockboxTests.\(UUID().uuidString)"
+        suite = TestStore.name()
         defaults = UserDefaults(suiteName: suite)
     }
 
@@ -119,6 +119,42 @@ final class PlacesTests: XCTestCase {
         let reloaded = AppState(defaults: defaults)
         XCTAssertEqual(reloaded.places.map(\.name), ["Work", "Library"])
         XCTAssertEqual(reloaded.places[0].id, office.id)
+    }
+
+    /// Location Services off for the whole Mac is its own cause, and the
+    /// message names it. Add Current Location used to say "Check that Wi-Fi
+    /// is on" when ThockBox had never been asked about location.
+    func testAddingAPlaceWithLocationServicesOffSaysSo() throws {
+        let state = makeState()
+        var message: String?
+        state.addCurrentPlace(servicesEnabled: false) { message = $0 }
+        let said = try XCTUnwrap(message, "answers at once: there's nothing to wait for")
+        XCTAssertTrue(said.contains("Location Services is off for this Mac"), said)
+        XCTAssertFalse(said.contains("Wi-Fi"), said)
+        XCTAssertEqual(state.places.count, 2, "nothing was added")
+    }
+
+    /// A name field writes to its own place wherever that place now is in
+    /// the list, and nowhere once the place is removed. Tied to its row, a
+    /// write from a field still being edited as its place is removed goes
+    /// to the place that moved up, or past the end of the list.
+    func testANameFieldWritesOnlyToItsOwnPlace() {
+        let state = makeState()
+        let officeName = PlacesList.name(of: office.id, in: state)
+        let libraryName = PlacesList.name(of: library.id, in: state)
+        officeName.wrappedValue = "Work"
+        XCTAssertEqual(state.places.map(\.name), ["Work", "Library"])
+
+        state.places.removeAll { $0.id == office.id }
+        officeName.wrappedValue = "Work again"
+        XCTAssertEqual(state.places.map(\.name), ["Library"], "not the place that moved up into its row")
+        XCTAssertEqual(officeName.wrappedValue, "")
+        libraryName.wrappedValue = "Reading room"
+        XCTAssertEqual(state.places.map(\.name), ["Reading room"], "found in its new row")
+
+        state.places.removeAll()
+        libraryName.wrappedValue = "Gone"
+        XCTAssertTrue(state.places.isEmpty, "the last row's field has no row to write past")
     }
 
     func testRegionMatchesThePlace() {

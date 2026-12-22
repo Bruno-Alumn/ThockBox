@@ -69,12 +69,38 @@ struct TappableAppIcon: View {
     }
 }
 
+/// How long the output takes to play a sound, in milliseconds, for the
+/// "Play through" row, kept for a short while. The row is made again
+/// whenever any setting changes, which is every tick of a slider drag on
+/// the same page, and asking the engine takes ~0.7 ms: more than the app
+/// names and icons AppLookup keeps.
+final class OutputDelay {
+    /// Long enough for a drag; short enough that a delay that changes by
+    /// itself (headphones switching to their call mode) soon shows.
+    static let keptFor: TimeInterval = 5
+
+    private var found: (output: String, milliseconds: Int, at: TimeInterval)?
+    /// How many times the engine was actually asked, for tests.
+    private(set) var lookups = 0
+
+    /// `output` names where sound goes now; a different one asks at once.
+    func milliseconds(for output: String, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                      latency: () -> TimeInterval) -> Int {
+        if let found, found.output == output, now - found.at < Self.keptFor { return found.milliseconds }
+        lookups += 1
+        let milliseconds = Int((latency() * 1000).rounded())
+        found = (output, milliseconds, now)
+        return milliseconds
+    }
+}
+
 struct OutputDevicePicker: View {
     @ObservedObject var state: AppState
     // Cached: enumerating CoreAudio devices inside body is slow, and body
     // re-runs on every AppState change.
     @State private var devices: [AudioDevices.Device] = []
     @State private var deviceMonitor: SystemAudioListener?
+    @State private var delay = OutputDelay()
 
     var body: some View {
         Picker(selection: Binding(
@@ -107,7 +133,13 @@ struct OutputDevicePicker: View {
 
     // Bluetooth headphones buffer ~100–250 ms on their own; say so,
     // since it reads as the app lagging.
-    private var latencyMs: Int { Int((state.engine.outputLatency * 1000).rounded()) }
+    private var latencyMs: Int {
+        // Asked again when sound goes to another device, and when it starts
+        // or stops: a device picked while sounds are off or muted is only
+        // given to the engine once they play.
+        let output = "\(state.activeOutputUID ?? "") \(state.enabled && !state.isAutomaticallyMuted)"
+        return delay.milliseconds(for: output) { state.engine.outputLatency }
+    }
 }
 
 /// The settings window's update row: current version, check status, and
@@ -158,19 +190,51 @@ struct UpdateStatusView: View {
     }
 }
 
+/// The names and icons of apps in a list, by bundle ID, kept for a short
+/// while. A list's rows are made again whenever any setting changes, which
+/// is every tick of a slider drag on the same page, and finding an app's
+/// name and icon takes ~0.15 ms: Launch Services, its Info.plist, its icon.
+final class AppLookup {
+    struct App {
+        let name: String
+        let icon: NSImage
+    }
+
+    /// Long enough for a drag; short enough that an app installed, renamed
+    /// or removed meanwhile soon shows as it is.
+    static let keptFor: TimeInterval = 30
+
+    private var found: [String: (app: App, at: TimeInterval)] = [:]
+    /// How many apps were actually looked up, for tests.
+    private(set) var lookups = 0
+
+    /// An app that isn't installed shows its bundle ID and a plain app icon.
+    func app(_ bundleID: String, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> App {
+        if let hit = found[bundleID], now - hit.at < Self.keptFor { return hit.app }
+        lookups += 1
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        let app = App(name: url.map(MutedAppsList.appName) ?? bundleID,
+                      icon: url.map { NSWorkspace.shared.icon(forFile: $0.path) }
+                          ?? NSWorkspace.shared.icon(for: .applicationBundle))
+        found[bundleID] = (app, now)
+        return app
+    }
+}
+
 /// The apps ThockBox stays quiet in: a standard list with + and − below.
 struct MutedAppsList: View {
     @ObservedObject var state: AppState
     @State private var selection: Set<String> = []
+    @State private var lookup = AppLookup()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             List(state.mutedApps, id: \.self, selection: $selection) { id in
-                let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+                let app = lookup.app(id)
                 Label {
-                    Text(url.map(Self.appName) ?? id)
+                    Text(app.name)
                 } icon: {
-                    Image(nsImage: url.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSWorkspace.shared.icon(for: .applicationBundle))
+                    Image(nsImage: app.icon)
                         .resizable()
                         .frame(width: 16, height: 16)
                 }
@@ -283,6 +347,12 @@ struct ShortcutRecorder: View {
         // user is in another app, where key presses never reach the recorder.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             stop()
+        }
+        // Nor while its window is closed: the view outlives the window, so
+        // closing it mid-recording isn't a disappearance, and with another
+        // ThockBox window still open the app doesn't leave the front either.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            if (note.object as? NSWindow)?.styleMask.contains(.titled) == true { stop() }
         }
         // Another row started recording: this one is done, or it would go
         // on swallowing every key press in the window.

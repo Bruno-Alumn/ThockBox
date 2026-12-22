@@ -9,6 +9,9 @@ struct ThockboxApp: App {
         if CommandLine.arguments.contains("--test-audio") {
             AudioSmokeTest.run()
         }
+        // First of all, before the settings are read: a second copy quits
+        // here and leaves them to the one already running.
+        OtherCopy.giveWayIfRunning()
     }
 
     var body: some Scene {
@@ -34,8 +37,8 @@ private struct MenuBarLabel: View {
     let stats: StatsStore
 
     var body: some View {
-        let icon = Image(nsImage: state.status.isPlaying ? MenuBarIcon.on
-                         : state.dimIconWhenOff ? MenuBarIcon.offDimmed : MenuBarIcon.off)
+        let icon = Image(nsImage: MenuBarIcon.image(playing: state.status.isPlaying,
+                                                    dimWhenOff: state.dimIconWhenOff))
         if state.showKeystrokesInMenuBar || state.showSpeedInMenuBar {
             KeystrokeLabel(stats: stats, icon: icon,
                            count: state.showKeystrokesInMenuBar, speed: state.showSpeedInMenuBar)
@@ -70,14 +73,20 @@ enum MenuBarText {
     static func text(today: Int?, wordsPerMinute: Int?) -> String {
         var parts: [String] = []
         if let today { parts.append(today.formatted(.number.notation(.compactName))) }
-        if let wordsPerMinute { parts.append("\(wordsPerMinute) wpm") }
+        if let wordsPerMinute { parts.append("\(wordsPerMinute.formatted()) wpm") }
         return parts.joined(separator: " · ")
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Read first: what started this copy can only be told while it
+        // finishes launching.
+        let launch = Launch.current(opensAtLogin: UserDefaults.standard.bool(forKey: "launchAtLogin"))
         AppState.shared.startUp()
+        // After startUp, which adds the key listener's own mouse monitor:
+        // the monitor added last is asked first, and this one has to keep
+        // a click on the icon from that one (see IconClick).
         IconClick.install(state: AppState.shared)
         DockIcon.install(state: AppState.shared)
         Updater.shared.startUp()
@@ -90,18 +99,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let notes = WhatsNew.afterLaunch(usedBefore: !isNew)
         if isNew {
             WelcomeWindow.shared.show(askingForAccess: true)
-        } else if defaults.bool(forKey: "showSettingsAfterUpdate") {
-            defaults.set(false, forKey: "showSettingsAfterUpdate")
-            MainWindow.shared.show()
+        } else if defaults.bool(forKey: MainWindow.needsAccessAgainKey) {
+            defaults.set(false, forKey: MainWindow.needsAccessAgainKey)
+            MainWindow.shared.show(askingForAccess: true)
         } else if let notes {
             WhatsNewWindow.shared.show(notes)
+        } else if Launch.opensSettings(iconShown: AppState.shared.showMenuBarIcon, launch: launch) {
+            // No menu bar icon to start in: see Launch.opensSettings.
+            MainWindow.shared.show()
         }
+        klog.notice("launch: \(String(describing: launch), privacy: .public), menu bar icon \(AppState.shared.showMenuBarIcon ? "shown" : "hidden", privacy: .public), Settings \(MainWindow.shared.isOpen ? "open" : "closed", privacy: .public)")
     }
 
     /// Opening ThockBox again (Finder, Launchpad, Spotlight, Dock) while it's
-    /// running brings up the settings window.
+    /// running brings up the settings window, unless another of its windows
+    /// is up: then it just comes forward.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        MainWindow.shared.show()
+        let showsSettings = MainWindow.reopenOpensSettings
+        klog.notice("opened again: \(showsSettings ? "showing Settings" : "a window is already up", privacy: .public)")
+        if showsSettings {
+            MainWindow.shared.show()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
         return true
     }
 
@@ -117,23 +137,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc var soundsEnabled: Bool {
         get { AppState.shared.enabled }
-        set { AppState.shared.enabled = newValue }
+        // Off from a script is off until something turns sounds on again,
+        // so it also ends a timed off that would have brought them back.
+        set { if newValue { AppState.shared.enabled = true } else { AppState.shared.turnOff() } }
     }
 
     @objc var soundPack: String {
         get { AppState.shared.currentPack?.id ?? AppState.shared.selectedPackID }
         set {
             let state = AppState.shared
-            guard let pack = state.packs.first(where: {
-                $0.id == newValue || $0.name.caseInsensitiveCompare(newValue) == .orderedSame
-            }) else { return }
+            guard let pack = Self.switchSet(called: newValue, in: state.packs) else {
+                // Tell the script: a misspelt name used to look as if it had worked.
+                let command = NSScriptCommand.current()
+                command?.scriptErrorNumber = errAEWriteDenied
+                command?.scriptErrorString = "ThockBox has no switch set called “\(newValue)”."
+                return
+            }
             state.selectPackFromElsewhere(pack.id)
         }
     }
 
+    /// The set a script means by `name`: the one with that ID, otherwise the
+    /// first with that display name, whatever its capitals. IDs come first
+    /// because `sound pack` reads back as an ID, and a set of your own can
+    /// be named like another set's ID (a folder called "cream").
+    static func switchSet(called name: String, in packs: [SoundPack]) -> SoundPack? {
+        packs.first { $0.id == name } ?? packs.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
     @objc var soundVolume: Double {
         get { Double(AppState.shared.volume) }
-        set { AppState.shared.volume = Float(min(max(newValue, 0), 1)) }
+        // A script can send any real number, and "not a number" (NaN, which
+        // JavaScript for Automation passes on) goes through min and max
+        // unchanged. A volume that isn't a number crashes Settings › Sound.
+        set { if !newValue.isNaN { AppState.shared.volume = Float(min(max(newValue, 0), 1)) } }
     }
 
     @objc var muteAfterIdle: Int {
@@ -195,13 +232,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Setting a future date turns sounds off until then, like Turn Off For;
     /// missing value (or a time that has passed) turns them on.
-    @objc var offUntil: Date? {
+    /// Typed `Any?` because the value comes from outside the app. The
+    /// dictionary lets a script send a date or missing value, which arrives
+    /// as nil; but key-value coding passes on whatever it's handed, and a
+    /// setter typed `Date?` crashes on anything else (NSNull, text).
+    @objc var offUntil: Any? {
         get { AppState.shared.offUntil }
         set {
-            if let newValue, newValue > Date() {
-                AppState.shared.turnOff(for: newValue.timeIntervalSinceNow)
-            } else {
+            switch newValue {
+            case let date as Date where date > Date():
+                AppState.shared.turnOff(for: date.timeIntervalSinceNow)
+            case nil, is NSNull, is Date:
                 AppState.shared.enabled = true
+            default:
+                break // not a date: leave sounds as they are
             }
         }
     }

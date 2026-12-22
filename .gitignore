@@ -3,3 +3,5 @@ dist/
 .DS_Store
 *.xcodeproj
 scripts/.cache/
+# Another tool's working files, not part of ThockBox.
+events/

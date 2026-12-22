@@ -16,6 +16,10 @@ final class SoundEngineIOCycleTests: XCTestCase {
     /// No call on the main thread may take longer than this. A player that
     /// waits for a render takes 5 s, so the margin is wide on both sides.
     private static let longestCall: TimeInterval = 0.5
+    /// Restarting the engine and its eight players may take longer than a
+    /// key: 0.8 s has been seen on a hosted runner with nothing waiting.
+    /// Still half of what one player waiting for a render takes.
+    private static let longestRestart: TimeInterval = 2.5
     private static let longerCycle: UInt32 = 512
 
     private func ioCycle(_ unit: AudioUnit) -> UInt32 {
@@ -102,16 +106,79 @@ final class SoundEngineIOCycleTests: XCTestCase {
 
         // Switching spatial audio restarts the engine and every player.
         let on = seconds { engine.spatial = true }
-        XCTAssertLessThan(on, Self.longestCall, "switching spatial audio on blocked the main thread")
+        XCTAssertLessThan(on, Self.longestRestart, "switching spatial audio on blocked the main thread")
         try XCTSkipIf(ioCycle(unit) != Self.longerCycle, "the cycle didn't grow at the restart")
         playKeys(on: engine, "spatial")
         try assertRendered(engine, "spatial")
 
         let off = seconds { engine.spatial = false }
-        XCTAssertLessThan(off, Self.longestCall, "switching spatial audio off blocked the main thread")
+        XCTAssertLessThan(off, Self.longestRestart, "switching spatial audio off blocked the main thread")
         try XCTSkipIf(ioCycle(unit) != Self.longerCycle, "the cycle didn't grow at the restart")
         playKeys(on: engine, "spatial off again")
         try assertRendered(engine, "spatial off again")
+    }
+
+    /// Puts the output's render size back to the short cycle just before
+    /// prepare(), as the late reset does, the first `times` times.
+    private func resetRenderSize(of engine: SoundEngine, times: Int) {
+        var left = times
+        engine.beforePrepare = { [unowned engine] in
+            guard left > 0, let unit = engine.outputUnit else { return }
+            left -= 1
+            var frames: UInt32 = 128
+            let size = UInt32(MemoryLayout<UInt32>.size)
+            XCTAssertEqual(AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice,
+                                                kAudioUnitScope_Global, 0, &frames, size), noErr)
+        }
+    }
+
+    /// Asking for the short cycle resets the output's render size, and with
+    /// other engines running in the process that reset can land after the
+    /// render size was set. The graph then came out of prepare() sized for
+    /// 128 frames, about once in 30 restarts, and rendered nothing once the
+    /// cycle grew: the "keys were never rendered" the test above failed
+    /// with now and then, in a full run only.
+    func testAGraphPreparedForTheShortCycleIsPreparedAgain() throws {
+        let engine = SoundEngine()
+        engine.volume = 0
+        engine.load(pack: try XCTUnwrap(Self.packs.first { $0.id == "cream" }))
+        resetRenderSize(of: engine, times: 1)
+        do { try engine.start() } catch { throw XCTSkip("no audio output (CI)") }
+        defer { engine.stop() }
+        XCTAssertEqual(engine.preparedShort, 1)
+        XCTAssertGreaterThanOrEqual(engine.preparedFrames, SoundEngine.maxRenderFrames)
+
+        // And so a cycle that grows afterwards is still rendered.
+        XCTAssertTrue(engine.playKey(keyClass: .row2, up: false, x: 0.5))
+        try XCTSkipIf(!voicesFree(engine), "the audio output isn't rendering (a stalled virtual device on CI)")
+        let unit = try XCTUnwrap(engine.outputUnit)
+        let before = ioCycle(unit)
+        var frames = Self.longerCycle
+        let err = AudioUnitSetProperty(unit, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0,
+                                       &frames, UInt32(MemoryLayout<UInt32>.size))
+        try XCTSkipIf(err != noErr || before >= Self.longerCycle || ioCycle(unit) != Self.longerCycle,
+                      "the output doesn't take a longer I/O cycle (\(before) to \(ioCycle(unit)) frames, error \(err))")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        playKeys(on: engine, "longer cycle")
+        try assertRendered(engine, "longer cycle")
+
+        // A restart is checked the same way.
+        resetRenderSize(of: engine, times: 1)
+        engine.spatial = true
+        XCTAssertEqual(engine.preparedShort, 2)
+        XCTAssertGreaterThanOrEqual(engine.preparedFrames, SoundEngine.maxRenderFrames)
+    }
+
+    /// A render size that won't stay set is given up on after three tries,
+    /// and the engine starts with the graph it has.
+    func testARenderSizeThatWontStayIsGivenUpOn() throws {
+        let engine = SoundEngine()
+        engine.volume = 0
+        resetRenderSize(of: engine, times: .max)
+        do { try engine.start() } catch { throw XCTSkip("no audio output (CI)") }
+        defer { engine.stop() }
+        XCTAssertEqual(engine.preparedShort, 3)
+        XCTAssertLessThan(engine.preparedFrames, SoundEngine.maxRenderFrames)
     }
 }
 

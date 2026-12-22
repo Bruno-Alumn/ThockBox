@@ -15,7 +15,13 @@ struct WhatsNew: Equatable {
     static func parse(changelog: String, version: String? = nil) -> WhatsNew? {
         var found: String?
         var items: [String] = []
-        for line in changelog.components(separatedBy: .newlines) {
+        // Whether the next line can still belong to the last bullet, and
+        // whether an empty line has come since it.
+        var inBullet = false
+        var afterBlank = false
+        // By line break, not by its characters: a file saved with Windows
+        // line endings would otherwise have an empty line after every line.
+        for line in changelog.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             if line.hasPrefix("## ") {
                 if found != nil { break }
                 let heading = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
@@ -25,9 +31,21 @@ struct WhatsNew: Equatable {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 if line.hasPrefix("- ") {
                     items.append(String(line.dropFirst(2)))
-                } else if !trimmed.isEmpty, let last = items.popLast() {
-                    // A bullet that wraps onto the next lines.
+                    inBullet = true
+                    afterBlank = false
+                } else if trimmed.isEmpty {
+                    afterBlank = true
+                } else if inBullet, !afterBlank || line.first?.isWhitespace == true, let last = items.popLast() {
+                    // A bullet that wraps onto the next lines, or goes on
+                    // in an indented paragraph of its own.
                     items.append(last + " " + trimmed)
+                    afterBlank = false
+                } else {
+                    // Text of its own after an empty line: a title over a
+                    // group of bullets ("**Muting**" in 1.1.0), or a closing
+                    // paragraph. It used to be read as more of the bullet
+                    // above, which then ended "…its own volume. **Muting**".
+                    inBullet = false
                 }
             }
         }
@@ -72,7 +90,7 @@ struct WhatsNew: Equatable {
         return false
     }
 
-    private static var bundledChangelog: String? {
+    static var bundledChangelog: String? {
         Bundle.main.url(forResource: "CHANGELOG", withExtension: "md")
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
     }
@@ -91,13 +109,16 @@ struct WhatsNew: Equatable {
 
     /// Records this launch's version; returns the notes to show, if this
     /// launch is the first after an update and the notes cover it.
-    static func afterLaunch(defaults: UserDefaults = .standard, usedBefore: Bool) -> WhatsNew? {
-        guard let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        else { return nil }
+    /// The version and the changelog are parameters so tests can give
+    /// their own: the test runner has neither.
+    static func afterLaunch(defaults: UserDefaults = .standard, usedBefore: Bool,
+                            version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                            changelog: String? = bundledChangelog) -> WhatsNew? {
+        guard let current = version else { return nil }
         let last = defaults.string(forKey: lastVersionKey)
         defaults.set(current, forKey: lastVersionKey)
         guard isUpdate(lastVersion: last, current: current, usedBefore: usedBefore) else { return nil }
-        return bundledChangelog.flatMap { since(changelog: $0, after: last, upTo: current) }
+        return changelog.flatMap { since(changelog: $0, after: last, upTo: current) }
     }
 }
 
@@ -106,6 +127,9 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
     static let shared = WhatsNewWindow()
 
     private var window: NSWindow?
+
+    /// On screen right now.
+    var isUp: Bool { window?.isVisible == true }
 
     /// The notes for this version, or the newest ones when it has none.
     func show(_ notes: WhatsNew? = nil) {

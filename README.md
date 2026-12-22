@@ -66,7 +66,7 @@ or endorsed by Klack or its developer.
 
 - Add Mechvibes packs or your own recordings by dropping a folder in.
 - Plays within about 5 ms and uses no CPU about 30 seconds after you stop
-  typing.
+  typing (on Bluetooth output the audio engine keeps running instead).
 
 ## Install
 
@@ -105,21 +105,23 @@ or muted and why.
 
 ### Your own switch sets
 
-Choose **Settings › Sound › Add Your Own…**, or drop a folder onto the switch
-list. ThockBox reads [Mechvibes](https://github.com/hainguyents13/mechvibes)
+Choose **Settings › Sound › Add Your Own…**, or drop a folder onto the Sound
+page. ThockBox reads [Mechvibes](https://github.com/hainguyents13/mechvibes)
 packs, sets exported from ThockBox, and plain folders of recordings: files
 named with *space*, *return* or *backspace* play for those keys, files named
-with *up* or *release* play when a key is let go. Added sets are trimmed and
-loudness-matched like the built-in ones, and survive updates.
+with *up* or *release* play when a key is let go. Your own recordings can be
+WAV, MP3, CAF, AIFF or M4A; ones longer than 10 seconds are left out. Added
+sets are trimmed and loudness-matched like the built-in ones, and survive
+updates.
 
 <details>
 <summary><strong>Settings, page by page</strong></summary>
 <br>
 
-- **Sound:** on and off, the switch set with a field to try it, volume,
-  output device, spatial audio on headphones (following your head with
-  AirPods), tone (brightness, pitch and variation) and sets for specific
-  apps.
+- **Sound:** on and off, the switch set with a field to try it, a different
+  set each day, adding your own sets, volume, output device, spatial audio on
+  headphones (following your head with AirPods, on macOS 14 or later), tone
+  (brightness, pitch and variation) and sets for specific apps.
 - **Keys:** shortcuts for on/off, the next switch set and volume, which keys play (and key releases, keys typed by other apps, mouse clicks and scrolling), the
   Return ding, and a trackpad tap with each key.
 - **Muting:** during calls and while other apps play sound (both macOS 14.2
@@ -132,9 +134,11 @@ loudness-matched like the built-in ones, and survive updates.
   daily average and streak, today's
   typing speed, and a
   CSV export of the last 30 days.
-- **General:** login, the menu bar icon (dimmed while sounds are off, if you
-  like, and today's keystrokes or typing speed beside it), the app icon
-  (Color, Graphite or Graphite while sounds are off),
+- **General:** login, the menu bar icon (shown or hidden, what a click on it
+  does, dimmed while sounds are off or muted, if you like, and today's
+  keystrokes or
+  typing speed beside it), the app icon
+  (Color, Graphite or Graphite while sounds are off or muted),
   a notification when an automation changes the switch set, updates, and
   help, including the Welcome and What's New windows and exporting settings
   to another Mac.
@@ -149,17 +153,20 @@ The Shortcuts app gets **Turn ThockBox Sounds On or Off**, **Toggle ThockBox
 Sounds**, **Turn Off ThockBox Sounds for a While**, **Set ThockBox Switch
 Set**, **Next ThockBox Switch Set**, **Set ThockBox Volume** and **Get ThockBox
 Typing Stats** (keystrokes today or in total, today's speed, days in a row). Use them in an automation, or say
-“Toggle ThockBox sounds” to Siri. To see when one of them, or a Focus, picks a different switch set,
+“Toggle ThockBox sounds” to Siri. To see when one of them, a Focus, AppleScript,
+your next-set keyboard shortcut or a new day picks a different switch set,
 turn on Settings › General › Notify when the switch set changes.
 
 For a Focus, add ThockBox under **System Settings › Focus › (a Focus) › Focus
 Filters**: sounds off, or a different switch set, while that Focus is on.
-When the Focus ends, ThockBox goes back to how it was.
+When the Focus ends, ThockBox goes back to how it was, except for a set you
+picked or sounds you turned on during it. A Turn Off For that was running
+is held while the Focus keeps sounds off, and carries on afterwards.
 
 ```applescript
 tell application "ThockBox"
     set sounds enabled to false
-    set sound pack to "cream" -- pack ID or display name
+    set sound pack to "cream" -- switch set ID or name
     set sound volume to 0.55 -- 0.0 to 1.0
     set mute during calls to true
     set headphones only to true
@@ -171,9 +178,14 @@ tell application "ThockBox"
 end tell
 ```
 
+The other mutes are switches too: `mute during meetings`, `mute while media
+plays`, `mute while gaming`, `mute while sharing` and `mute when locked`.
+
 Read-only: `automatically muted`, `mute reason`, `keystrokes today` and
 `keystrokes total`. Setting `off until` to `missing value` turns sounds back
-on.
+on, and setting `sounds enabled` to false keeps them off until something
+turns them on, ending a timed off. A `sound pack` name that no switch set
+has is an error for the script.
 
 </details>
 
@@ -188,9 +200,9 @@ is blocking key presses. Also check that sounds are on
 (<kbd>⌃</kbd><kbd>⌘</kbd><kbd>K</kbd>) and the volume isn’t at zero.
 
 If ThockBox is switched on in System Settings › Privacy & Security ›
-Accessibility but the menu still says access is needed, open Settings and
-click **Reset…** next to Open System Settings at the top of the page, then
-allow it again when asked.
+Accessibility but the menu still says access is needed, open Settings ›
+General and click **Reset…** next to Open System Settings at the top of the
+page, then allow it again when asked.
 </details>
 
 <details>
@@ -234,19 +246,29 @@ ThockBox and macOS versions filled in.
 ## Privacy
 
 ThockBox has no accounts, analytics or keystroke logging. It uses each key
-press only to choose a sound, and never records, stores or sends what you
-type. The code that receives key events is in
+press only to choose a sound and add to your keystroke count, and never
+records, stores or sends what you type. The code that receives key events is in
 [`KeyListener.swift`](Sources/Thockbox/KeyListener.swift), short enough to
 read in a few minutes.
 
-Its only network request is a daily update check with GitHub, which sends
-nothing but the app version. Turn it off in Settings › General.
+It makes two kinds of network request. One is to GitHub: a daily update
+check, which sends nothing but the app version (turn it off in Settings ›
+General), and the download of an update when you choose to install it. The
+other happens only if you mute by place: adding a place asks Apple for its
+address, to name it. Your location goes nowhere else.
 
 ### Permissions
+
+Only Accessibility is needed. The others are asked for when you turn on the
+feature that uses them, and not before.
 
 | Permission | Why it’s needed |
 |:--|:--|
 | **Accessibility** | Lets ThockBox hear key presses in other apps so it can play a sound for each one. |
+| **Location** (optional) | Muting at places you save: macOS tells ThockBox when the Mac arrives or leaves, and ThockBox checks where the Mac is when it starts, when the Mac wakes and when you add a place. |
+| **Calendars** (optional) | Muting during calendar events: ThockBox looks at which events are on now. |
+| **Motion & Fitness** (optional) | Spatial audio that follows your head: the head movement AirPods report. |
+| **Notifications** (optional) | Telling you when an automation changes the switch set. |
 
 ## Contribute
 
@@ -265,17 +287,24 @@ about what you tested.
 <summary><strong>Build from source</strong></summary>
 <br>
 
-You need the Xcode command line tools.
+You need the Xcode command line tools. With the full Xcode the build also
+gets its Shortcuts actions, and with Xcode 26 or later the Liquid Glass icon.
 
 ```sh
 git clone https://github.com/Bruno-Alumn/ThockBox.git
 cd ThockBox
-make signing-cert   # once: lets every build keep its Accessibility permission
 make run            # build dist/ThockBox.app and open it
 ```
 
-Without `make signing-cert`, builds are ad-hoc signed and each rebuild needs
-the permission again (`tccutil reset Accessibility io.github.bruno-alumn.thockbox`).
+Builds are signed with the release certificate only on a Mac that has it.
+Anywhere else they are ad-hoc signed, and each rebuild needs the
+Accessibility permission again
+(`tccutil reset Accessibility io.github.bruno-alumn.thockbox`, then allow it
+when asked). To keep the permission between rebuilds, run `make signing-cert`
+once and build with `make bundle SIGNING=thockbox`.
+
+Only one copy of ThockBox runs at a time. Quit the installed one before
+`make run`, or the build just brings up the installed copy's Settings.
 
 ```sh
 make test     # unit tests, a smoke test that plays every pack, and a launch check
@@ -284,7 +313,8 @@ make sounds   # rebuild the bundled sound sets (requires uv)
 make icon     # rebuild the app icon from art/logo-source.png
 make dmg      # dist/ThockBox-<version>.dmg
 make cask     # point the Homebrew cask at this version
-make release  # publish the disk image as a GitHub release (requires gh)
+make bump TO=2.1.0   # raise the version and name the changelog's Unreleased section
+make release  # publish the disk image as a GitHub release (requires gh and the Developer ID)
 ```
 
 How releases are signed, notarized and published: [docs/RELEASING.md](docs/RELEASING.md).
@@ -295,14 +325,16 @@ How releases are signed, notarized and published: [docs/RELEASING.md](docs/RELEA
 <summary><strong>Architecture</strong></summary>
 <br>
 
-- `KeyListener` receives key and mouse events from AppKit.
+- `KeyListener` hears keys through a listen-only event tap, so it never
+  changes or holds back what you type, and gets mouse clicks and scrolling
+  from AppKit.
 - `AppState` holds the settings and decides what to play; `StatsStore` keeps
   keystroke counts.
 - `SoundEngine` plays samples through AVAudioEngine: eight voices, each with
   its own pitch shifter, into an EQ for the tone controls. Samples are decoded
   when a pack loads, so a key press is a single buffer schedule.
-- `MenuView` and `SettingsView` are SwiftUI and both show `AppState.status`,
-  so they always agree on what’s happening.
+- `MenuView` and `SettingsWindowView` are SwiftUI and both show
+  `AppState.status`, so they always agree on what’s happening.
 
 </details>
 
@@ -310,8 +342,9 @@ How releases are signed, notarized and published: [docs/RELEASING.md](docs/RELEA
 <summary><strong>Switch set format</strong></summary>
 <br>
 
-For per-row sounds or a gain trim, add a folder under `Resources/Sounds/`
-with your samples and a `pack.json`, then run `make bundle`.
+For per-row sounds or a gain trim, make a folder with your samples and a
+`pack.json`. Add it with **Add Your Own…**, or to build it into the app, put
+it under `Resources/Sounds/` and run `make bundle`.
 
 ```json
 {
@@ -327,9 +360,12 @@ with your samples and a `pack.json`, then run `make bundle`.
 }
 ```
 
-`default` is required; `space`, `enter`, `backspace` and `row0` to `row4`
-(top to bottom) fall back to it. Several files in a list are picked at
-random. WAV, MP3, CAF, AIFF and M4A all work. A pack with an invalid
+`id`, `name` and `keys` are required, and `keys` needs a `default` with at
+least one `down` file; `space`, `enter`, `backspace` and `row0` to `row4`
+(top to bottom) fall back to it. `up`, the release sounds, is optional, and
+so is a top-level `"gainDb"`, the gain trim in decibels, from −24 to +12.
+Several files in a list are picked at random. WAV, MP3, CAF, AIFF and M4A
+all work, and a set takes up to 500 recordings. A pack with an invalid
 `pack.json` is skipped and the reason logged.
 
 </details>
@@ -338,15 +374,15 @@ random. WAV, MP3, CAF, AIFF and M4A all work. A pack with an invalid
 <summary><strong>Performance</strong></summary>
 <br>
 
-Measured on Apple Silicon with `make bench`:
+Measured on Apple Silicon. `make bench` checks the CPU figures:
 
 | Metric | Value |
 |---|---|
 | Key press to sound | about 5 ms, plus the output device |
-| CPU while typing | about 0.6% |
-| CPU after 30 s idle | 0% (the next key adds about 8 ms) |
+| CPU while typing | about 0.6% between keys, plus about 1 ms of CPU for each key |
+| CPU after 30 s idle | 0% (the next key adds about 8 ms); Bluetooth outputs don't pause |
 | Memory | about 26 MB |
-| App size | about 2.8 MB |
+| App size | about 5.4 MB |
 
 </details>
 
@@ -369,7 +405,7 @@ by Amruth Niranjan. The switch recordings come from
 [mechvibes](https://github.com/hainguyents13/mechvibes), both MIT licensed.
 
 **MIT License:** OpenKlack © 2026 Amruth Niranjan and contributors; ThockBox
-changes © 2026 Bruno-Alumn. See [LICENSE](LICENSE) and
+changes © 2026 Bruno-Alumn and contributors. See [LICENSE](LICENSE) and
 [ATTRIBUTION.md](ATTRIBUTION.md).
 
 <sub>More Mac apps by Bruno-Alumn: [SolStream](https://github.com/Bruno-Alumn/SolStream) · [Tuckaway](https://github.com/Bruno-Alumn/Tuckaway)</sub>

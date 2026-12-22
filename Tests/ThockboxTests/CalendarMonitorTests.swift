@@ -1,3 +1,4 @@
+import EventKit
 import XCTest
 @testable import Thockbox
 
@@ -23,6 +24,19 @@ final class CalendarMonitorTests: XCTestCase {
         XCTAssertFalse(CalendarMonitor.isBusy([event(from: -10, to: 20, free: true)], at: now))
     }
 
+    /// A meeting that was canceled and is still in the calendar, crossed
+    /// out, isn't happening: it used to mute like any other. Free and
+    /// declined ones don't count either; busy, tentative and events whose
+    /// calendar doesn't say (availability "not supported") do.
+    func testCanceledFreeAndDeclinedEventsLeaveTheTimeFree() {
+        XCTAssertTrue(CalendarMonitor.isFree(availability: .busy, declined: false, status: .canceled))
+        XCTAssertTrue(CalendarMonitor.isFree(availability: .free, declined: false, status: .confirmed))
+        XCTAssertTrue(CalendarMonitor.isFree(availability: .busy, declined: true, status: .confirmed))
+        XCTAssertFalse(CalendarMonitor.isFree(availability: .busy, declined: false, status: .confirmed))
+        XCTAssertFalse(CalendarMonitor.isFree(availability: .tentative, declined: false, status: .tentative))
+        XCTAssertFalse(CalendarMonitor.isFree(availability: .notSupported, declined: false, status: .none))
+    }
+
     func testNextCheckIsTheNextEdgeOrFifteenMinutes() {
         XCTAssertEqual(CalendarMonitor.nextCheck([event(from: -10, to: 5)], after: now),
                        now.addingTimeInterval(5 * 60), "the meeting ends")
@@ -46,7 +60,7 @@ final class CalendarMonitorTests: XCTestCase {
     }
 
     func testIgnoredCalendarsAreSaved() {
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)

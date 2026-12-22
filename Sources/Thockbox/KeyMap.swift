@@ -2,7 +2,7 @@ import Carbon.HIToolbox
 import Foundation
 
 /// Sound class a physical key belongs to. Packs map these to sample files.
-enum KeyClass: String {
+enum KeyClass: String, CaseIterable {
     case space, enter, backspace
     case row0, row1, row2, row3, row4
     case `default`
@@ -48,6 +48,12 @@ enum KeyMap {
         let fRow: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
         for (i, code) in fRow.enumerated() {
             t[code] = KeyInfo(keyClass: .row0, x: Float(i) / Float(fRow.count - 1))
+        }
+        // F13–F20, right of F12 on a keyboard with a number pad: the same
+        // sound, from the right. Left out, they played the set's default
+        // sound from the middle, unlike the rest of their row.
+        for code: UInt16 in [105, 107, 113, 106, 64, 79, 80, 90] {
+            t[code] = KeyInfo(keyClass: .row0, x: 1.0)
         }
         t[49] = KeyInfo(keyClass: .space, x: 0.5)          // space
         t[36] = KeyInfo(keyClass: .enter, x: 0.95)         // return

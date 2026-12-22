@@ -63,9 +63,13 @@ struct MenuView: View {
         Button("Settings…") { MainWindow.shared.show() }
             .keyboardShortcut(",")
         Divider()
-        Button("Quit ThockBox") { NSApp.terminate(nil) }
+        Button(Self.quitTitle) { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
+
+    /// With the volume heading, how the menu is told from the app's other
+    /// menus (see MenuOpening.isMenuBarMenu).
+    static let quitTitle = "Quit ThockBox"
 
     /// The full explanation in a standard alert; a menu item can't hold it.
     private func explain(_ status: PlaybackStatus) {

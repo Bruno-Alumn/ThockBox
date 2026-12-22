@@ -6,9 +6,10 @@ import SwiftUI
 struct AppPacksList: View {
     @ObservedObject var state: AppState
     @State private var selection: Set<String> = []
+    @State private var lookup = AppLookup()
 
     private var apps: [String] {
-        state.appPacks.keys.map { (id: $0, name: name($0)) }
+        state.appPacks.keys.map { (id: $0, name: lookup.app($0).name) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             .map(\.id)
     }
@@ -17,17 +18,16 @@ struct AppPacksList: View {
         VStack(alignment: .leading, spacing: 6) {
             List(apps, id: \.self, selection: $selection) { id in
                 HStack {
-                    let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
-                    let appName = url.map(MutedAppsList.appName) ?? id
+                    let app = lookup.app(id)
                     Label {
-                        Text(appName)
+                        Text(app.name)
                     } icon: {
-                        Image(nsImage: url.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSWorkspace.shared.icon(for: .applicationBundle))
+                        Image(nsImage: app.icon)
                             .resizable()
                             .frame(width: 16, height: 16)
                     }
                     Spacer()
-                    Picker("Set for \(appName)", selection: Binding(
+                    Picker("Set for \(app.name)", selection: Binding(
                         // A set that's gone (removed, or deleted in Finder)
                         // shows the one that plays instead, not a blank.
                         get: {
@@ -65,10 +65,6 @@ struct AppPacksList: View {
             }
             .buttonStyle(.borderless)
         }
-    }
-
-    private func name(_ id: String) -> String {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map(MutedAppsList.appName) ?? id
     }
 
     private func removeSelection() {

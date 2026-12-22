@@ -7,7 +7,11 @@ import ServiceManagement
 /// Central app state: user settings (persisted to UserDefaults), the audio
 /// engine, the key listener, and keystroke stats.
 final class AppState: ObservableObject {
-    static let shared = AppState()
+    /// Where `shared` keeps its settings. Tests set this before they first
+    /// use `shared`: under XCTest the standard defaults are the test
+    /// runner's own, read and written by every test run on the Mac.
+    static var sharedDefaults = UserDefaults.standard
+    static let shared = AppState(defaults: sharedDefaults)
 
     let engine = SoundEngine()
     let listener = KeyListener()
@@ -21,13 +25,20 @@ final class AppState: ObservableObject {
             defaults.set(enabled, forKey: "enabled")
             // Turning sounds on by hand ends a timed off.
             if enabled { setOffUntil(nil) }
+            // And a Focus that turned them off isn't what keeps them off
+            // from then on: see resumeIfDue.
+            if enabled, var before = beforeFocus, before.turnedOff, before.turnedBackOn != true {
+                before.turnedBackOn = true
+                beforeFocus = before
+            }
             syncEngineState()
             updateHeadTracking()
         }
     }
     /// When sounds come back after Turn Off For; nil otherwise.
     @Published private(set) var offUntil: Date?
-    private var resumeTimer: Timer?
+    /// Brings sounds back at `offUntil`. Readable so tests can fire it.
+    private(set) var resumeTimer: Timer?
 
     /// What the Focus filter changed from, to put back when the Focus ends.
     /// Saved, so a relaunch during a Focus still restores it afterwards.
@@ -36,6 +47,17 @@ final class AppState: ObservableObject {
         var packID: String
         /// Whether a Focus turned sounds off; only then are they turned back.
         var turnedOff = false
+        /// When a timed off that was running would have ended. The Focus
+        /// holds it: see applyFocusFilter.
+        var offUntil: Date?
+        /// The set a Focus picked, or "" while none has. Only that set is
+        /// changed back when the Focus ends: one chosen during the Focus,
+        /// by hand or as the new day's set, stays. Nil in what a version
+        /// before this one saved, which changed the set back whatever it was.
+        var pickedPackID: String?
+        /// Whether sounds were turned on again in the middle of the Focus
+        /// that turned them off.
+        var turnedBackOn: Bool?
     }
 
     private var beforeFocus: FocusBefore? {
@@ -48,29 +70,101 @@ final class AppState: ObservableObject {
     }
 
     /// Applies a Focus filter. Default values (sounds on, no set) mean the
-    /// Focus ended: put back what was there before it started. A Focus that
-    /// only picks a set leaves on/off alone, so it doesn't cancel a timed
-    /// off or undo turning sounds off by hand.
-    func applyFocusFilter(soundsOn: Bool, packID: String?) {
+    /// Focus ended: put back what it changed, where that is still as the
+    /// Focus left it (a set chosen or sounds turned on since stay). A
+    /// Focus that only picks a set leaves on/off alone, so it doesn't
+    /// cancel a timed off or undo turning sounds off by hand. One that
+    /// turns sounds off holds a timed off until it ends: left running, its
+    /// timer turned sounds on in the middle of the Focus, and the Focus
+    /// ending then turned them off for good.
+    /// `now` is a parameter so tests can let time pass.
+    func applyFocusFilter(soundsOn: Bool, packID: String?, now: Date = Date()) {
         guard !soundsOn || packID != nil else {
             if let before = beforeFocus {
                 beforeFocus = nil
-                selectPackFromElsewhere(before.packID, preview: false)
-                if before.turnedOff { enabled = before.enabled }
+                // A Focus that only turned sounds off never changed the set,
+                // so it has none to put back. Putting back the one from
+                // before undid a set chosen during the Focus, and each
+                // morning the new day's set after a night's Focus.
+                if before.pickedPackID ?? selectedPackID == selectedPackID {
+                    selectPackFromElsewhere(before.packID, preview: false)
+                }
+                if before.turnedOff { restoreOnOff(before, now: now) }
             }
             return
         }
-        var before = beforeFocus ?? FocusBefore(enabled: enabled, packID: selectedPackID)
-        if let packID { selectPackFromElsewhere(packID, preview: false) }
+        var before = beforeFocus ?? FocusBefore(enabled: enabled, packID: selectedPackID, pickedPackID: "")
+        if let packID {
+            selectPackFromElsewhere(packID, preview: false)
+            before.pickedPackID = packID
+        }
         if !soundsOn {
+            if !before.turnedOff {
+                // On/off as it is now, not as it was when an earlier Focus
+                // that only picked a set began: it may have changed since.
+                before.enabled = enabled
+                before.offUntil = offUntil
+                // Held from here. Only by the first Focus that turns sounds
+                // off: a timed off running when a second one takes over was
+                // started during the first, and runs out as resumeIfDue has
+                // it. Dropped here, nothing brought back sounds that were
+                // off before the Focus.
+                setOffUntil(nil)
+            }
             before.turnedOff = true
+            before.turnedBackOn = nil
             enabled = false
         } else if before.turnedOff {
             // Switched from a Focus that turned sounds off to one that doesn't.
             before.turnedOff = false
-            enabled = before.enabled
+            restoreOnOff(before, now: now)
+            before.enabled = enabled
+            before.offUntil = nil
         }
         beforeFocus = before
+    }
+
+    /// The Focus filter macOS says is in effect as ThockBox starts, with
+    /// default values when none is. A Focus that began or ended while
+    /// ThockBox wasn't running told nobody: sounds stayed on through a
+    /// Focus that turns them off, or stayed off after one had ended, and
+    /// what was saved from before it was put back at the end of some later
+    /// Focus. A filter already applied before ThockBox quit is left as it
+    /// is, so starting again doesn't undo what was changed by hand since.
+    func catchUpWithFocusFilter(soundsOn: Bool, packID: String?, now: Date = Date()) {
+        let filters = !soundsOn || packID != nil
+        if filters, let before = beforeFocus, before.turnedOff == !soundsOn,
+           packID == nil || packID == before.pickedPackID { return }
+        applyFocusFilter(soundsOn: soundsOn, packID: packID, now: now)
+    }
+
+    /// On or off as it was before a Focus turned sounds off. A timed off
+    /// from before it carries on if there's time left, and is over if not.
+    private func restoreOnOff(_ before: FocusBefore, now: Date) {
+        // Sounds turned on during the Focus, by hand or a shortcut, stay
+        // on. They were turned off again if they had been off before it,
+        // and until its time if a timed off was being held, though turning
+        // sounds on ends a timed off everywhere else.
+        guard !enabled else { return }
+        // A Turn Off For started during the Focus runs to its own time,
+        // as the menu says. (One from before the Focus was held, so one
+        // running now is from during it.) With sounds on before the
+        // Focus, they used to come on as it ended and the time was
+        // dropped, though it carried on if sounds had been off before.
+        if let offUntil {
+            if now >= offUntil { enabled = true }
+            return
+        }
+        guard !before.enabled, let until = before.offUntil else {
+            enabled = before.enabled
+            return
+        }
+        if until > now {
+            enabled = false
+            setOffUntil(until)
+        } else {
+            enabled = true
+        }
     }
 
     /// Turns sounds off and back on by themselves after `duration`, even
@@ -78,6 +172,27 @@ final class AppState: ObservableObject {
     func turnOff(for duration: TimeInterval, now: Date = Date()) {
         enabled = false
         setOffUntil(now.addingTimeInterval(duration))
+        // It takes the place of an earlier one a Focus is holding (see
+        // applyFocusFilter), as it would with no Focus on. Left held, the
+        // earlier one's time came back when the Focus ended.
+        if var before = beforeFocus, before.turnedOff, before.offUntil != nil {
+            before.offUntil = offUntil
+            beforeFocus = before
+        }
+    }
+
+    /// Turns sounds off until they're turned on again, which is what "off"
+    /// from a script or a shortcut means. A timed off that was running
+    /// would otherwise turn them back on by itself.
+    func turnOff() {
+        enabled = false
+        setOffUntil(nil)
+        // So would one a Focus is holding (see applyFocusFilter), once the
+        // Focus ended and it started again.
+        if var before = beforeFocus, before.offUntil != nil {
+            before.offUntil = nil
+            beforeFocus = before
+        }
     }
 
     /// Seconds until the next 8 am, for Turn Off For › Until 8 AM.
@@ -88,28 +203,59 @@ final class AppState: ObservableObject {
     }
 
     private func setOffUntil(_ date: Date?) {
-        resumeTimer?.invalidate()
-        resumeTimer = nil
         if offUntil != date { offUntil = date }
         defaults.set(date, forKey: "offUntil")
-        guard let date else { return }
-        let timer = Timer(fire: date, interval: 0, repeats: false) { [weak self] _ in
+        startResumeTimer()
+    }
+
+    /// Waits for `offUntil`, counted from where the clock is now.
+    private func startResumeTimer() {
+        resumeTimer?.invalidate()
+        resumeTimer = nil
+        guard let offUntil else { return }
+        let timer = Timer(fire: offUntil, interval: 0, repeats: false) { [weak self] _ in
             self?.resumeIfDue()
         }
         RunLoop.main.add(timer, forMode: .common)
         resumeTimer = timer
     }
 
-    /// Internal so tests can pass a time. Also run on wake and whenever the
-    /// menu or Settings opens: the timer runs on elapsed time, so after the
-    /// clock is set back or a sleep it can fire early or be missed.
+    /// Internal so tests can pass a time. Run by the timer, on wake and
+    /// whenever the menu or Settings opens. The timer counts time awake, not
+    /// the clock: a sleep pushes it back by as long as it lasted, and once
+    /// the clock is set back it fires early. So while the time hasn't come,
+    /// the wait starts again from the clock. Asking the timer whether it's
+    /// still running doesn't work here: it is, while its own block runs, so
+    /// one that fired early was never started again.
     func resumeIfDue(now: Date = Date()) {
         guard let offUntil else { return }
-        if now >= offUntil {
+        guard now >= offUntil else { return startResumeTimer() }
+        if var before = beforeFocus, before.turnedOff, before.turnedBackOn != true {
+            // A Focus is keeping sounds off, and this timed off was
+            // started during it (one from before is held by the Focus: see
+            // applyFocusFilter). Sounds come back when the Focus ends, not
+            // in the middle of it, and not off for good because that's how
+            // the Focus found them. Not so once they were turned back on
+            // during the Focus: a timed off chosen after that is all that
+            // keeps them off, and the menu says when it ends.
+            before.enabled = true
+            beforeFocus = before
+            setOffUntil(nil)
+        } else {
             enabled = true
-        } else if resumeTimer?.isValid != true {
-            setOffUntil(offUntil) // fired early: wait again
         }
+    }
+
+    /// The clock or the time zone was changed. Quiet hours, the day's
+    /// counts and a timed off all go by the clock. The last was left out:
+    /// after Turn Off For › 1 Hour, with the clock then set two hours
+    /// ahead, sounds stayed off under "Sounds off until" a time already
+    /// past, until the timer had counted its hour out or the menu was
+    /// opened. `now` is a parameter so tests can move the clock.
+    func clockChanged(now: Date = Date()) {
+        updateQuietTimer(now: now)
+        stats.rollOver()
+        resumeIfDue(now: now)
     }
     @Published var volume: Float {
         didSet {
@@ -119,7 +265,7 @@ final class AppState: ObservableObject {
                 volumeByDevice[device] = volume
                 defaults.set(volumeByDevice, forKey: "volumeByDevice")
             }
-            if !restoringVolume { scheduleVolumePreview() }
+            if !quietVolumeChange { scheduleVolumePreview() }
         }
     }
     @Published var selectedPackID: String {
@@ -133,11 +279,38 @@ final class AppState: ObservableObject {
     @Published var notifySetChanges: Bool {
         didSet {
             defaults.set(notifySetChanges, forKey: "notifySetChanges")
-            if notifySetChanges && postsNotifications { SetChangeNotifier.requestPermission() }
+            askToNotify()
         }
     }
     /// Tests turn this off: notifications need a signed app bundle.
     var postsNotifications = true
+    /// Notifications are turned off for ThockBox in System Settings, so
+    /// the switch above does nothing; Settings says so under it. Only
+    /// looked at while that switch is on.
+    @Published private(set) var notificationsRefused = false
+
+    /// Asks for permission to notify if macOS hasn't asked yet, and notes
+    /// a refusal. Also run at launch: settings imported with the switch on
+    /// never went through its didSet, so on a Mac that hadn't asked,
+    /// nothing asked and no notification ever showed.
+    private func askToNotify() {
+        guard notifySetChanges, postsNotifications else { return setNotificationsRefused(false) }
+        SetChangeNotifier.requestPermission { [weak self] in self?.setNotificationsRefused($0) }
+    }
+
+    /// Picks up notifications turned off or on in System Settings since.
+    private func refreshNotificationAccess() {
+        guard notifySetChanges, postsNotifications else { return }
+        SetChangeNotifier.checkRefused { [weak self] in self?.setNotificationsRefused($0) }
+    }
+
+    private func setNotificationsRefused(_ refused: Bool) {
+        // Only a real change is published: this also runs as the menu
+        // opens, and a change then closes it again (see refreshPacks).
+        guard notificationsRefused != refused else { return }
+        notificationsRefused = refused
+        klog.notice("notifications refused: \(refused, privacy: .public)")
+    }
     @Published var toneX: Float {
         didSet {
             defaults.set(toneX, forKey: "toneX")
@@ -200,9 +373,6 @@ final class AppState: ObservableObject {
     @Published var hapticFeedback: Bool {
         didSet { defaults.set(hapticFeedback, forKey: "hapticFeedback") }
     }
-    /// Hidden, ThockBox keeps running; opening it again from Finder or
-    /// Spotlight shows the settings window. macOS also turns this off when
-    /// the icon is ⌘-dragged out of the menu bar.
     /// Keys placed around you in 3D, on headphones only.
     @Published var spatialAudio: Bool {
         didSet {
@@ -218,6 +388,9 @@ final class AppState: ObservableObject {
             updateSpatial()
         }
     }
+    /// Hidden, ThockBox keeps running; opening it again from Finder or
+    /// Spotlight shows the settings window. macOS also turns this off when
+    /// the icon is ⌘-dragged out of the menu bar.
     @Published var showMenuBarIcon: Bool {
         didSet { defaults.set(showMenuBarIcon, forKey: "showMenuBarIcon") }
     }
@@ -365,10 +538,13 @@ final class AppState: ObservableObject {
         [toggleShortcut] + [nextSetShortcut, volumeUpShortcut, volumeDownShortcut].compactMap { $0 }
     }
 
-    /// One volume step, as the volume shortcuts take; stays within 5%–100%
-    /// so a press never silences it outright (the on/off shortcut does that).
+    /// One volume step, as the volume shortcuts take. A step down stops at 5%
+    /// so a press never silences it outright (the on/off shortcut does that),
+    /// and leaves alone a volume the slider already set lower than that:
+    /// volume down used to bring 0% up to 5%.
     func stepVolume(by step: Float) {
-        volume = min(1, max(0.05, ((volume + step) * 20).rounded() / 20))
+        let stepped = min(1, max(0.05, ((volume + step) * 20).rounded() / 20))
+        volume = step < 0 ? min(volume, stepped) : stepped
     }
 
     /// A different set each day: the next one in the list on the first
@@ -385,7 +561,13 @@ final class AppState: ObservableObject {
     func rotateSetIfNewDay(now: Date = Date()) {
         guard newSetEachDay else { return }
         let today = KeystrokeStats.dayStamp(now)
-        guard defaults.string(forKey: "setDay") != today else { return }
+        let last = defaults.string(forKey: "setDay")
+        guard last != today else { return }
+        // The date can also go back a day or two (flying west, the clock set
+        // back). That day had its set already, and so has the one the date
+        // then comes back to: keep the set and the day it was chosen on.
+        // Further back than time zones reach, the clock was wrong before.
+        if let last, today < last, last <= KeystrokeStats.dayStamp(now.addingTimeInterval(2 * 86_400)) { return }
         defaults.set(today, forKey: "setDay")
         // Nobody asked for this change just now: no sample click at midnight.
         switchToNextSet(preview: false)
@@ -412,6 +594,8 @@ final class AppState: ObservableObject {
     private var registersHotKeys = false
     /// Whether the shortcut is a system hotkey right now (for tests).
     var usesSystemHotKey: Bool { hotKey != nil }
+    /// How many of the optional shortcuts are system hotkeys (for tests).
+    var optionalHotKeyCount: Int { volumeHotKeys.count + (nextSetHotKey == nil ? 0 : 1) }
 
     /// Internal so tests can turn hotkeys on without starting the app.
     func startHotKeys() {
@@ -429,15 +613,17 @@ final class AppState: ObservableObject {
         guard !isRecordingShortcut, !CommandLine.arguments.contains("--health-check") else { return }
         // A shortcut saved before the stricter rule (⌥K, ⌘⇧S) stays with the
         // key monitor, which only listens: as a system hotkey it would stop
-        // reaching every app.
-        guard Shortcut.isAllowed(toggleShortcut.flags) else { return }
-        hotKey = GlobalHotKey(toggleShortcut) { [weak self] in
-            guard let self else { return }
-            enabled.toggle()
-            // The key-ups still reach the monitors; don't let them play.
-            suppressReleasesAfterShortcut()
+        // reaching every app. Only this one is left out: the others below
+        // have no key monitor to fall back on, and used to stay dead.
+        if Shortcut.isAllowed(toggleShortcut.flags) {
+            hotKey = GlobalHotKey(toggleShortcut) { [weak self] in
+                guard let self else { return }
+                enabled.toggle()
+                // The key-ups still reach the monitors; don't let them play.
+                suppressReleasesAfterShortcut()
+            }
+            if hotKey == nil { klog.error("couldn't register \(self.toggleShortcut.display, privacy: .public) as a hotkey") }
         }
-        if hotKey == nil { klog.error("couldn't register \(self.toggleShortcut.display, privacy: .public) as a hotkey") }
         // The optional shortcuts (volume, next set) are only ever system
         // hotkeys: the recorder only accepts ones that meet the stricter rule.
         for (id, shortcut, step) in [(UInt32(3), volumeUpShortcut, Float(0.1)), (UInt32(4), volumeDownShortcut, Float(-0.1))] {
@@ -471,7 +657,9 @@ final class AppState: ObservableObject {
 
     /// The offered timeout closest to `minutes`, for values from scripts.
     static func nearestIdleTimeout(_ minutes: Int) -> Int {
-        idleTimeoutChoices.min { abs($0 - minutes) < abs($1 - minutes) } ?? 0
+        // Within a day first: the distance to a number near Int.min overflows.
+        let minutes = min(max(minutes, 0), 24 * 60)
+        return idleTimeoutChoices.min { abs($0 - minutes) < abs($1 - minutes) } ?? 0
     }
 
     /// Quiet every day between two times, in minutes after midnight; the
@@ -485,16 +673,55 @@ final class AppState: ObservableObject {
     @Published var quietEnd: Int {
         didSet { defaults.set(quietEnd, forKey: "quietEnd"); updateQuietTimer() }
     }
-    private var quietTimer: Timer?
+    /// Checks again when quiet hours next start or end. Readable so tests
+    /// can see when that is.
+    private(set) var quietTimer: Timer?
 
     static func isQuiet(minute: Int, start: Int, end: Int) -> Bool {
         if start == end { return false }
         return start < end ? (minute >= start && minute < end) : (minute >= start || minute < end)
     }
 
-    static func minuteOfDay(_ date: Date) -> Int {
-        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+    /// `calendar` is a parameter so tests can pick the time zone.
+    static func minuteOfDay(_ date: Date, calendar: Calendar = .current) -> Int {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
         return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+    }
+
+    /// The minute of the day quiet hours go by: the one on the clock, but
+    /// for the hour the clock shows twice when it goes back. The second
+    /// time round stays at the minute before the change, so quiet hours
+    /// that began or ended in that hour did so once. Going by the clock
+    /// alone, quiet hours until 01:30 muted again from 01:00 to 01:30 half
+    /// an hour after they were over, and ones from 01:30 let sounds back in
+    /// for as long.
+    static func quietMinute(_ date: Date, calendar: Calendar = .current) -> Int {
+        let zone = calendar.timeZone
+        let offset = zone.secondsFromGMT(for: date)
+        // Three hours cover any change of the clocks (most are one hour).
+        let earlier = date.addingTimeInterval(-3 * 3600)
+        let gained = zone.secondsFromGMT(for: earlier) - offset
+        if gained > 0, let change = zone.nextDaylightSavingTimeTransition(after: earlier),
+           change <= date, date < change.addingTimeInterval(TimeInterval(gained)) {
+            return minuteOfDay(change.addingTimeInterval(-1), calendar: calendar)
+        }
+        // The clock's minute, worked out from the offset just read: a key
+        // pressed while muted asks this, and the calendar takes twice as
+        // long to say the same (~0.35 µs against ~0.2 for all of this).
+        let seconds = Int(date.timeIntervalSince1970.rounded(.down)) + offset
+        return (seconds % 86_400 + 86_400) % 86_400 / 60
+    }
+
+    /// When quiet hours next start or end after `now`, whichever comes
+    /// first; nil when they never do (the two times are the same). A time
+    /// the clock skips counts as the next one that exists. Apart from the
+    /// timer, and with the calendar a parameter, so tests can ask.
+    static func nextQuietChange(after now: Date, start: Int, end: Int, calendar: Calendar = .current) -> Date? {
+        guard start != end else { return nil }
+        return [start, end].compactMap { minute in
+            calendar.nextDate(after: now, matching: DateComponents(hour: minute / 60, minute: minute % 60),
+                              matchingPolicy: .nextTime)
+        }.min()
     }
 
     /// Re-checks at the next start or end, so the mute begins and ends on time.
@@ -502,13 +729,7 @@ final class AppState: ObservableObject {
         quietTimer?.invalidate()
         quietTimer = nil
         updateAutomaticMute(now: now)
-        guard quietHours, quietStart != quietEnd else { return }
-        let calendar = Calendar.current
-        let next = [quietStart, quietEnd].compactMap { minute in
-            calendar.nextDate(after: now, matching: DateComponents(hour: minute / 60, minute: minute % 60),
-                              matchingPolicy: .nextTime)
-        }.min()
-        guard let next else { return }
+        guard quietHours, let next = Self.nextQuietChange(after: now, start: quietStart, end: quietEnd) else { return }
         let timer = Timer(fire: next.addingTimeInterval(1), interval: 0, repeats: false) { [weak self] _ in
             self?.updateQuietTimer()
         }
@@ -612,11 +833,15 @@ final class AppState: ObservableObject {
     var watchesPlaces = true
     /// Tests turn this off: reading calendars asks the user for access.
     var readsCalendars = true
+    /// Tests turn this off and say themselves when another app records or
+    /// plays; a call or music on the Mac running them would count otherwise.
+    var watchesAudioActivity = true
     /// Each output device keeps its own volume, as macOS does for system
     /// volume: headphones usually want less than speakers.
     private var volumeByDevice: [String: Float]
     private(set) var activeOutputUID: String?
-    private var restoringVolume = false
+    /// Set around a volume change that shouldn't play a sample.
+    private var quietVolumeChange = false
     private var outputListeners: [SystemAudioListener] = []
     private var dataSourceListener: SystemAudioListener?
     /// The active output plays out loud (see AudioDevices.isSpeaker).
@@ -624,6 +849,14 @@ final class AppState: ObservableObject {
     /// The app in front, not counting ThockBox itself: opening the menu bar
     /// panel or settings window leaves it pointing at the app you came from.
     @Published private(set) var frontApp: FrontApp?
+
+    /// A saved number, kept within what its control allows. The defaults can
+    /// hold anything (a settings file edited by hand, `defaults write`), and
+    /// a value that isn't a number passes every comparison, then crashes
+    /// where it's used: at the next key press, or when Settings opens.
+    private static func saved(_ value: Float, within range: ClosedRange<Float>, or fallback: Float) -> Float {
+        value.isNaN ? fallback : min(max(value, range.lowerBound), range.upperBound)
+    }
 
     /// The app uses `shared` (standard defaults); tests pass their own store.
     init(defaults: UserDefaults = .standard) {
@@ -643,13 +876,13 @@ final class AppState: ObservableObject {
             "idleTimeoutMinutes": 0, "notifySetChanges": false,
         ])
         enabled = defaults.bool(forKey: "enabled")
-        volume = min(max(defaults.float(forKey: "volume"), 0), 1)
+        volume = Self.saved(defaults.float(forKey: "volume"), within: 0...1, or: 0.55)
         selectedPackID = defaults.string(forKey: "pack") ?? "cream"
         appPacks = defaults.dictionary(forKey: "appPacks") as? [String: String] ?? [:]
         notifySetChanges = defaults.bool(forKey: "notifySetChanges")
-        toneX = min(max(defaults.float(forKey: "toneX"), -1), 1)
-        toneY = min(max(defaults.float(forKey: "toneY"), -1), 1)
-        pitchVariation = min(max(defaults.float(forKey: "pitchVariation"), 0), 150)
+        toneX = Self.saved(defaults.float(forKey: "toneX"), within: -1...1, or: 0)
+        toneY = Self.saved(defaults.float(forKey: "toneY"), within: -1...1, or: 0)
+        pitchVariation = Self.saved(defaults.float(forKey: "pitchVariation"), within: 0...150, or: 60)
         muteModifiers = defaults.bool(forKey: "muteModifiers")
         functionKeysAudible = defaults.bool(forKey: "functionKeysAudible")
         returnDing = defaults.bool(forKey: "returnDing")
@@ -687,12 +920,15 @@ final class AppState: ObservableObject {
         nextSetShortcut = defaults.data(forKey: "nextSetShortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
         toggleShortcut = defaults.data(forKey: "toggleShortcut")
             .flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .standard
-        idleTimeoutMinutes = max(0, defaults.integer(forKey: "idleTimeoutMinutes"))
+        // One the picker offers: any other (written by hand, or by a script
+        // before those were rounded) left "No typing for" showing nothing.
+        idleTimeoutMinutes = Self.nearestIdleTimeout(defaults.integer(forKey: "idleTimeoutMinutes"))
         quietHours = defaults.bool(forKey: "quietHours")
-        quietStart = defaults.object(forKey: "quietStart") as? Int ?? 22 * 60
-        quietEnd = defaults.object(forKey: "quietEnd") as? Int ?? 8 * 60
+        quietStart = min(max(defaults.object(forKey: "quietStart") as? Int ?? 22 * 60, 0), 24 * 60 - 1)
+        quietEnd = min(max(defaults.object(forKey: "quietEnd") as? Int ?? 8 * 60, 0), 24 * 60 - 1)
         outputDeviceUID = defaults.string(forKey: "outputDeviceUID")
-        volumeByDevice = defaults.dictionary(forKey: "volumeByDevice") as? [String: Float] ?? [:]
+        volumeByDevice = (defaults.dictionary(forKey: "volumeByDevice") as? [String: Float] ?? [:])
+            .filter { !$0.value.isNaN }.mapValues { min(max($0, 0), 1) }
         stats = StatsStore(defaults: defaults)
         // A timed off still running from before a relaunch: keep its timer,
         // or turn sounds back on if it ran out while ThockBox was closed.
@@ -700,6 +936,7 @@ final class AppState: ObservableObject {
             setOffUntil(until)
             resumeIfDue()
         }
+        keysWatch = objectWillChange.sink { [weak self] _ in self?.keysAreStale = true }
     }
 
     // MARK: - Lifecycle
@@ -721,6 +958,7 @@ final class AppState: ObservableObject {
         updateMediaMonitor()
         updateCalendarMonitor()
         updatePlaceMonitor()
+        askToNotify()
         updateScreenShareWatch()
         outputRouteChanged()
         outputListeners = SystemAudioListener.outputRoute { [weak self] in self?.outputRouteChanged() }
@@ -758,9 +996,10 @@ final class AppState: ObservableObject {
         listener.handler = { [weak self] event in
             self?.handle(event)
         }
-        // A new install sees the welcome window first; it asks once it's up,
-        // so macOS's prompt lands on top of it instead of behind it.
-        accessibilityTrusted = WelcomeWindow.isNeeded(defaults: defaults)
+        // A new install sees the welcome window first, and an update that
+        // lost the grant sees Settings; the window asks once it's up, so
+        // macOS's prompt lands on top of it instead of behind it.
+        accessibilityTrusted = MainWindow.launchWindowAsksForAccess(defaults: defaults)
             ? Permissions.isTrusted : Permissions.requestIfNeeded()
         listener.listensToMouse = mouseClicks
         listener.listensToScroll = scrollSounds
@@ -773,10 +1012,11 @@ final class AppState: ObservableObject {
             self?.stats.rollOver()
             self?.rotateSetIfNewDay()
         }
-        // Quiet hours are wall-clock times: follow time zone and clock changes.
+        // Quiet hours and the day's counts go by the wall clock: follow time
+        // zone and clock changes.
         for name in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.updateQuietTimer()
+                self?.clockChanged()
             }
         }
         for (name, active) in [(NSApplication.didBecomeActiveNotification, true),
@@ -799,6 +1039,13 @@ final class AppState: ObservableObject {
             self?.placeMonitor?.refresh()
         }
         klog.notice("startup: trusted=\(self.accessibilityTrusted, privacy: .public) packs=\(self.packs.count, privacy: .public) device=\(self.outputDeviceUID ?? "default", privacy: .public)")
+        // A Focus may have begun or ended while ThockBox wasn't running.
+        // For now this only logs what macOS answers. Acting on it waits
+        // until the answer has been seen on a Mac with a ThockBox filter
+        // set up, with its Focus on and with it off: an answer that named
+        // the filter while its Focus was off would turn sounds off at
+        // every launch.
+        Task { await ThockBoxFocusFilter.catchUp(applying: false) }
 
         // Monitors registered without Accessibility access don't recover
         // in-process. Watch both directions so a revoked then restored grant
@@ -838,11 +1085,17 @@ final class AppState: ObservableObject {
         accessibilityTimer = timer
     }
 
-    private func checkAccessibility() {
-        let trusted = Permissions.isTrusted
+    /// Called with what macOS says (and by tests: the status reads "Needs
+    /// Accessibility access" first, and whatever runs them may not have it).
+    func setAccessibilityTrusted(_ trusted: Bool) {
         // Only assign on a change: every @Published write re-renders the
         // menu bar label and menu (~5 ms), even for an unchanged value.
         if accessibilityTrusted != trusted { accessibilityTrusted = trusted }
+    }
+
+    private func checkAccessibility() {
+        let trusted = Permissions.isTrusted
+        setAccessibilityTrusted(trusted)
         guard trusted != wasTrusted else { return }
         wasTrusted = trusted
         if trusted {
@@ -860,8 +1113,7 @@ final class AppState: ObservableObject {
     }
 
     private static func discoverPacks(bundled: URL, added: URL) -> [SoundPack] {
-        (SoundPack.discover(in: bundled) + SoundPack.discover(in: added))
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        SoundPack.discover(bundled: bundled, added: added)
     }
 
     /// Picks up sets added or removed outside ThockBox, e.g. one of yours
@@ -881,17 +1133,22 @@ final class AppState: ObservableObject {
     }
 
     /// Makes a switch set from the user's recordings and switches to it.
-    func importSwitchSet(from sources: [URL]) throws {
-        let id = try UserPacks.importPack(from: sources)
-        reloadPacks()
+    /// The folders are the app's own; tests pass theirs.
+    func importSwitchSet(from sources: [URL], bundled: URL = soundsDirectory(),
+                         added: URL = UserPacks.directory) throws {
+        let id = try UserPacks.importPack(from: sources, into: added)
+        reloadPacks(bundled: bundled, added: added)
         selectedPackID = id
     }
 
-    func removeSwitchSet(_ pack: SoundPack) throws {
-        guard UserPacks.isUserPack(pack) else { return }
+    /// Removes a set the user added. `moveToTrash` is the Trash itself;
+    /// tests pass a folder of their own.
+    func removeSwitchSet(_ pack: SoundPack, bundled: URL = soundsDirectory(), added: URL = UserPacks.directory,
+                         moveToTrash: (SoundPack) throws -> Void = UserPacks.remove) throws {
+        guard UserPacks.isUserPack(pack, in: added) else { return }
         let wasSelected = currentPack?.id == pack.id
-        try UserPacks.remove(pack)
-        reloadPacks()
+        try moveToTrash(pack)
+        reloadPacks(bundled: bundled, added: added)
         // Or a set added later under the same name would take these over.
         appPacks = appPacks.filter { $0.value != pack.id }
         if wasSelected { selectedPackID = "cream" }
@@ -932,10 +1189,17 @@ final class AppState: ObservableObject {
         }
     }
 
-    private var loadedPackID: String?
-    /// ThockBox's own window is active; set from NSApplication notifications.
-    private var ownAppActive = false {
-        didSet { if ownAppActive != oldValue { followFrontAppPack() } }
+    /// The set the engine has loaded (readable for tests).
+    private(set) var loadedPackID: String?
+    /// ThockBox's own window is active; set from NSApplication notifications
+    /// (and by tests). The app you came from is no longer the one you type
+    /// in, so neither its own set nor the app list's mute applies.
+    var ownAppActive = false {
+        didSet {
+            guard ownAppActive != oldValue else { return }
+            followFrontAppPack()
+            updateAutomaticMute()
+        }
     }
 
     /// Loads the front app's set when it differs from what's loaded.
@@ -965,15 +1229,39 @@ final class AppState: ObservableObject {
             klog.error("no sound packs found")
             return
         }
+        // The sample is of the set just picked. While the app in front has
+        // a set of its own (picking from the menu, the next-set shortcut),
+        // that isn't the set that plays: the sample used to be the app's
+        // set, as if that were how the picked one sounds. So the picked set
+        // is loaded for as long as its sample takes, then the app's again.
+        if notify, let picked = currentPack, picked.id != pack.id {
+            engine.load(pack: picked)
+            loadedPackID = picked.id
+            klog.notice("sample of pack \(picked.id, privacy: .public)")
+            previewOfPickedSet += 1
+            let preview = previewOfPickedSet
+            playSwitchPreview { [weak self] in
+                // Unless another set was picked meanwhile: its sample is
+                // still playing, and puts the app's set back itself.
+                if self?.previewOfPickedSet == preview { self?.followFrontAppPack() }
+            }
+            return
+        }
         engine.load(pack: pack)
         loadedPackID = pack.id
         klog.notice("loaded pack \(pack.id, privacy: .public)")
         if notify { playSwitchPreview() }
     }
 
+    /// Counts the samples played of a set that isn't the one playing, so
+    /// only the last of several in a row puts the playing set back.
+    private var previewOfPickedSet = 0
+
     // MARK: - Preference previews (audible feedback for settings changes)
 
     private var volumePreview: DispatchWorkItem?
+    /// Whether a sample is about to play for a new volume (for tests).
+    var volumePreviewIsDue: Bool { volumePreview != nil }
 
     /// The app icon in ThockBox's windows plays like a space bar.
     func pressAppIcon(down: Bool) {
@@ -982,17 +1270,22 @@ final class AppState: ObservableObject {
     }
 
     /// A short down/up pair so a new switch or volume can be judged instantly.
-    func playSwitchPreview() {
+    /// `done` runs once the release has been played.
+    func playSwitchPreview(then done: (() -> Void)? = nil) {
         engine.playKey(keyClass: .row2, up: false, x: 0.5)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
             self?.engine.playKey(keyClass: .row2, up: true, x: 0.5)
+            done?()
         }
     }
 
     /// Debounced so slider drags produce one preview, not a machine-gun burst.
     private func scheduleVolumePreview() {
         volumePreview?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.playSwitchPreview() }
+        let work = DispatchWorkItem { [weak self] in
+            self?.volumePreview = nil
+            self?.playSwitchPreview()
+        }
         volumePreview = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
     }
@@ -1011,19 +1304,87 @@ final class AppState: ObservableObject {
 
     private var loggedFirstEvent = false
 
+    /// Keys whose press was heard and whose release is still to come (for tests).
+    var heldKeys: Set<UInt16> { dynamics.heldKeys }
+
+    /// Whether an app holds secure input right now; tests replace it.
+    var isSecureInputOn: () -> Bool = { SecureInput.isOn }
+    private var secureInputCheck: DispatchWorkItem?
+    /// Whether that check is about to run (for tests).
+    var secureInputCheckIsDue: Bool { secureInputCheck != nil }
+    /// Long enough for the field a key moved to to have taken the keyboard.
+    static let secureInputCheckDelay: TimeInterval = 0.3
+
+    /// Tab or Return into a password field is heard going down but not
+    /// coming up: secure input begins while the key is down, and macOS
+    /// sends other apps no key events under it. The press stayed on
+    /// record, and the same key's next release to be heard clicked alone:
+    /// Tab again to leave the field, whose own press was hidden. So a
+    /// moment after one of these keys goes down, presses still on record
+    /// under secure input are forgotten. Only these keys, which move
+    /// between fields, and one check for a run of them: every other press
+    /// costs three comparisons.
+    private func checkSecureInputSoon() {
+        secureInputCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.secureInputCheck = nil
+            self?.forgetPressesUnderSecureInput()
+        }
+        secureInputCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.secureInputCheckDelay, execute: work)
+    }
+
+    /// Internal so tests can run it without waiting.
+    func forgetPressesUnderSecureInput() {
+        guard isSecureInputOn(), !dynamics.heldKeys.isEmpty else { return }
+        dynamics.releaseAll()
+        klog.notice("secure input began with a key down: its release stays silent")
+    }
+
+    /// Plain copies of what every key press reads. Reading a @Published
+    /// value takes ~0.4 µs, and a press with its release read ten of them:
+    /// more than the rest of `handle` apart from playing the sound.
+    private struct KeySettings {
+        var enabled = true
+        var muteModifiers = false
+        var functionKeysAudible = true
+        var returnDing = false
+        var keyReleaseSounds = true
+        var hapticFeedback = false
+        var mouseClicks = false
+        var scrollSounds = false
+        /// An app holds secure input, as far as the menu shows.
+        var secureInput = false
+    }
+    private var keys = KeySettings()
+    /// Set whenever anything published is about to change, so no setting
+    /// has to remember its copy; the next event copies them all again.
+    private var keysAreStale = true
+    private var keysWatch: AnyCancellable?
+
+    private func copyKeySettings() {
+        keysAreStale = false
+        keys = KeySettings(enabled: enabled, muteModifiers: muteModifiers,
+                           functionKeysAudible: functionKeysAudible, returnDing: returnDing,
+                           keyReleaseSounds: keyReleaseSounds, hapticFeedback: hapticFeedback,
+                           mouseClicks: mouseClicks, scrollSounds: scrollSounds,
+                           secureInput: secureInputApp != nil)
+    }
+
     /// Internal (not private) so the benchmark can feed it events.
     func handle(_ event: KeyListener.Event) {
         if !loggedFirstEvent {
             loggedFirstEvent = true
             klog.notice("first input event received — monitors are live")
         }
+        if keysAreStale { copyKeySettings() }
         switch event {
         case let .keyDown(keycode, isRepeat, flags):
             idleMode.recordActivity()
             if isAutomaticallyMuted { updateAutomaticMute() }
             // A key arriving means secure input (a password field) is over:
             // don't leave "Paused by Safari" and the off icon up.
-            if secureInputApp != nil { refreshAccessibilityStatus() }
+            if keys.secureInput { refreshAccessibilityStatus() }
             // The shortcut (⌃⌘K by default) toggles, even while disabled.
             // Swallow the key-ups that follow too, or enabling would emit
             // orphan releases.
@@ -1034,38 +1395,51 @@ final class AppState: ObservableObject {
                 return
             }
             if !isRepeat { suppressedKeyUps.removeAll() }
-            guard enabled, !isAutomaticallyMuted, !isRepeat, audible(keycode) else { return }
+            guard keys.enabled, !isAutomaticallyMuted, !isRepeat, audible(keycode) else {
+                // A press that isn't heard has no release sound. One heard
+                // earlier may still be on record if its release never came
+                // (a password field took the keyboard while it was down).
+                if !isRepeat { _ = dynamics.release(keycode) }
+                return
+            }
             // Sound first; stats and haptics can trail it.
             let info = KeyMap.info(for: keycode)
             let velocity = dynamics.press(keycode, at: ProcessInfo.processInfo.systemUptime)
-            if returnDing, KeyMap.returnKeycodes.contains(keycode) {
+            if keys.returnDing, KeyMap.returnKeycodes.contains(keycode) {
                 engine.playKey(keyClass: .enter, up: false, x: info.x, velocity: velocity)
                 playDing()
             } else {
                 engine.playKey(keyClass: info.keyClass, up: false, x: info.x, velocity: velocity)
             }
-            if hapticFeedback {
+            if keys.hapticFeedback {
                 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
             }
             stats.record()
+            // Tab, Return and Enter can move into a password field.
+            if keycode == 48 || keycode == 36 || keycode == 76 { checkSecureInputSoon() }
         case let .keyUp(keycode):
+            // The press is over whether or not its release plays. Left on
+            // record when sounds went off or muted with the key down, it
+            // gave the key's next release a click with no press before it:
+            // ⌥ coming up after an ⌥-click on the menu bar icon, each time.
+            let velocity = dynamics.release(keycode)
             if suppressedKeyUps.remove(keycode) != nil { return }
-            guard enabled, !isAutomaticallyMuted, audible(keycode) else { return }
-            guard let velocity = dynamics.release(keycode), keyReleaseSounds else { return }
+            guard keys.enabled, !isAutomaticallyMuted, audible(keycode) else { return }
+            guard let velocity, keys.keyReleaseSounds else { return }
             let info = KeyMap.info(for: keycode)
             engine.playKey(keyClass: info.keyClass, up: true, x: info.x, velocity: velocity)
         case .mouseDown:
-            guard enabled, !isAutomaticallyMuted, mouseClicks else { return }
+            guard keys.enabled, !isAutomaticallyMuted, keys.mouseClicks else { return }
             engine.playExtra(named: "click_down", gain: 0.9)
         case .mouseUp:
-            guard enabled, !isAutomaticallyMuted, mouseClicks else { return }
+            guard keys.enabled, !isAutomaticallyMuted, keys.mouseClicks else { return }
             engine.playExtra(named: "click_up", gain: 0.7)
         case let .scroll(delta, precise):
-            guard enabled, !isAutomaticallyMuted, scrollSounds,
+            guard keys.enabled, !isAutomaticallyMuted, keys.scrollSounds,
                   scrollTicker.scroll(delta: delta, precise: precise,
                                       at: ProcessInfo.processInfo.systemUptime) else { return }
             engine.playExtra(named: "click_up", gain: 0.3)
-            if hapticFeedback {
+            if keys.hapticFeedback {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             }
         case .optionStatusItemClick:
@@ -1073,9 +1447,10 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Only for `handle`, which has copied the settings first.
     private func audible(_ keycode: UInt16) -> Bool {
-        if muteModifiers && KeyMap.modifierKeycodes.contains(keycode) { return false }
-        if !functionKeysAudible && KeyMap.functionKeycodes.contains(keycode) { return false }
+        if keys.muteModifiers && KeyMap.modifierKeycodes.contains(keycode) { return false }
+        if !keys.functionKeysAudible && KeyMap.functionKeycodes.contains(keycode) { return false }
         return true
     }
 
@@ -1096,6 +1471,7 @@ final class AppState: ObservableObject {
     func refreshOnOpen() {
         refreshAccessibilityStatus()
         calendarMonitor?.refreshAccess()
+        refreshNotificationAccess()
         refreshPacks()
         resumeIfDue()
         // Picks up "Open at login" changed in System Settings meanwhile.
@@ -1103,29 +1479,59 @@ final class AppState: ObservableObject {
     }
 
     func refreshAccessibilityStatus() {
-        let trusted = Permissions.isTrusted
-        if accessibilityTrusted != trusted { accessibilityTrusted = trusted }
+        setAccessibilityTrusted(Permissions.isTrusted)
         let holder = SecureInput.holder()
         if secureInputApp != holder { secureInputApp = holder }
     }
 
+    /// Opening at login, as macOS keeps it. Tests replace these two: the
+    /// real ones would put whatever runs the tests among the login items.
+    var loginItemIsOn: () -> Bool = { SMAppService.mainApp.status == .enabled }
+    var setLoginItem: (Bool) throws -> Void = { on in
+        if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+    }
+    /// Says that "Open at login" couldn't be switched, and macOS's reason
+    /// for it; tests replace it.
+    var showLoginItemProblem: (_ turningOn: Bool, _ reason: String) -> Void = AppState.alertLoginItemProblem
+
     private func updateLoginItem() {
+        let wanted = launchAtLogin
         do {
-            if launchAtLogin {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
+            try setLoginItem(wanted)
         } catch {
             klog.error("login item update failed: \(error, privacy: .public)")
             reconcileLoginItem()
+            // The switch has gone back by itself. Without a word it looked
+            // like a click that didn't take, however often it was tried.
+            if launchAtLogin != wanted { showLoginItemProblem(wanted, error.localizedDescription) }
         }
+    }
+
+    /// Not shown from inside the switch's own change, which is where the
+    /// failure is found out: after it.
+    private static func alertLoginItemProblem(turningOn: Bool, reason: String) {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = turningOn ? "Couldn't Set ThockBox to Open at Login"
+                                          : "Couldn't Stop ThockBox Opening at Login"
+            alert.informativeText = loginItemProblemText(reason: reason)
+            alert.addButton(withTitle: "Open Login Items Settings")
+            alert.addButton(withTitle: "OK")
+            if alert.runModal() == .alertFirstButtonReturn { SMAppService.openSystemSettingsLoginItems() }
+        }
+    }
+
+    /// macOS's reason comes with or without a full stop.
+    static func loginItemProblemText(reason: String) -> String {
+        let reason = reason.hasSuffix(".") ? String(reason.dropLast()) : reason
+        return "macOS didn't allow it (\(reason)). You can change it yourself in System Settings › General › Login Items."
     }
 
     /// Keep the checkbox truthful: reflect the actual SMAppService status
     /// (registration can fail, or be changed in System Settings).
     func reconcileLoginItem() {
-        let enabled = SMAppService.mainApp.status == .enabled
+        let enabled = loginItemIsOn()
         // Only on a change: it also runs whenever the menu or Settings opens.
         guard launchAtLogin != enabled else { return }
         reconcilingLoginItem = true
@@ -1224,7 +1630,7 @@ final class AppState: ObservableObject {
             microphoneInUse = false
             return
         }
-        guard microphoneMonitor == nil else { return }
+        guard microphoneMonitor == nil, watchesAudioActivity else { return }
         let monitor = AudioActivityMonitor(.recording) { [weak self] apps in self?.setMicrophoneInUse(!apps.isEmpty) }
         microphoneMonitor = monitor
         microphoneInUse = monitor.inUse
@@ -1236,7 +1642,7 @@ final class AppState: ObservableObject {
             setPlayingApps([])
             return
         }
-        guard mediaMonitor == nil else { return }
+        guard mediaMonitor == nil, watchesAudioActivity else { return }
         let monitor = AudioActivityMonitor(.playing) { [weak self] apps in self?.setPlayingApps(apps) }
         mediaMonitor = monitor
         setPlayingApps(monitor.apps)
@@ -1300,7 +1706,13 @@ final class AppState: ObservableObject {
     /// Saves where the Mac is now as a place, named after the address.
     /// Asks for Location access the first time. Calls back with an error
     /// message when it can't.
-    func addCurrentPlace(_ done: @escaping (String?) -> Void) {
+    func addCurrentPlace(servicesEnabled: Bool = PlaceMonitor.servicesEnabled, _ done: @escaping (String?) -> Void) {
+        // With Location Services off for the whole Mac nothing is even
+        // tried. That used to end in the message for a fix that didn't
+        // come, "Check that Wi-Fi is on", which is the wrong place to look.
+        guard servicesEnabled else {
+            return done("Location Services is off for this Mac. Turn it on in System Settings › Privacy & Security › Location Services, then try again.")
+        }
         guard let monitor = placeMonitor else { return done("Location Services isn't available on this Mac.") }
         monitor.currentLocation { [weak self] location in
             guard let self else { return }
@@ -1365,14 +1777,23 @@ final class AppState: ObservableObject {
         if let frontApp, listMutes(frontApp.id) { reasons.append(.app(frontApp.name)) }
         if muteWhileGaming, let frontApp, frontApp.isGame { reasons.append(.game(frontApp.name)) }
         if let placeMute { reasons.append(placeMute) }
-        if quietHours && Self.isQuiet(minute: Self.minuteOfDay(now), start: quietStart, end: quietEnd) {
+        if quietHours && Self.isQuiet(minute: Self.quietMinute(now), start: quietStart, end: quietEnd) {
             reasons.append(.quietHours)
         }
         if idleMode.isIdle(at: now, timeoutMinutes: idleTimeoutMinutes) { reasons.append(.idle) }
         // Play Anyway sets a reason aside while it lasts; the others still
         // count (going idle still mutes), and once it's gone, so is the override.
         overriddenMutes.removeAll { old in !reasons.contains { $0.isSame(as: old) } }
-        let reason = reasons.first { reason in !overriddenMutes.contains { reason.isSame(as: $0) } }
+        let reason = reasons.first { reason in
+            // The app list and a game don't mute ThockBox's own window:
+            // `frontApp` is still the app you came from, and its mute kept
+            // the Try it field and the sample of a newly picked set silent,
+            // under "Muted in <that app>". With "only in chosen apps" they
+            // were silent coming from any other. The reason isn't over,
+            // though, so Play Anyway for that app lasts through the visit.
+            if ownAppActive, reason.isAboutTheFrontApp { return false }
+            return !overriddenMutes.contains { reason.isSame(as: $0) }
+        }
         guard reason != automaticMute else { return }
         let wasMuted = isAutomaticallyMuted
         automaticMute = reason
@@ -1471,9 +1892,18 @@ final class AppState: ObservableObject {
     func setActiveOutput(uid: String?) {
         guard let uid, uid != activeOutputUID else { return }
         activeOutputUID = uid
-        restoringVolume = true
+        quietVolumeChange = true
         volume = volumeByDevice[uid] ?? volume
-        restoringVolume = false
+        quietVolumeChange = false
+    }
+
+    /// Saves a volume that has been heard already. The menu's slider plays
+    /// its sample when the knob is let go and saves when the menu closes;
+    /// a second sample then came out of nowhere.
+    func saveVolume(_ value: Float) {
+        quietVolumeChange = true
+        volume = value
+        quietVolumeChange = false
     }
 
     private func applyOutputDevice() {

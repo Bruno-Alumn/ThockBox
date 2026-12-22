@@ -15,6 +15,13 @@ final class IdleModeTests: XCTestCase {
         XCTAssertTrue(mode.isIdle(at: start.addingTimeInterval(300), timeoutMinutes: 5))
     }
 
+    /// Whatever number is saved, working out the timeout mustn't overflow
+    /// (it crashed the app at every launch).
+    func testAnAbsurdTimeoutIsJustNeverReached() {
+        let mode = IdleMode(now: start)
+        XCTAssertFalse(mode.isIdle(at: start.addingTimeInterval(86_400), timeoutMinutes: .max))
+    }
+
     func testActivityRestartsTimeout() {
         var mode = IdleMode(now: start)
         mode.recordActivity(now: start.addingTimeInterval(240))

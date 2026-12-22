@@ -21,4 +21,18 @@ final class TypingDynamicsTests: XCTestCase {
         XCTAssertEqual(dynamics.release(1), fast)
         XCTAssertNil(dynamics.release(1), "a release without a press is silent")
     }
+
+    /// Presses whose releases won't be heard are forgotten together, and
+    /// the next press starts a new record.
+    func testForgettingEveryPressLeavesTheirReleasesSilent() {
+        var dynamics = TypingDynamics()
+        _ = dynamics.press(48, at: 10)
+        _ = dynamics.press(56, at: 10.1)
+        dynamics.releaseAll()
+        XCTAssertTrue(dynamics.heldKeys.isEmpty)
+        XCTAssertNil(dynamics.release(48))
+        XCTAssertNil(dynamics.release(56))
+        XCTAssertNotNil(dynamics.press(48, at: 12))
+        XCTAssertNotNil(dynamics.release(48))
+    }
 }

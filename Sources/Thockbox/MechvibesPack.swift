@@ -29,13 +29,19 @@ enum MechvibesPack {
         guard let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw UserPacks.ImportError(errorDescription: "The pack's config.json couldn't be read.")
         }
-        let name = config["name"] as? String
+        // An empty name would be a blank row in every list of sets; the
+        // folder's name is used for one that's missing.
+        let name = (config["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         var clips: [Clip] = []
 
-        if let definitions = config["definitions"] as? [String: [String: Any]] {
+        // A key left empty (null) is skipped like any other the pack doesn't
+        // define. One such key used to make the whole pack unreadable.
+        if let definitions = config["definitions"] as? [String: Any],
+           definitions.values.contains(where: { $0 is [String: Any] }) {
             let shared = config["audio_file"] as? String
-            for (code, definition) in definitions {
-                guard let file = definition["audio_file"] as? String ?? shared else { continue }
+            for (code, value) in definitions {
+                guard let definition = value as? [String: Any],
+                      let file = definition["audio_file"] as? String ?? shared else { continue }
                 let keyClass = keyClass(forCode: code)
                 let timing = (definition["timing"] as? [[Double]]) ?? []
                 if timing.isEmpty {
@@ -61,11 +67,18 @@ enum MechvibesPack {
         guard clips.contains(where: { !$0.up }) else {
             throw UserPacks.ImportError(errorDescription: "The pack doesn't define any key sounds.")
         }
-        return (name, clips)
+        return (name?.isEmpty == false ? name : nil, clips)
     }
 
     static func importPack(from folder: URL, into directory: URL) throws -> String {
         let plan = try plan(config: Data(contentsOf: folder.appendingPathComponent("config.json")))
+        // Each sound is a slice written out as a file of its own. A pack
+        // has a press and a release for each key at most; a config.json
+        // with thousands isn't a keyboard (see UserPacks.mostSounds).
+        let sounds = Set(plan.clips.map { Clip(keyClass: .default, up: $0.up, file: $0.file, span: $0.span) }).count
+        guard sounds <= UserPacks.mostSounds else {
+            throw UserPacks.ImportError.tooMany("This pack defines \(sounds.formatted()) sounds.")
+        }
         let (id, pack) = try UserPacks.makeFolder(named: plan.name ?? folder.lastPathComponent, in: directory)
         do {
             var audio: [String: AVAudioPCMBuffer] = [:]
@@ -153,8 +166,11 @@ enum MechvibesPack {
         }
         do {
             let file = try AVAudioFile(forReading: url)
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
-                                                frameCapacity: AVAudioFrameCount(file.length)) else {
+            // A damaged or made-up file can claim more audio than a buffer
+            // holds (a 4 KB file saying it runs for years): that length
+            // doesn't fit the buffer's count, and converting it crashed.
+            guard let capacity = AVAudioFrameCount(exactly: file.length),
+                  let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: capacity) else {
                 throw UserPacks.ImportError(errorDescription: nil)
             }
             try file.read(into: buffer)
@@ -165,15 +181,22 @@ enum MechvibesPack {
         }
     }
 
-    /// The span's frames with a short fade-out, or nil if it's silent or
-    /// too short to be a key.
+    /// The span's frames with a short fade-out, or nil if it's silent, too
+    /// short to be a key, or longer than one (see UserPacks.longestSound):
+    /// a key given the pack's whole recording would play every key in it.
     static func slice(_ source: AVAudioPCMBuffer, _ span: ClosedRange<Double>?) -> AVAudioPCMBuffer? {
         let rate = source.format.sampleRate
         let total = Int(source.frameLength)
-        let start = span.map { min(total, Int($0.lowerBound / 1000 * rate)) } ?? 0
-        let end = span.map { min(total, Int($0.upperBound / 1000 * rate)) } ?? total
+        // A config.json can say anything: a time before the start, past the
+        // end, or too large to be a frame number at all. Each is kept within
+        // the recording; they used to read outside it or crash the import.
+        func frame(_ milliseconds: Double) -> Int {
+            Int(min(max(milliseconds / 1000 * rate, 0), Double(total)))
+        }
+        let start = span.map { frame($0.lowerBound) } ?? 0
+        let end = span.map { frame($0.upperBound) } ?? total
         let frames = end - start
-        guard frames >= Int(rate * 0.005),
+        guard frames >= Int(rate * 0.005), Double(frames) <= rate * UserPacks.longestSound,
               let out = AVAudioPCMBuffer(pcmFormat: source.format, frameCapacity: AVAudioFrameCount(frames)),
               let from = source.floatChannelData, let to = out.floatChannelData else { return nil }
         out.frameLength = AVAudioFrameCount(frames)

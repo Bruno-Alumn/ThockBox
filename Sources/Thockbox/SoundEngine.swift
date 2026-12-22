@@ -98,6 +98,13 @@ final class SoundEngine {
     private static let decodedSetLimit = 4
     private var currentPack: SoundPack?
     private var packGain: Float = 1
+    /// The loaded set's sounds for each kind of key, pressed and released,
+    /// found once when the set loads. Each key used to find its own: the
+    /// set's list for its kind, then "<set>/<file>" built and hashed for
+    /// the one picked, about 230 ns a sound. From here it takes about 120,
+    /// half of that drawing the random number.
+    private var pressSounds: [KeyClass: [AVAudioPCMBuffer]] = [:]
+    private var releaseSounds: [KeyClass: [AVAudioPCMBuffer]] = [:]
 
     /// Master volume, 0...1.
     var volume: Float = 0.55 {
@@ -180,8 +187,7 @@ final class SoundEngine {
         if hwFormat.sampleRate > 0 {
             engine.connect(engine.mainMixerNode, to: engine.outputNode, format: hwFormat)
         }
-        requestLowLatencyIO()
-        engine.prepare()
+        prepareForLongCycles()
         do {
             try engine.start()
         } catch {
@@ -214,8 +220,7 @@ final class SoundEngine {
         // init() already prepared the graph; without a stop and a new
         // prepare the render size set below doesn't reach the nodes.
         engine.stop()
-        requestLowLatencyIO()
-        engine.prepare()
+        prepareForLongCycles()
         try engine.start()
         reviveVoices()
         lastSound = Date()
@@ -283,12 +288,14 @@ final class SoundEngine {
     /// to 256) makes every render fail while the engine still reports
     /// running. Every node keeps buffers this long: 1024 costs about
     /// 0.3 MB (3 MB with spatial audio); 4096 cost 6 MB and 11 MB.
-    private static let maxRenderFrames: UInt32 = 1024
+    static let maxRenderFrames: UInt32 = 1024
 
     /// Applies to this process's I/O only; the device keeps serving other
-    /// apps at their own sizes. Must run before engine.prepare().
-    private func requestLowLatencyIO() {
-        guard let unit = engine.outputNode.audioUnit else { return }
+    /// apps at their own sizes. Must run before engine.prepare(). Returns
+    /// the render size it asked for, in frames.
+    @discardableResult
+    private func requestLowLatencyIO() -> UInt32 {
+        guard let unit = engine.outputNode.audioUnit else { return 0 }
         let size = UInt32(MemoryLayout<UInt32>.size)
         var frames = Self.ioBufferFrames
         var err = AudioUnitSetProperty(unit, kAudioDevicePropertyBufferFrameSize,
@@ -307,8 +314,55 @@ final class SoundEngine {
                                    kAudioUnitScope_Global, 0, &maxFrames, size)
         if err != noErr {
             klog.error("could not set render size to \(maxFrames, privacy: .public) frames: \(err, privacy: .public)")
+            return 0
         }
+        return maxFrames
     }
+
+    /// Asks for the short I/O cycle and prepares the stopped graph for the
+    /// longest one, checking that it took.
+    ///
+    /// Changing the I/O size resets the output's render size, and when the
+    /// size really changes that reset can arrive late, after the render
+    /// size was set and before prepare() reads it. Every node is then
+    /// sized for the short cycle, and a device that lengthens it (AirPods
+    /// just after connecting) gets a graph that renders nothing while the
+    /// engine reports running. Asking again changes nothing, so no second
+    /// reset follows and the next prepare() takes the size.
+    ///
+    /// Seen only with a second engine running in the process, which the
+    /// tests have and the app doesn't: about one restart in 30 there, none
+    /// in 300 with one engine.
+    private func prepareForLongCycles() {
+        for attempt in 1...3 {
+            let wanted = requestLowLatencyIO()
+            beforePrepare?()
+            engine.prepare()
+            let prepared = preparedFrames
+            guard prepared < wanted else { return }
+            klog.error("the graph was prepared for \(prepared, privacy: .public) frames, not \(wanted, privacy: .public) (attempt \(attempt, privacy: .public))")
+            preparedShort += 1
+            engine.stop()
+        }
+        engine.prepare()
+    }
+
+    /// The longest I/O cycle the prepared graph can render, in frames: the
+    /// smallest render size among its nodes.
+    var preparedFrames: UInt32 {
+        var nodes: [AVAudioNode] = [engine.mainMixerNode, submix]
+        for v in voices { nodes += [v.player, v.varispeed] }
+        if spatial { nodes += [environment] + spatialVoices.map(\.player) }
+        return nodes.map { UInt32(clamping: $0.auAudioUnit.maximumFramesToRender) }.min() ?? 0
+    }
+
+    /// How often the graph came out of prepare() sized for the short cycle
+    /// and was prepared again. For tests.
+    private(set) var preparedShort = 0
+
+    /// Runs between setting the render size and prepare(), where the late
+    /// reset lands. For tests, which can't make the real one arrive on cue.
+    var beforePrepare: (() -> Void)?
 
     /// Time from a sample leaving the engine to it reaching the speaker:
     /// the device's own latency plus its safety offset. Bluetooth outputs
@@ -317,9 +371,6 @@ final class SoundEngine {
         engine.outputNode.presentationLatency
     }
 
-    /// After any engine stop→start cycle, player nodes report a stale
-    /// `isPlaying == true` and `play()` alone is a no-op — they render
-    /// silence forever. A stop()+play() per node fully revives them.
     private func configureSpatial() {
         let running = engine.isRunning
         engine.stop()
@@ -381,6 +432,9 @@ final class SoundEngine {
         return out
     }
 
+    /// After any engine stop→start cycle, player nodes report a stale
+    /// `isPlaying == true` and `play()` alone is a no-op — they render
+    /// silence forever. A stop()+play() per node fully revives them.
     private func reviveVoices() {
         for v in spatialVoices + voices {
             v.player.stop()
@@ -417,6 +471,7 @@ final class SoundEngine {
             buffers = cached
             currentPack = pack
             packGain = pow(10, (pack.manifest.gainDb ?? 0) / 20)
+            findKeySounds(in: pack)
             decodedOrder.removeAll { $0 == pack.url }
             decodedOrder.append(pack.url)
             return
@@ -453,7 +508,18 @@ final class SoundEngine {
         }
         currentPack = pack
         packGain = pow(10, (pack.manifest.gainDb ?? 0) / 20)
+        findKeySounds(in: pack)
         klog.notice("pack \(pack.id, privacy: .public): loudness gain \(20 * log10(gain), format: .fixed(precision: 1), privacy: .public) dB")
+    }
+
+    /// Fills in the sounds each kind of key plays, from `buffers`.
+    private func findKeySounds(in pack: SoundPack) {
+        for keyClass in KeyClass.allCases {
+            pressSounds[keyClass] = Self.sounds(for: pack.samples(for: keyClass, up: false),
+                                                packID: pack.id, in: buffers)
+            releaseSounds[keyClass] = Self.sounds(for: pack.samples(for: keyClass, up: true),
+                                                  packID: pack.id, in: buffers)
+        }
     }
 
     /// Where a typical key press lands after normalizing: -32 dBFS, about
@@ -470,20 +536,24 @@ final class SoundEngine {
         return min(targetLevel / median, ceiling)
     }
 
-    /// RMS of the loudest 10 ms of the first channel: the click itself,
-    /// regardless of how much quiet surrounds it.
+    /// RMS of the loudest 10 ms of the louder channel: the click itself,
+    /// regardless of how much quiet surrounds it. Every channel is looked
+    /// at: a recording with its sound on the right only read as silent
+    /// from the left, and its set wasn't leveled at all.
     static func loudestLevel(_ buf: AVAudioPCMBuffer) -> Float {
-        guard let data = buf.floatChannelData?[0] else { return 0 }
+        guard let data = buf.floatChannelData else { return 0 }
         let frames = Int(buf.frameLength)
         let window = max(1, Int(buf.format.sampleRate * 0.01))
         guard frames >= window else { return 0 }
         var best: Float = 0
-        var start = 0
-        while start + window <= frames {
-            var rms: Float = 0
-            vDSP_rmsqv(data + start, 1, &rms, vDSP_Length(window))
-            best = max(best, rms)
-            start += window / 2
+        for ch in 0..<Int(buf.format.channelCount) {
+            var start = 0
+            while start + window <= frames {
+                var rms: Float = 0
+                vDSP_rmsqv(data[ch] + start, 1, &rms, vDSP_Length(window))
+                best = max(best, rms)
+                start += window / 2
+            }
         }
         return best
     }
@@ -507,14 +577,33 @@ final class SoundEngine {
         }
     }
 
-    private static func decode(url: URL, to format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    /// Reads a recording as `format`, or nil if it's empty or isn't audio.
+    ///
+    /// Only the start is read, as long as a key's sound can be. A set made
+    /// by hand can list any file, and sets load on the main thread at every
+    /// launch: a ten-minute recording was read whole (230 MB once decoded),
+    /// and a file with more frames than a buffer's 32-bit count crashed.
+    static func decode(url: URL, to format: AVAudioFormat) -> AVAudioPCMBuffer? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
-        let srcFormat = file.processingFormat
-        let capacity = AVAudioFrameCount(file.length)
-        guard capacity > 0,
-              let src = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: capacity),
+        var srcFormat = file.processingFormat
+        let longest = UserPacks.longestSound * srcFormat.sampleRate
+        guard file.length > 0, longest >= 1, longest < Double(AVAudioFrameCount.max) else { return nil }
+        if Double(file.length) > longest {
+            klog.notice("\(url.path, privacy: .public) is longer than \(Int(UserPacks.longestSound), privacy: .public) s; only its start is used")
+        }
+        let capacity = AVAudioFrameCount(min(Double(file.length), longest))
+        guard var src = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: capacity),
               (try? file.read(into: src)) != nil else { return nil }
         if srcFormat == format { return src }
+        // The converter turns more than two channels (a field recorder's
+        // four, a 5.1 export) into silence without reporting an error, so
+        // those are mixed to one channel first.
+        if srcFormat.channelCount > 2 {
+            guard let oneChannel = AVAudioFormat(standardFormatWithSampleRate: srcFormat.sampleRate, channels: 1),
+                  let mixed = mono(src, format: oneChannel) else { return nil }
+            src = mixed
+            srcFormat = oneChannel
+        }
         guard let converter = AVAudioConverter(from: srcFormat, to: format) else { return nil }
         let ratio = format.sampleRate / srcFormat.sampleRate
         let outCapacity = AVAudioFrameCount((Double(src.frameLength) * ratio).rounded(.up)) + 64
@@ -636,10 +725,7 @@ final class SoundEngine {
     /// `velocity` (0...1) scales the gain; see TypingDynamics.
     func playKey(keyClass: KeyClass, up: Bool, x: Float, velocity: Float = 1) -> Bool {
         guard let pack = currentPack else { return false }
-        let candidates = pack.samples(for: keyClass, up: up)
-        guard !candidates.isEmpty,
-              let rel = candidates.randomElement(),
-              let buffer = buffers["\(pack.id)/\(rel)"] else {
+        guard let buffer = sound(for: keyClass, up: up) else {
             if !up {
                 klog.error("no sample for \(keyClass.rawValue, privacy: .public) in pack \(pack.id, privacy: .public)")
             }
@@ -661,8 +747,25 @@ final class SoundEngine {
         return true
     }
 
-    /// The next voice in turn that isn't sounding. Only when every voice is
-    /// busy (e.g. under a long ding) does the next one in turn get cut off.
+    /// One of the loaded set's sounds for this kind of key, at random, or
+    /// nil if it has none.
+    func sound(for keyClass: KeyClass, up: Bool) -> AVAudioPCMBuffer? {
+        guard let sounds = up ? releaseSounds[keyClass] : pressSounds[keyClass] else { return nil }
+        // Most kinds of key have one recording, and no need of a random
+        // number (about 60 ns) to pick it.
+        return sounds.count == 1 ? sounds[0] : sounds.randomElement()
+    }
+
+    /// The decoded sounds among `candidates`, one of which plays. A file
+    /// that's gone or didn't decode (a recording deleted from a set's
+    /// folder, say) is left out, so another on the list plays in its place:
+    /// picked blindly, it made its key stay silent every few presses. A file
+    /// listed twice is here twice, and comes up twice as often, as before.
+    static func sounds(for candidates: [String], packID: String,
+                       in buffers: [String: AVAudioPCMBuffer]) -> [AVAudioPCMBuffer] {
+        candidates.compactMap { buffers["\(packID)/\($0)"] }
+    }
+
     /// Voices still rendering a sound (for tests: they must free up again).
     var busyVoiceCount: Int { (voices + spatialVoices).filter(\.isSounding).count }
 
@@ -677,6 +780,8 @@ final class SoundEngine {
     /// engine, the way a device does when it changes mode.
     var outputUnit: AudioUnit? { engine.outputNode.audioUnit }
 
+    /// The next voice in turn that isn't sounding. Only when every voice is
+    /// busy (e.g. under a long ding) does the next one in turn get cut off.
     static func voiceIndex(next: Int, count: Int, isBusy: (Int) -> Bool) -> Int {
         (0..<count).lazy.map { (next + $0) % count }.first { !isBusy($0) } ?? next
     }

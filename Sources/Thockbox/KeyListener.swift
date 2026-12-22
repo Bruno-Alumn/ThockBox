@@ -128,15 +128,35 @@ final class KeyListener {
         keyTapSource = nil
     }
 
-    private func tapped(_ type: CGEventType, _ event: CGEvent) {
+    /// Internal (not private) so tests can feed it events.
+    func tapped(_ type: CGEventType, _ event: CGEvent) {
         // The system switches a tap off if it's ever slow, or while the user
         // types a password: switch it back on.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let keyTap { CGEvent.tapEnable(tap: keyTap, enable: true) }
             return
         }
-        guard let nsEvent = NSEvent(cgEvent: event) else { return }
-        process(nsEvent)
+        if ignoresGeneratedKeys, Self.isGenerated(event) { return }
+        // Read from the event itself: wrapping each key in an NSEvent first
+        // took ~0.9 µs, against ~0.01 for these fields.
+        let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
+        switch type {
+        case .keyDown:
+            handler?(.keyDown(keycode: code, isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+                              flags: Self.modifierFlags(event)))
+        case .keyUp:
+            handler?(.keyUp(keycode: code))
+        case .flagsChanged:
+            modifierChanged(code, flags: Self.modifierFlags(event))
+        default:
+            break
+        }
+    }
+
+    /// The event's modifiers as NSEvent reports them: all of its flags but
+    /// the "not coalesced" marker, which every key event carries.
+    static func modifierFlags(_ event: CGEvent) -> NSEvent.ModifierFlags {
+        NSEvent.ModifierFlags(rawValue: UInt(event.flags.subtracting(.maskNonCoalesced).rawValue))
     }
 
     private static let mouseMask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp,
@@ -201,28 +221,32 @@ final class KeyListener {
         return event.getIntegerValueField(.eventSourceUnixProcessID) != 0
     }
 
+    /// A modifier key went down or came up; which of the two is in `flags`.
+    private func modifierChanged(_ code: UInt16, flags: NSEvent.ModifierFlags) {
+        if Self.isModifierPress(code: code, flags: flags, wasDown: downModifiers.contains(code)) {
+            downModifiers.insert(code)
+            handler?(.keyDown(keycode: code, isRepeat: false, flags: flags))
+        } else {
+            downModifiers.remove(code)
+            handler?(.keyUp(keycode: code))
+        }
+    }
+
+    /// Events from the NSEvent monitors: the mouse, and keys when there's no tap.
     private func process(_ event: NSEvent) {
-        if ignoresGeneratedKeys, [.keyDown, .keyUp, .flagsChanged].contains(event.type),
+        let type = event.type
+        if ignoresGeneratedKeys, type == .keyDown || type == .keyUp || type == .flagsChanged,
            Self.isGenerated(event.cgEvent) {
             return
         }
-        switch event.type {
+        switch type {
         case .keyDown:
             handler?(.keyDown(keycode: event.keyCode, isRepeat: event.isARepeat,
                               flags: event.modifierFlags))
         case .keyUp:
             handler?(.keyUp(keycode: event.keyCode))
         case .flagsChanged:
-            let code = event.keyCode
-            let down = Self.isModifierPress(code: code, flags: event.modifierFlags,
-                                            wasDown: downModifiers.contains(code))
-            if down {
-                downModifiers.insert(code)
-                handler?(.keyDown(keycode: code, isRepeat: false, flags: event.modifierFlags))
-            } else {
-                downModifiers.remove(code)
-                handler?(.keyUp(keycode: code))
-            }
+            modifierChanged(event.keyCode, flags: event.modifierFlags)
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             handler?(.mouseDown)
         case .leftMouseUp, .rightMouseUp, .otherMouseUp:

@@ -13,7 +13,7 @@ final class CalendarMonitor {
         let start: Date
         let end: Date
         let isAllDay: Bool
-        /// Marked free, or declined: the time isn't really taken.
+        /// Marked free, declined, or canceled: the time isn't really taken.
         let isFree: Bool
     }
 
@@ -82,15 +82,31 @@ final class CalendarMonitor {
         return status == .authorized
     }
 
+    /// What a look at System Settings changes: access is `allowed` there
+    /// now, and `access` is what was known before.
+    enum AccessChange { case unchanged, allowed, withdrawn }
+
+    /// The deciding part of `refreshAccess`, apart from asking macOS.
+    /// Nothing changes before the first answer has come, and macOS isn't
+    /// asked: the request made at the start reports that one itself.
+    static func accessChange(from access: Access, allowed: @autoclosure () -> Bool) -> AccessChange {
+        switch access {
+        case .unknown: .unchanged
+        case .denied: allowed() ? .allowed : .unchanged
+        case .granted: allowed() ? .unchanged : .withdrawn
+        }
+    }
+
     /// Picks up Calendars access switched on or off in System Settings
     /// since it was first decided; nothing announces that change.
     func refreshAccess() {
-        guard access != .unknown else { return }
-        let allowed = Self.isAuthorized
-        if allowed, access != .granted {
+        switch Self.accessChange(from: access, allowed: Self.isAuthorized) {
+        case .unchanged:
+            break
+        case .allowed:
             store.reset()
             accessDecided(true)
-        } else if !allowed, access == .granted {
+        case .withdrawn:
             access = .denied
             onAccess(.denied)
             timer?.invalidate()
@@ -143,7 +159,15 @@ final class CalendarMonitor {
     private static func event(_ event: EKEvent) -> Event {
         let declined = event.attendees?.contains { $0.isCurrentUser && $0.participantStatus == .declined } ?? false
         return Event(start: event.startDate, end: event.endDate, isAllDay: event.isAllDay,
-                     isFree: event.availability == .free || declined)
+                     isFree: isFree(availability: event.availability, declined: declined, status: event.status))
+    }
+
+    /// Whether an event leaves its time free: marked free, declined, or
+    /// canceled by whoever called it. A canceled meeting stays in the
+    /// calendar, crossed out, until it's removed there (Exchange and Google
+    /// keep them), and used to mute for a meeting that wasn't happening.
+    static func isFree(availability: EKEventAvailability, declined: Bool, status: EKEventStatus) -> Bool {
+        availability == .free || declined || status == .canceled
     }
 
     /// An event mutes while it's on, unless it lasts all day (a holiday, a

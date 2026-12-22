@@ -34,4 +34,14 @@ struct TypingDynamics {
     mutating func release(_ keycode: UInt16) -> Float? {
         held.removeValue(forKey: keycode)
     }
+
+    /// The keys with a press on record.
+    var heldKeys: Set<UInt16> { Set(held.keys) }
+
+    /// Forgets every press on record, for when their releases won't be
+    /// heard (a password field took the keyboard): each stays silent if it
+    /// does come.
+    mutating func releaseAll() {
+        held.removeAll(keepingCapacity: true)
+    }
 }

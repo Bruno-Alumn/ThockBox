@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import XCTest
 @testable import Thockbox
@@ -23,7 +24,7 @@ final class GlobalHotKeyTests: XCTestCase {
     /// every app. One that meets the rule becomes a hotkey.
     @MainActor
     func testOnlyShortcutsThatMeetTheRuleBecomeHotKeys() throws {
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let legacy = Shortcut(keyCode: 40, flags: [.option], key: "K")
@@ -39,6 +40,28 @@ final class GlobalHotKeyTests: XCTestCase {
         XCTAssertFalse(state.usesSystemHotKey, "released while recording")
         state.recordingShortcut = nil
         XCTAssertTrue(state.usesSystemHotKey)
+    }
+
+    /// The on/off shortcut staying with the key monitor (one saved under the
+    /// looser rule) doesn't keep the other shortcuts from becoming hotkeys.
+    /// They have nothing else to fall back on: with ⌥K for on/off, next set
+    /// and the volume shortcuts could be recorded but never did anything.
+    @MainActor
+    func testALegacyOnOffShortcutLeavesTheOthersWorking() throws {
+        let suite = TestStore.name()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(try JSONEncoder().encode(Shortcut(keyCode: 40, flags: [.option], key: "K")), forKey: "toggleShortcut")
+        let state = AppState(defaults: defaults)
+        state.startHotKeys()
+        // Unusual combinations, so they can't clash with the installed app.
+        let all: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
+        state.nextSetShortcut = Shortcut(keyCode: 109, flags: all, key: "F10")
+        state.volumeUpShortcut = Shortcut(keyCode: 101, flags: all, key: "F9")
+        XCTAssertFalse(state.usesSystemHotKey, "on/off stays with the key monitor")
+        XCTAssertEqual(state.optionalHotKeyCount, 2)
+        state.recordingShortcut = "Next switch set"
+        XCTAssertEqual(state.optionalHotKeyCount, 0, "released while recording")
     }
 
     /// Each hotkey's handler sees every hotkey press; only the one whose ID

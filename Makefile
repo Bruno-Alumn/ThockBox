@@ -13,7 +13,9 @@ DMG := dist/$(NAME)-$(VERSION).dmg
 #                         (`make signing-cert`), ad-hoc ("-") if this Mac
 #                         doesn't have it, where every rebuild needs a new grant
 # Both carry packaging/designated_requirement.txt, so permissions and updates
-# carry over from one to the other.
+# carry over from one to the other. A "ThockBox Signing" certificate made on
+# another Mac isn't the maintainer's: its builds carry a requirement that
+# accepts it too (scripts/sign_app.sh), and keep their grant between rebuilds.
 SIGNING ?= developer-id
 DEVELOPER_ID := Developer ID Application: Bruno Cassina (22R95V8NA5)
 ifeq ($(SIGNING),developer-id)
@@ -23,7 +25,7 @@ else
 CODESIGN_ID ?= $(or $(shell security find-identity -p codesigning 2>/dev/null | awk -F'"' '/"ThockBox Signing"/ {split($$1, a, " "); print a[2]; exit}'),-)
 endif
 
-.PHONY: all build bundle zip dmg release cask signing-cert test bench sounds icon clean run
+.PHONY: all build bundle zip dmg release cask bump signing-cert test bench sounds icon clean run
 
 all: bundle
 
@@ -46,10 +48,11 @@ bundle: build
 	scripts/sign_app.sh $(BUNDLE) "$(CODESIGN_ID)"
 	@du -sh $(BUNDLE)
 	@if [ "$(CODESIGN_ID)" = "-" ]; then \
-		echo "note: ad-hoc signed. Run 'make signing-cert' so the Accessibility grant survives rebuilds."; \
+		echo "note: ad-hoc signed, so each rebuild needs the Accessibility grant again."; \
 	fi
 
-# One-time setup: a self-signed identity that every build is signed with.
+# One-time setup: a self-signed identity to sign builds with
+# (SIGNING=thockbox), so that they keep their Accessibility grant.
 signing-cert:
 	scripts/make_signing_cert.sh
 
@@ -92,13 +95,26 @@ dmg: bundle
 	scripts/make_dmg.sh $(BUNDLE) $(DMG) "$(CODESIGN_ID)"
 	@if [ "$(CODESIGN_ID)" = "$(DEVELOPER_ID)" ]; then scripts/notarize.sh $(DMG); fi
 
+# Step 1 of a release: raise the version and the build number, and name the
+# changelog's Unreleased section after the version (make bump TO=2.1.0).
+bump:
+	scripts/bump_version.sh "$(TO)"
+
 # Publish the disk image as GitHub release v<version>. GitHub adds the
 # source archives itself. The app's updater installs from the newest
 # release's ThockBox-<version>.dmg.
-release: dmg cask
-	@if [ "$(CODESIGN_ID)" = "-" ]; then echo "refusing to release an ad-hoc build; the Developer ID isn't in this Mac's keychain (docs/RELEASING.md)"; exit 1; fi
+# The check runs before anything is built or changed (scripts/release_check.sh
+# says what it wants); the rest are steps rather than prerequisites so that
+# holds under `make -j` too.
+# A release has to have the Liquid Glass icon: without an Xcode that can
+# compile it, the build stops here instead of leaving it out with a note.
+# The tag goes on the commit that was built: notarization can take a while,
+# and left to itself GitHub tags whatever main has become by then.
+release:
+	scripts/release_check.sh $(VERSION) "$(CODESIGN_ID)" "$(DEVELOPER_ID)"
+	REQUIRE_GLASS_ICON=1 $(MAKE) cask
 	scripts/release_notes.sh $(VERSION) > dist/notes.md
-	gh release create v$(VERSION) $(DMG) --title "ThockBox $(VERSION)" --notes-file dist/notes.md
+	gh release create v$(VERSION) $(DMG) --title "ThockBox $(VERSION)" --notes-file dist/notes.md --target "$$(git rev-parse HEAD)"
 	@echo "Now copy packaging/thockbox.rb to Casks/thockbox.rb in Bruno-Alumn/homebrew-thockbox."
 
 # Point the Homebrew cask (packaging/thockbox.rb) at this version's disk image.

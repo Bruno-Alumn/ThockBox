@@ -31,7 +31,7 @@ final class UpdateCheckTests: XCTestCase {
     private var defaults: UserDefaults!
 
     override func setUp() {
-        suite = "ThockboxTests.\(UUID().uuidString)"
+        suite = TestStore.name()
         defaults = UserDefaults(suiteName: suite)
     }
 
@@ -84,6 +84,37 @@ final class UpdateCheckTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: "lastUpdateCheck"), "and is retried later")
         await updater.check(userInitiated: true)
         guard case .failed = updater.status else { return XCTFail("got \(updater.status)") }
+    }
+
+    /// A background check that can't reach GitHub (the Mac just woke, and
+    /// isn't online yet) leaves an update found earlier on offer. It used to
+    /// drop out of the menu and Settings until a later check got through.
+    func testAFailedBackgroundCheckKeepsTheUpdateOnOffer() async {
+        StubGitHub.reply = .success((200, release("v1.1.0")))
+        let updater = updater()
+        await updater.check(userInitiated: false)
+        XCTAssertEqual(updater.availableRelease?.version, "1.1.0")
+
+        StubGitHub.reply = .failure(URLError(.notConnectedToInternet))
+        await updater.check(userInitiated: false)
+        XCTAssertEqual(updater.availableRelease?.version, "1.1.0")
+
+        // One that gets through and finds nothing newer still clears it.
+        StubGitHub.reply = .success((200, release("v1.0.0")))
+        await updater.check(userInitiated: false)
+        XCTAssertEqual(updater.status, .upToDate)
+    }
+
+    /// The daily check is due a day after the last one. It's also due when
+    /// the last one is dated in the future: the clock was ahead when it ran
+    /// and has been set back, and nothing would be checked until that date.
+    func testACheckIsDueADayAfterTheLastOrWhenTheClockWentBack() {
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        XCTAssertTrue(Updater.isCheckDue(last: nil, now: now), "never checked")
+        XCTAssertFalse(Updater.isCheckDue(last: now.addingTimeInterval(-3600), now: now))
+        XCTAssertFalse(Updater.isCheckDue(last: now.addingTimeInterval(-86_399), now: now))
+        XCTAssertTrue(Updater.isCheckDue(last: now.addingTimeInterval(-86_400), now: now))
+        XCTAssertTrue(Updater.isCheckDue(last: now.addingTimeInterval(365 * 86_400), now: now), "a year ahead")
     }
 
     func testServerErrorIsAFailure() async {

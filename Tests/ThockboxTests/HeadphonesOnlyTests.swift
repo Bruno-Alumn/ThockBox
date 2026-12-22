@@ -7,7 +7,7 @@ final class HeadphonesOnlyTests: XCTestCase {
     private var defaults: UserDefaults!
 
     override func setUp() {
-        suite = "ThockboxTests.\(UUID().uuidString)"
+        suite = TestStore.name()
         defaults = UserDefaults(suiteName: suite)
     }
 
@@ -30,6 +30,7 @@ final class HeadphonesOnlyTests: XCTestCase {
 
     func testMutesOnSpeakersOnlyWhenOn() {
         let state = AppState(defaults: defaults)
+        state.setAccessibilityTrusted(true)
         state.setOutputIsSpeaker(true)
         XCTAssertNil(state.automaticMute, "off by default")
 
@@ -63,7 +64,7 @@ final class HeadphonesOnlyTests: XCTestCase {
     /// A picked device keeps its last known name while it's unplugged, so
     /// Settings can show "AirPods Pro (Not Connected)" instead of a blank.
     func testUnpluggedDeviceKeepsItsName() throws {
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("AirPods Pro", forKey: "outputDeviceName")

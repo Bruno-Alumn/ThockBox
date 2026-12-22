@@ -13,6 +13,6 @@ struct IdleMode {
 
     func isIdle(at now: Date = Date(), timeoutMinutes: Int) -> Bool {
         guard timeoutMinutes > 0 else { return false }
-        return now.timeIntervalSince(lastActivity) >= TimeInterval(timeoutMinutes * 60)
+        return now.timeIntervalSince(lastActivity) >= TimeInterval(timeoutMinutes) * 60
     }
 }

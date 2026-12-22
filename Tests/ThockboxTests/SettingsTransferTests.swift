@@ -5,7 +5,7 @@ final class SettingsTransferTests: XCTestCase {
     private var names: [ObjectIdentifier: String] = [:]
 
     private func suite() -> (UserDefaults, () -> Void) {
-        let name = "ThockboxTests.\(UUID().uuidString)"
+        let name = TestStore.name()
         let defaults = UserDefaults(suiteName: name)!
         names[ObjectIdentifier(defaults)] = name
         return (defaults, { defaults.removePersistentDomain(forName: name) })
@@ -72,6 +72,275 @@ final class SettingsTransferTests: XCTestCase {
         XCTAssertNil(stored(defaults, "volumeUpShortcut"), "a plain letter is refused")
         XCTAssertNotNil(stored(defaults, "nextSetShortcut"))
         XCTAssertNil(stored(defaults, "volumeDownShortcut"), "the same keys twice: only the first is kept")
+    }
+
+    /// On/off is ⌃⌘K when the file has no shortcut for it, and nothing
+    /// else can take ⌃⌘K then, as in the recorder: two actions on one
+    /// hotkey leave one of them dead. A shortcut this Mac had for an action
+    /// the file has none for goes with the other settings the file doesn't
+    /// have, so its keys are free for what the file does bring.
+    func testImportedShortcutsLeaveOnOffItsKeys() throws {
+        let (defaults, clean) = suite()
+        defer { clean() }
+        let mine = try JSONEncoder().encode(Shortcut(keyCode: 38, flags: [.control, .option], key: "J"))
+        // The same keys as recorded on another keyboard, where they're named differently.
+        let theirs = try JSONEncoder().encode(Shortcut(keyCode: 38, flags: [.control, .option], key: "С"))
+        let standard = try JSONEncoder().encode(Shortcut.standard)
+        defaults.set(mine, forKey: "nextSetShortcut")
+        var file = try PropertyListSerialization.data(fromPropertyList: [
+            "ThockBoxSettings": 1, "volumeUpShortcut": theirs, "volumeDownShortcut": standard,
+        ], format: .xml, options: 0)
+        try SettingsTransfer.importSettings(file, into: defaults)
+        XCTAssertNil(stored(defaults, "nextSetShortcut"), "the other Mac has none")
+        XCTAssertEqual(stored(defaults, "volumeUpShortcut") as? Data, theirs)
+        XCTAssertNil(stored(defaults, "volumeDownShortcut"), "on/off is ⌃⌘K: the file has none for it")
+
+        // A file that brings its own on/off frees ⌃⌘K for something else.
+        file = try PropertyListSerialization.data(fromPropertyList: [
+            "ThockBoxSettings": 1, "volumeDownShortcut": standard,
+            "toggleShortcut": try JSONEncoder().encode(Shortcut(keyCode: 17, flags: [.control, .option], key: "T")),
+        ], format: .xml, options: 0)
+        XCTAssertEqual(try SettingsTransfer.importSettings(file, into: defaults), 2)
+        XCTAssertEqual(stored(defaults, "volumeDownShortcut") as? Data, standard)
+
+        // An on/off the recorder wouldn't take (a plain letter) isn't taken
+        // here either, and on/off is ⌃⌘K again: not for volume down, then.
+        file = try PropertyListSerialization.data(fromPropertyList: [
+            "ThockBoxSettings": 1, "volumeDownShortcut": standard,
+            "toggleShortcut": try JSONEncoder().encode(Shortcut(keyCode: 0, flags: [], key: "A")),
+        ], format: .xml, options: 0)
+        XCTAssertEqual(try SettingsTransfer.importSettings(file, into: defaults), 0)
+        XCTAssertNil(stored(defaults, "toggleShortcut"))
+        XCTAssertNil(stored(defaults, "volumeDownShortcut"))
+    }
+
+    /// A value for every setting that travels, none of them the one a new
+    /// install starts with.
+    private func changedSettings() throws -> [String: Any] {
+        func shortcut(_ keyCode: UInt16, _ key: String) throws -> Data {
+            try JSONEncoder().encode(Shortcut(keyCode: keyCode, flags: [.control, .option], key: key))
+        }
+        let settings: [String: Any] = [
+            "pack": "oreo", "appPacks": ["com.apple.Terminal": "cream"], "newSetEachDay": true,
+            "volume": 0.25, "toneX": 0.5, "toneY": -0.5, "pitchVariation": 20.0,
+            "spatialAudio": true, "followHeadMovement": true,
+            "toggleShortcut": try shortcut(0, "A"), "nextSetShortcut": try shortcut(1, "S"),
+            "volumeUpShortcut": try shortcut(2, "D"), "volumeDownShortcut": try shortcut(3, "F"),
+            "muteModifiers": true, "functionKeysAudible": false, "mouseClicks": true, "keyReleaseSounds": false,
+            "generatedKeySounds": false, "scrollSounds": true, "returnDing": true, "hapticFeedback": true,
+            "muteDuringCalls": true, "muteDuringMeetings": true, "muteWhileMedia": true,
+            "ignoredMediaApps": ["com.apple.Music"], "muteWhileGaming": true, "muteByPlace": true,
+            "playOnlyAtPlaces": true, "muteWhileSharing": true, "muteWhenLocked": true, "headphonesOnly": true,
+            "idleTimeoutMinutes": 15, "quietHours": true, "quietStart": 60, "quietEnd": 120,
+            "mutedApps": ["com.apple.Safari"], "playOnlyInListedApps": true, "showMenuBarIcon": false,
+            "dimIconWhenOff": false, "showKeystrokesInMenuBar": true, "showSpeedInMenuBar": true,
+            "dockIconStyle": "graphite", "iconClickAction": "toggleSounds", "notifySetChanges": true,
+            "checkForUpdates": false,
+        ]
+        XCTAssertEqual(Set(settings.keys), SettingsTransfer.keys, "a new key needs a value here and a check below")
+        return settings
+    }
+
+    /// Importing makes this Mac's settings the other Mac's. Export leaves
+    /// out a setting nobody changed there, and those used to stay as this
+    /// Mac had them: after importing from a Mac that plays in every app,
+    /// this one still played only in its listed apps, kept its quiet hours
+    /// and its shortcuts, under settings that were said to replace them.
+    @MainActor
+    func testImportingReplacesWhatTheOtherMacNeverChanged() throws {
+        let (other, cleanOther) = suite()
+        defer { cleanOther() }
+        _ = AppState(defaults: other)   // a new install: nothing changed yet
+        _ = Updater(defaults: other)
+        let file = try SettingsTransfer.export(from: other)
+
+        let (mac, cleanMac) = suite()
+        defer { cleanMac() }
+        try changedSettings().forEach { mac.set($0.value, forKey: $0.key) }
+        mac.set(["speakers": 0.9], forKey: "volumeByDevice")
+        // What doesn't travel.
+        mac.set(12_345, forKey: "statsTotal")
+        mac.set("BuiltInSpeakerDevice", forKey: "outputDeviceUID")
+        mac.set(false, forKey: "enabled")
+        try SettingsTransfer.importSettings(file, into: mac)
+
+        let state = AppState(defaults: mac)   // the relaunch after an import
+        for key in SettingsTransfer.keys {
+            XCTAssertEqual(mac.object(forKey: key) as? NSObject, other.object(forKey: key) as? NSObject, key)
+        }
+        state.setActiveOutput(uid: "speakers")  // as starting up does
+        XCTAssertEqual(state.selectedPackID, "cream")
+        XCTAssertEqual(state.volume, 0.55)
+        XCTAssertEqual(state.appPacks, [:])
+        XCTAssertFalse(state.quietHours)
+        XCTAssertEqual(state.mutedApps, [])
+        XCTAssertFalse(state.playOnlyInListedApps)
+        XCTAssertFalse(state.spatialAudio)
+        XCTAssertFalse(state.newSetEachDay)
+        XCTAssertEqual(state.toggleShortcut, .standard)
+        XCTAssertNil(state.nextSetShortcut)
+        XCTAssertNil(state.volumeUpShortcut)
+        XCTAssertTrue(state.showMenuBarIcon)
+        XCTAssertTrue(Updater(defaults: mac).checksAutomatically)
+        XCTAssertEqual(stored(mac, "statsTotal") as? Int, 12_345, "counts stay")
+        XCTAssertEqual(stored(mac, "outputDeviceUID") as? String, "BuiltInSpeakerDevice", "devices belong to this Mac")
+        XCTAssertFalse(state.enabled, "on or off stays")
+    }
+
+    /// A file an older version made has nothing for the settings added
+    /// since. Its own settings apply as they always did; the ones it
+    /// doesn't have go back to their defaults, like any the file leaves out.
+    @MainActor
+    func testAFileFromAnOlderVersionStillApplies() throws {
+        let (mac, clean) = suite()
+        defer { clean() }
+        mac.set(true, forKey: "notifySetChanges")
+        mac.set(true, forKey: "scrollSounds")
+        // What 1.5 wrote for a Mac with a set, a volume and one muted app.
+        let file = try PropertyListSerialization.data(fromPropertyList: [
+            "ThockBoxSettings": 1, "pack": "oreo", "volume": 0.3, "mutedApps": ["com.apple.Safari"],
+            "muteModifiers": true, "returnDing": false,
+        ], format: .xml, options: 0)
+        XCTAssertEqual(try SettingsTransfer.importSettings(file, into: mac), 5)
+        let state = AppState(defaults: mac)
+        XCTAssertEqual(state.selectedPackID, "oreo")
+        XCTAssertEqual(state.volume, 0.3)
+        XCTAssertEqual(state.mutedApps, ["com.apple.Safari"])
+        XCTAssertTrue(state.muteModifiers)
+        XCTAssertFalse(state.notifySetChanges)
+        XCTAssertFalse(state.scrollSounds)
+    }
+
+    /// Every setting that travels is one the app reads when it starts:
+    /// exported from one Mac and imported on another, each is in effect
+    /// after the relaunch. A key added to the list that nothing reads fails
+    /// here.
+    @MainActor
+    func testEverySettingThatTravelsTakesEffect() throws {
+        let (mac, cleanMac) = suite()
+        defer { cleanMac() }
+        let settings = try changedSettings()
+        settings.forEach { mac.set($0.value, forKey: $0.key) }
+
+        let (other, cleanOther) = suite()
+        defer { cleanOther() }
+        XCTAssertEqual(try SettingsTransfer.importSettings(SettingsTransfer.export(from: mac), into: other),
+                       settings.count)
+        let state = AppState(defaults: other)   // the relaunch after an import
+        state.setActiveOutput(uid: "speakers")  // as starting up does
+        XCTAssertEqual(state.selectedPackID, "oreo")
+        XCTAssertEqual(state.appPacks, ["com.apple.Terminal": "cream"])
+        XCTAssertTrue(state.newSetEachDay)
+        XCTAssertEqual(state.volume, 0.25)
+        XCTAssertEqual(state.toneX, 0.5)
+        XCTAssertEqual(state.toneY, -0.5)
+        XCTAssertEqual(state.pitchVariation, 20)
+        XCTAssertTrue(state.spatialAudio)
+        XCTAssertTrue(state.followHeadMovement)
+        XCTAssertEqual([state.toggleShortcut.keyCode, state.nextSetShortcut?.keyCode,
+                        state.volumeUpShortcut?.keyCode, state.volumeDownShortcut?.keyCode], [0, 1, 2, 3])
+        XCTAssertTrue(state.muteModifiers)
+        XCTAssertFalse(state.functionKeysAudible)
+        XCTAssertTrue(state.mouseClicks)
+        XCTAssertFalse(state.keyReleaseSounds)
+        XCTAssertFalse(state.generatedKeySounds)
+        XCTAssertTrue(state.scrollSounds)
+        XCTAssertTrue(state.returnDing)
+        XCTAssertTrue(state.hapticFeedback)
+        XCTAssertTrue(state.muteDuringCalls)
+        XCTAssertTrue(state.muteDuringMeetings)
+        XCTAssertTrue(state.muteWhileMedia)
+        XCTAssertEqual(state.ignoredMediaApps, ["com.apple.Music"])
+        XCTAssertTrue(state.muteWhileGaming)
+        XCTAssertTrue(state.muteByPlace)
+        XCTAssertTrue(state.playOnlyAtPlaces)
+        XCTAssertTrue(state.muteWhileSharing)
+        XCTAssertTrue(state.muteWhenLocked)
+        XCTAssertTrue(state.headphonesOnly)
+        XCTAssertEqual(state.idleTimeoutMinutes, 15)
+        XCTAssertTrue(state.quietHours)
+        XCTAssertEqual([state.quietStart, state.quietEnd], [60, 120])
+        XCTAssertEqual(state.mutedApps, ["com.apple.Safari"])
+        XCTAssertTrue(state.playOnlyInListedApps)
+        XCTAssertFalse(state.showMenuBarIcon)
+        XCTAssertFalse(state.dimIconWhenOff)
+        XCTAssertTrue(state.showKeystrokesInMenuBar)
+        XCTAssertTrue(state.showSpeedInMenuBar)
+        XCTAssertEqual(state.dockIconStyle, .graphite)
+        XCTAssertEqual(state.iconClickAction, .toggleSounds)
+        XCTAssertTrue(state.notifySetChanges)
+        XCTAssertFalse(Updater(defaults: other).checksAutomatically)
+    }
+
+    /// Sets added on the other Mac don't travel with its settings. The file
+    /// says what the sets it uses are called, so the Mac importing it can
+    /// name the ones it doesn't have before going ahead. Nothing used to:
+    /// another set played in their place, with no reason given.
+    func testAFileNamesTheSetsThisMacDoesntHave() throws {
+        let (mac, cleanMac) = suite()
+        defer { cleanMac() }
+        mac.set("user-desk-board", forKey: "pack")
+        mac.set(["com.apple.Terminal": "user-topre", "com.apple.TextEdit": "oreo",
+                 "com.apple.Safari": "user-desk-board"], forKey: "appPacks")
+        let names = ["user-desk-board": "Desk Board", "user-topre": "Topre", "oreo": "Oreo", "cream": "Cream"]
+        let file = try SettingsTransfer.export(from: mac, setNames: names)
+        XCTAssertEqual(SettingsTransfer.missingSets(in: file, known: ["cream", "oreo"]), ["Desk Board", "Topre"])
+        XCTAssertEqual(SettingsTransfer.missingSets(in: file, known: ["cream", "oreo", "user-topre"]), ["Desk Board"])
+        XCTAssertEqual(SettingsTransfer.missingSets(in: file, known: ["oreo", "user-topre", "user-desk-board"]), [])
+
+        // A file from a version that didn't write the names: by id.
+        let older = try PropertyListSerialization.data(fromPropertyList: [
+            "ThockBoxSettings": 1, "pack": "user-desk-board"], format: .xml, options: 0)
+        XCTAssertEqual(SettingsTransfer.missingSets(in: older, known: ["cream"]), ["user-desk-board"])
+        // Not a settings file: importing it says so itself.
+        XCTAssertEqual(SettingsTransfer.missingSets(in: Data("hello".utf8), known: []), [])
+
+        // The names are no setting: nothing of them is saved on import.
+        let (other, cleanOther) = suite()
+        defer { cleanOther() }
+        try SettingsTransfer.importSettings(file, into: other)
+        XCTAssertNil(stored(other, "setNames"))
+        XCTAssertEqual(other.string(forKey: "pack"), "user-desk-board")
+
+        XCTAssertEqual(SettingsTransfer.missingSetsNote(["Desk Board"]),
+                       "These settings use a switch set that isn't on this Mac: Desk Board. "
+                       + "Another set plays instead until you add it here. "
+                       + "On the other Mac, export it from Settings › Sound › Your Sets, then use Add Your Own on this one.")
+        XCTAssertTrue(SettingsTransfer.missingSetsNote(["A", "B", "C", "D", "E", "F", "G"])
+            .hasPrefix("These settings use switch sets that aren't on this Mac: A, B, C, D, E and 2 more. "))
+    }
+
+    /// A number that isn't one can't be any setting's value, and would crash
+    /// where it's used at every launch from then on.
+    func testNumbersThatArentNumbersAreSkipped() throws {
+        let (defaults, clean) = suite()
+        defer { clean() }
+        let file = try PropertyListSerialization.data(fromPropertyList: [
+            "ThockBoxSettings": 1, "pitchVariation": Double.nan, "toneX": Double.infinity,
+            "toneY": 0.25, "muteModifiers": true,
+        ], format: .xml, options: 0)
+        XCTAssertEqual(try SettingsTransfer.importSettings(file, into: defaults), 2)
+        XCTAssertNil(stored(defaults, "pitchVariation"))
+        XCTAssertNil(stored(defaults, "toneX"))
+        XCTAssertEqual(defaults.double(forKey: "toneY"), 0.25)
+        XCTAssertTrue(defaults.bool(forKey: "muteModifiers"))
+    }
+
+    /// The imported volume is the one that plays. Each output device keeps
+    /// its own, and the current device's used to be put back over it at the
+    /// next launch.
+    func testAnImportedVolumeApplies() throws {
+        let (defaults, clean) = suite()
+        defer { clean() }
+        var state = AppState(defaults: defaults)
+        state.setActiveOutput(uid: "speakers")
+        state.volume = 0.4
+        let file = try PropertyListSerialization.data(fromPropertyList: ["ThockBoxSettings": 1, "volume": 0.8],
+                                                      format: .xml, options: 0)
+        try SettingsTransfer.importSettings(file, into: defaults)
+        state = AppState(defaults: defaults)   // the relaunch after an import
+        state.setActiveOutput(uid: "speakers")
+        XCTAssertEqual(state.volume, 0.8)
     }
 
     func testImportingASetEachDayKeepsTheImportedSet() throws {

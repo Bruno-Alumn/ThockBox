@@ -15,7 +15,7 @@ final class HeadTrackerTests: XCTestCase {
     }
 
     func testTheSettingIsSavedAndOffByDefault() {
-        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let suite = TestStore.name()
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)

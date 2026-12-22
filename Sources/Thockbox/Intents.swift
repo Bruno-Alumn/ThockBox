@@ -18,7 +18,9 @@ struct SetSoundsIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        AppState.shared.enabled = on
+        // Off is off until something turns sounds on again, so it also ends
+        // a timed off that would have brought them back by itself.
+        if on { AppState.shared.enabled = true } else { AppState.shared.turnOff() }
         return .result()
     }
 }
@@ -42,7 +44,7 @@ struct TurnOffForIntent: AppIntent {
     var minutes: Int
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Turn off ThockBox sounds for \(\.$minutes) minutes")
+        Summary("Turn off ThockBox sounds for \(\.$minutes) min")
     }
 
     @MainActor
@@ -54,7 +56,7 @@ struct TurnOffForIntent: AppIntent {
 
 struct NextSwitchSetIntent: AppIntent {
     static let title: LocalizedStringResource = "Next ThockBox Switch Set"
-    static let description = IntentDescription("Switches ThockBox to the next switch set, wrapping around.")
+    static let description = IntentDescription("Switches ThockBox to the next switch set, and from the last back to the first.")
 
     @MainActor
     func perform() async throws -> some IntentResult {
@@ -159,10 +161,49 @@ struct ThockBoxFocusFilter: SetFocusFilterIntent {
         return DisplayRepresentation(title: "No change")
     }
 
+    /// How often macOS has run the filter since launch (see `catchUp`).
+    @MainActor static var runs = 0
+
     @MainActor
     func perform() async throws -> some IntentResult {
+        Self.runs += 1
         AppState.shared.applyFocusFilter(soundsOn: soundsOn, packID: switchSet?.id)
         return .result()
+    }
+}
+
+extension ThockBoxFocusFilter {
+    /// Asks macOS which filter is in effect now, as ThockBox starts: it
+    /// only runs the filter when a Focus changes, and only if ThockBox is
+    /// running then. With no Focus on, or one without a ThockBox filter,
+    /// the answer is default values or "not found"; both mean none. Any
+    /// other failure says nothing either way, and changes nothing.
+    /// With `applying` false the answer is only logged (see
+    /// AppState.startUp). Tests pass the answer in.
+    @MainActor
+    static func catchUp(
+        applying: Bool = true,
+        asking current: @MainActor () async throws -> ThockBoxFocusFilter = { try await ThockBoxFocusFilter.current }
+    ) async {
+        let runsBefore = runs
+        var soundsOn = true
+        var packID: String?
+        do {
+            let filter = try await current()
+            soundsOn = filter.soundsOn
+            packID = filter.switchSet?.id
+        } catch SetFocusFilterIntentError.notFound {
+            // Nothing to read: the default values above stand.
+        } catch {
+            klog.notice("focus filter at launch: couldn't tell (\(String(describing: error), privacy: .public))")
+            return
+        }
+        // A Focus changed while the answer was on its way, and macOS ran
+        // the filter: that is the newer word, and this one may be stale.
+        guard runs == runsBefore else { return }
+        klog.notice("focus filter at launch: \(soundsOn && packID == nil ? "none" : "sounds \(soundsOn ? "on" : "off"), set \(packID ?? "unchanged")", privacy: .public)")
+        guard applying else { return }
+        AppState.shared.catchUpWithFocusFilter(soundsOn: soundsOn, packID: packID)
     }
 }
 

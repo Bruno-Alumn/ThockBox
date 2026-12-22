@@ -156,6 +156,111 @@ final class MechvibesPackTests: XCTestCase {
                        "the file outside the pack isn't read")
     }
 
+    /// A config.json's timings can be anything. Ones outside the recording
+    /// are kept within it; they used to read outside it or crash the import.
+    func testTimingsOutsideTheRecordingAreKeptWithinIt() throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        let second = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000))
+        second.frameLength = 48_000
+        for i in 0..<48_000 { second.floatChannelData![0][i] = 0.5 }
+        func frames(_ span: ClosedRange<Double>) -> AVAudioFrameCount? {
+            MechvibesPack.slice(second, span)?.frameLength
+        }
+        XCTAssertEqual(frames(100...300), 9_600, "an ordinary 200 ms key")
+        XCTAssertEqual(frames(-50...200), 9_600, "starts before the recording")
+        XCTAssertEqual(frames(-1e12...100), 4_800)
+        XCTAssertEqual(frames(900...5_000), 4_800, "runs past the end")
+        XCTAssertEqual(frames(0...1e30), 48_000, "too large to be a frame number")
+        XCTAssertNil(frames(5_000...6_000), "all of it past the end")
+        XCTAssertNil(frames(-300...(-100)), "all of it before the start")
+    }
+
+    /// The same through a whole import: the pack is added, not a crash.
+    func testAPackWithWildTimingsStillImports() throws {
+        let folder = try pack("Wild", config: ["name": "Wild", "sound": "sound.wav",
+                                               "defines": ["30": [-1e12, 100], "31": [0, 1e30]]])
+        _ = try sprite(at: folder.appendingPathComponent("sound.wav"), ["press/GENERIC_R1.mp3"])
+        let id = try MechvibesPack.importPack(from: folder, into: library)
+        let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        XCTAssertFalse(added.manifest.keys["default"]?.down.isEmpty ?? true)
+    }
+
+    /// A key the pack leaves empty (null) is skipped. One used to make the
+    /// whole config unreadable: "doesn't look like a Mechvibes pack".
+    func testAKeyLeftEmptyIsSkipped() throws {
+        let config = try JSONSerialization.data(withJSONObject: [
+            "name": "Gaps", "audio_file": "sound.wav",
+            "definitions": ["KeyA": ["timing": [[0, 100]]], "KeyB": NSNull(), "KeyC": "soon"],
+        ] as [String: Any])
+        XCTAssertEqual(try MechvibesPack.plan(config: config).clips.map(\.keyClass), [.row2])
+    }
+
+    /// The name is the set's row in every list of sets. A config.json with
+    /// an empty one used to add a blank row; the folder's name stands in.
+    func testAPackWithoutANameIsNamedAfterItsFolder() throws {
+        let folder = try pack("No Name", config: ["name": " ", "key_define_type": "multi", "defines": ["30": "a.mp3"]])
+        try FileManager.default.copyItem(at: Self.cream.appendingPathComponent("press/GENERIC_R2.mp3"),
+                                         to: folder.appendingPathComponent("a.mp3"))
+        XCTAssertEqual(try UserPacks.importPack(from: [folder], into: library), "user-no-name")
+        XCTAssertEqual(SoundPack.discover(in: library).first?.name, "No Name")
+    }
+
+    /// A key is cut from the recording, never the whole of a long one. A
+    /// file or span over ten seconds is left to the pack's other sounds,
+    /// like a loose recording that long: it played every key in the
+    /// recording at each press.
+    func testNothingLongerThanAKeyIsTaken() throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1)!
+        let take = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 88_000))
+        take.frameLength = 88_000
+        for i in 0..<88_000 { take.floatChannelData![0][i] = 0.5 }
+        XCTAssertNil(MechvibesPack.slice(take, nil), "the whole eleven seconds")
+        XCTAssertNil(MechvibesPack.slice(take, 0...10_500))
+        XCTAssertEqual(MechvibesPack.slice(take, 0...10_000)?.frameLength, 80_000, "ten seconds is the most")
+        XCTAssertEqual(MechvibesPack.slice(take, 500...700)?.frameLength, 1_600, "a key within it")
+    }
+
+    /// A sound file can claim more audio than it holds, or than any buffer
+    /// does: four kilobytes saying they run for years. That's a file that
+    /// can't be read; converting its length used to crash the import.
+    func testASoundFileClaimingYearsOfAudioFailsCleanly() throws {
+        let folder = try pack("Claims", config: ["name": "Claims", "key_define_type": "multi",
+                                                 "defines": ["30": "years.caf"]])
+        try TestAudio.fileClaimingYears(at: folder.appendingPathComponent("years.caf"))
+        XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library)) { error in
+            XCTAssertTrue(error.localizedDescription.hasPrefix("Couldn't read years.caf."), error.localizedDescription)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.path), [], "nothing left behind")
+    }
+
+    /// Each sound a pack defines is written out as a file of the new set.
+    /// A config.json with thousands isn't a keyboard, which has a press and
+    /// a release for each key at most: it's refused like any set with more
+    /// recordings than one takes. It used to be written out whole, and
+    /// decoded at every launch from then on.
+    func testAPackDefiningThousandsOfSoundsIsRefused() throws {
+        func attempt(_ count: Int) throws -> String {
+            let defines = Dictionary(uniqueKeysWithValues: (0..<count).map { ("\($0)", [Double($0) * 20, 20]) })
+            let folder = try pack("Thousands", config: ["name": "Thousands", "sound": "sound.wav", "defines": defines])
+            return try UserPacks.importPack(from: [folder], into: library)
+        }
+        XCTAssertThrowsError(try attempt(501)) { error in
+            XCTAssertEqual(error.localizedDescription,
+                           "This pack defines \(501.formatted()) sounds. A switch set takes up to 500.")
+        }
+        // Within the limit it's read as any pack is. This one has no recording.
+        XCTAssertThrowsError(try attempt(500)) { error in
+            XCTAssertEqual(error.localizedDescription, "The pack's sound file sound.wav is missing.")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.path), [], "nothing left behind")
+        // The keys of one slice are one sound, however many share it.
+        let shared = Dictionary(uniqueKeysWithValues: (0..<600).map { ("\($0)", [0.0, 20.0]) })
+        let folder = try pack("Shared", config: ["name": "Shared", "sound": "sound.wav", "defines": shared])
+        XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library)) { error in
+            XCTAssertEqual(error.localizedDescription, "The pack's sound file sound.wav is missing.")
+        }
+    }
+
     func testKeyNamesMapToRows() {
         XCTAssertEqual(MechvibesPack.keyClass(forCode: "KeyQ"), .row1)
         XCTAssertEqual(MechvibesPack.keyClass(forCode: "KeyA"), .row2)

@@ -16,6 +16,16 @@ enum MediaApps {
         return MutedAppsList.appName(url)
     }
 
+    /// The apps the menu lists, in order of their names. Each is named
+    /// once: a name asks Launch Services, the menu is made again whenever
+    /// any setting changes, and sorting by `name` asked for every app again
+    /// at each comparison.
+    static func listed(_ apps: Set<String>, name: (String) -> String) -> [(id: String, name: String)] {
+        apps.filter { $0 != AudioActivityMonitor.processPrefix }
+            .map { (id: $0, name: name($0)) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
     /// What the menu's label says: the apps that count now, by name if one.
     static func summary(playing: Set<String>, ignored: Set<String>, name: (String) -> String) -> String {
         let counting = playing.subtracting(ignored)
@@ -33,21 +43,20 @@ struct MediaAppsChoice: View {
     @ObservedObject var state: AppState
 
     var body: some View {
-        let apps = state.playingApps.union(state.ignoredMediaApps)
-            .filter { $0 != AudioActivityMonitor.processPrefix }
-            .sorted { MediaApps.name($0).localizedCaseInsensitiveCompare(MediaApps.name($1)) == .orderedAscending }
+        let apps = MediaApps.listed(state.playingApps.union(state.ignoredMediaApps), name: MediaApps.name)
         LabeledContent("Playing now") {
-            Menu(MediaApps.summary(playing: state.playingApps, ignored: state.ignoredMediaApps,
-                                   name: MediaApps.name)) {
+            Menu(MediaApps.summary(playing: state.playingApps, ignored: state.ignoredMediaApps) { id in
+                apps.first { $0.id == id }?.name ?? MediaApps.name(id)
+            }) {
                 if apps.isEmpty {
                     Text("No Apps Playing Sound")
                 }
-                ForEach(apps, id: \.self) { id in
-                    Toggle(MediaApps.name(id), isOn: Binding(
-                        get: { !state.ignoredMediaApps.contains(id) },
+                ForEach(apps, id: \.id) { app in
+                    Toggle(app.name, isOn: Binding(
+                        get: { !state.ignoredMediaApps.contains(app.id) },
                         set: { counts in
-                            if counts { state.ignoredMediaApps.remove(id) }
-                            else { state.ignoredMediaApps.insert(id) }
+                            if counts { state.ignoredMediaApps.remove(app.id) }
+                            else { state.ignoredMediaApps.insert(app.id) }
                         }))
                 }
             }
