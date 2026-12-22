@@ -226,6 +226,22 @@ final class QuietHoursWaitTests: XCTestCase {
         XCTAssertFalse(running.isValid)
     }
 
+    /// When the timer fires it starts the wait for the change after that
+    /// one. Without that, quiet hours began on time and never ended: their
+    /// start was the last thing the app waited for.
+    func testATimerThatFiresWaitsForTheChangeAfterIt() throws {
+        let state = AppState(defaults: defaults)
+        state.quietHours = true
+        let first = try XCTUnwrap(state.quietTimer)
+        let before = Date()
+        first.fire()
+        XCTAssertFalse(first.isValid, "it fires once")
+        XCTAssertFalse(try XCTUnwrap(state.quietTimer) === first, "and another waits in its place")
+        assertWaitsForTheNextChange(state, since: before)
+        state.quietHours = false
+        XCTAssertNil(state.quietTimer)
+    }
+
     /// Changing a time applies right away, not at the next start or end:
     /// moving the start to before now mutes on the spot.
     func testChangingATimeAppliesAtOnce() {
