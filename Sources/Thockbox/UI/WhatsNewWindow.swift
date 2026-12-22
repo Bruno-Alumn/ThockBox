@@ -15,7 +15,13 @@ struct WhatsNew: Equatable {
     static func parse(changelog: String, version: String? = nil) -> WhatsNew? {
         var found: String?
         var items: [String] = []
-        for line in changelog.components(separatedBy: .newlines) {
+        // Whether the next line can still belong to the last bullet, and
+        // whether an empty line has come since it.
+        var inBullet = false
+        var afterBlank = false
+        // By line break, not by its characters: a file saved with Windows
+        // line endings would otherwise have an empty line after every line.
+        for line in changelog.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             if line.hasPrefix("## ") {
                 if found != nil { break }
                 let heading = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
@@ -25,9 +31,21 @@ struct WhatsNew: Equatable {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 if line.hasPrefix("- ") {
                     items.append(String(line.dropFirst(2)))
-                } else if !trimmed.isEmpty, let last = items.popLast() {
-                    // A bullet that wraps onto the next lines.
+                    inBullet = true
+                    afterBlank = false
+                } else if trimmed.isEmpty {
+                    afterBlank = true
+                } else if inBullet, !afterBlank || line.first?.isWhitespace == true, let last = items.popLast() {
+                    // A bullet that wraps onto the next lines, or goes on
+                    // in an indented paragraph of its own.
                     items.append(last + " " + trimmed)
+                    afterBlank = false
+                } else {
+                    // Text of its own after an empty line: a title over a
+                    // group of bullets ("**Muting**" in 1.1.0), or a closing
+                    // paragraph. It used to be read as more of the bullet
+                    // above, which then ended "…its own volume. **Muting**".
+                    inBullet = false
                 }
             }
         }

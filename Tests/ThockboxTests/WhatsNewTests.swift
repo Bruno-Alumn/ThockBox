@@ -53,6 +53,72 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertFalse(notes.items.isEmpty)
     }
 
+    /// A title over a group of bullets, or a paragraph after the list, isn't
+    /// more of the bullet above it. A bullet's own second paragraph,
+    /// indented under it, still is.
+    func testGroupTitlesAndParagraphsStayOutOfTheBullets() {
+        let grouped = """
+        ## 1.1.0
+
+        The first downloadable release.
+
+        **Sound**
+        - Every switch set plays at the same loudness, so switching sets doesn't
+          change the volume.
+        - Each output device remembers its own volume.
+
+        **Muting**
+        - Mute during calls.
+
+          It comes back when the call ends.
+
+        Thanks to everyone who tried it,
+        and to those who wrote in.
+        """
+        XCTAssertEqual(WhatsNew.parse(changelog: grouped, version: "1.1.0")?.items, [
+            "Every switch set plays at the same loudness, so switching sets doesn't change the volume.",
+            "Each output device remembers its own volume.",
+            "Mute during calls. It comes back when the call ends.",
+        ])
+    }
+
+    /// A changelog saved with Windows line endings reads the same: its line
+    /// breaks aren't taken for the empty line that ends a bullet.
+    func testWindowsLineEndings() {
+        let windows = "## 1.2.0\r\n\r\n- A bullet that wraps\r\nwithout an indent,\r\n  then with one.\r\n- Another.\r\n"
+        XCTAssertEqual(WhatsNew.parse(changelog: windows, version: "1.2.0")?.items, [
+            "A bullet that wraps without an indent, then with one.",
+            "Another.",
+        ])
+    }
+
+    /// Every released section of the real CHANGELOG gives one note per
+    /// bullet and nothing else: 1.1.0 groups its bullets under bold titles,
+    /// which used to end up on the last bullet of the group before.
+    func testTheRealChangelogGivesOneNotePerBullet() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("CHANGELOG.md")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        var bullets: [String: Int] = [:]
+        var section: String?
+        for line in text.split(whereSeparator: \.isNewline) {
+            if line.hasPrefix("## ") {
+                section = String(line.dropFirst(3))
+            } else if let section, line.hasPrefix("- ") {
+                bullets[section, default: 0] += 1
+            }
+        }
+        XCTAssertGreaterThan(bullets.count, 20, "the sections were found")
+        for (version, count) in bullets {
+            let items = try XCTUnwrap(WhatsNew.parse(changelog: text, version: version)?.items, version)
+            XCTAssertEqual(items.count, count, version)
+            for item in items {
+                XCTAssertFalse(item.hasSuffix("**"), "\(version): \(item)")
+            }
+        }
+    }
+
     private let threeReleases = """
     ## Unreleased
 
