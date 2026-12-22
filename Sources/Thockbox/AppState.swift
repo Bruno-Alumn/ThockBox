@@ -25,6 +25,12 @@ final class AppState: ObservableObject {
             defaults.set(enabled, forKey: "enabled")
             // Turning sounds on by hand ends a timed off.
             if enabled { setOffUntil(nil) }
+            // And a Focus that turned them off isn't what keeps them off
+            // from then on: see resumeIfDue.
+            if enabled, var before = beforeFocus, before.turnedOff, before.turnedBackOn != true {
+                before.turnedBackOn = true
+                beforeFocus = before
+            }
             syncEngineState()
             updateHeadTracking()
         }
@@ -44,6 +50,9 @@ final class AppState: ObservableObject {
         /// When a timed off that was running would have ended. The Focus
         /// holds it: see applyFocusFilter.
         var offUntil: Date?
+        /// Whether sounds were turned on again in the middle of the Focus
+        /// that turned them off.
+        var turnedBackOn: Bool?
     }
 
     private var beforeFocus: FocusBefore? {
@@ -82,6 +91,7 @@ final class AppState: ObservableObject {
                 before.offUntil = offUntil
             }
             before.turnedOff = true
+            before.turnedBackOn = nil
             enabled = false
             setOffUntil(nil)
         } else if before.turnedOff {
@@ -159,12 +169,14 @@ final class AppState: ObservableObject {
     func resumeIfDue(now: Date = Date()) {
         guard let offUntil else { return }
         guard now >= offUntil else { return startResumeTimer() }
-        if var before = beforeFocus, before.turnedOff {
+        if var before = beforeFocus, before.turnedOff, before.turnedBackOn != true {
             // A Focus is keeping sounds off, and this timed off was
             // started during it (one from before is held by the Focus: see
             // applyFocusFilter). Sounds come back when the Focus ends, not
             // in the middle of it, and not off for good because that's how
-            // the Focus found them.
+            // the Focus found them. Not so once they were turned back on
+            // during the Focus: a timed off chosen after that is all that
+            // keeps them off, and the menu says when it ends.
             before.enabled = true
             beforeFocus = before
             setOffUntil(nil)
