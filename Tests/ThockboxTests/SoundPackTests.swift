@@ -111,6 +111,35 @@ final class SoundPackDiscoveryTests: XCTestCase {
         XCTAssertEqual(discovered().map(\.id), ["board", "user-board", "user-board-2"])
     }
 
+    /// A pack.json's "gainDb" is kept within what a trim can be. The number
+    /// becomes a player's volume, which takes any: 40 played every key a
+    /// hundred times over, at full scale wherever the volume slider was,
+    /// and -200 was a set that made no sound.
+    func testAGainTrimIsKeptWithinItsRange() throws {
+        func read(_ written: String?) throws -> SoundPack? {
+            let dir = root.appendingPathComponent("trim")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let gain = written.map { #", "gainDb": \#($0)"# } ?? ""
+            try #"{"id":"t","name":"T","keys":{"default":{"down":["a.wav"]}}\#(gain)}"#
+                .write(to: dir.appendingPathComponent("pack.json"), atomically: true, encoding: .utf8)
+            return SoundPack.discover(in: root).first
+        }
+        func trim(_ written: String?) throws -> Float? {
+            try XCTUnwrap(read(written), written ?? "none").manifest.gainDb
+        }
+        XCTAssertEqual(try trim("40"), 12)
+        XCTAssertEqual(try trim("1e30"), 12)
+        XCTAssertEqual(try trim("-200"), -24)
+        XCTAssertEqual(try trim("-3.5"), -3.5, "a trim within range is taken as written")
+        XCTAssertEqual(try trim("12"), 12)
+        XCTAssertEqual(try trim("0"), 0)
+        XCTAssertNil(try trim(nil))
+        XCTAssertNil(try trim("null"))
+        // Not a number at all is an invalid pack.json, as the README says:
+        // the set is skipped and the reason logged.
+        XCTAssertNil(try read(#""loud""#))
+    }
+
     func testSkipsBrokenPacksAndKeepsGoodOnes() throws {
         func pack(_ folder: String, _ json: String?) throws {
             let dir = root.appendingPathComponent(folder)

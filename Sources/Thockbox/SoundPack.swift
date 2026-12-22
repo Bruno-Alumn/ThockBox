@@ -17,6 +17,15 @@ struct SoundPackManifest: Codable {
     var keys: [String: KeySounds]
     /// Optional master gain trim for this pack, in decibels.
     var gainDb: Float?
+
+    /// What a trim can be. Sets are leveled as they load, a key press to the
+    /// same loudness in each, so the trim is a matter of taste on top of
+    /// that. At +12 dB, four times the level, an ordinary press peaks at
+    /// about half of full scale with the volume all the way up and a set's
+    /// loudest keys reach it; a pack.json that said 40 played every key a
+    /// hundred times over, at full scale wherever the volume slider was.
+    /// Under -24 dB a set is close to silent, with nothing to say why.
+    static let gainRange: ClosedRange<Float> = -24...12
 }
 
 struct SoundPack: Identifiable {
@@ -52,7 +61,7 @@ struct SoundPack: Identifiable {
             // Folders without a manifest (e.g. _extras) aren't packs.
             guard fm.fileExists(atPath: manifestURL.path) else { continue }
             let name = dir.lastPathComponent
-            let manifest: SoundPackManifest
+            var manifest: SoundPackManifest
             do {
                 manifest = try JSONDecoder().decode(SoundPackManifest.self,
                                                     from: Data(contentsOf: manifestURL))
@@ -68,6 +77,13 @@ struct SoundPack: Identifiable {
             guard !packs.contains(where: { $0.id == manifest.id }) else {
                 klog.error("skipping pack \(name, privacy: .public): duplicate id \(manifest.id, privacy: .public)")
                 continue
+            }
+            // The number goes straight to a player's volume, which takes
+            // any: see SoundPackManifest.gainRange.
+            let range = SoundPackManifest.gainRange
+            if let trim = manifest.gainDb, !range.contains(trim) {
+                manifest.gainDb = min(max(trim, range.lowerBound), range.upperBound)
+                klog.notice("pack \(name, privacy: .public): gainDb \(trim, privacy: .public) is outside \(range.lowerBound, privacy: .public) to \(range.upperBound, privacy: .public); using \(manifest.gainDb ?? 0, privacy: .public)")
             }
             packs.append(SoundPack(manifest: manifest, url: dir))
         }
