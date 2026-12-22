@@ -255,7 +255,12 @@ final class Updater: ObservableObject {
         do {
             guard archive.size ?? 0 <= Self.maxDownloadBytes else { throw UpdateError.tooLarge }
             let work = try Self.scratchFolder(for: target)
-            defer { try? FileManager.default.removeItem(at: work) }
+            Self.clearsAwayOnQuit()
+            Self.underWay.add(folder: work)
+            defer {
+                try? FileManager.default.removeItem(at: work)
+                Self.underWay.remove(folder: work)
+            }
             let file = work.appendingPathComponent("update." + (archive.name as NSString).pathExtension)
             try await Self.download(archive.downloadURL, to: file, limit: Self.maxDownloadBytes, session: session)
             status = .installing
@@ -372,15 +377,17 @@ final class Updater: ObservableObject {
     /// temporary items folder can't be read).
     nonisolated static func attach(_ image: URL, using commands: [(tool: String, arguments: [String])] = attachCommands)
         throws -> URL {
-        for (tool, arguments) in commands where FileManager.default.isExecutableFile(atPath: tool) {
-            guard let info = try? output(tool, arguments + [image.path]) else { continue }
-            let entities = (try? PropertyListSerialization.propertyList(from: info, format: nil)
-                as? [String: Any])?["system-entities"] as? [[String: Any]] ?? []
-            if let mountPath = entities.lazy.compactMap({ $0["mount-point"] as? String }).first {
-                return URL(fileURLWithPath: mountPath)
+        try underWay.mounting {
+            for (tool, arguments) in commands where FileManager.default.isExecutableFile(atPath: tool) {
+                guard let info = try? output(tool, arguments + [image.path]) else { continue }
+                let entities = (try? PropertyListSerialization.propertyList(from: info, format: nil)
+                    as? [String: Any])?["system-entities"] as? [[String: Any]] ?? []
+                if let mountPath = entities.lazy.compactMap({ $0["mount-point"] as? String }).first {
+                    return URL(fileURLWithPath: mountPath)
+                }
             }
+            throw UpdateError("The download couldn't be opened.")
         }
-        throw UpdateError("The download couldn't be opened.")
     }
 
     /// Ways to unmount it again, tried in order: macOS 27 marks
@@ -391,11 +398,68 @@ final class Updater: ObservableObject {
     ]
 
     nonisolated static func detach(_ mount: URL, using commands: [(tool: String, arguments: [String])] = detachCommands) {
+        underWay.remove(mount: mount)
         for (tool, arguments) in commands where FileManager.default.isExecutableFile(atPath: tool) {
             if (try? run(tool, arguments + [mount.path])) != nil { return }
         }
         klog.error("couldn't unmount the update's disk image")
     }
+
+    /// What an install has out at the moment: its scratch folder and the
+    /// disk image it mounted. Each is put away when its step ends, but a
+    /// step doesn't end when ThockBox quits in the middle of it, and then
+    /// the image stayed mounted and the folder stayed until restart.
+    final class UnderWay: @unchecked Sendable {
+        private let lock = NSLock()
+        private var folders: Set<URL> = []
+        private var mounts: Set<URL> = []
+
+        func add(folder: URL) { lock.lock(); folders.insert(folder); lock.unlock() }
+        func remove(folder: URL) { lock.lock(); folders.remove(folder); lock.unlock() }
+        func remove(mount: URL) { lock.lock(); mounts.remove(mount); lock.unlock() }
+
+        /// Mounts an image and lists where. The lock is held for as long as
+        /// mounting takes, so that quitting at that moment waits to learn
+        /// where the image went instead of leaving it mounted.
+        func mounting(_ mount: () throws -> URL) rethrows -> URL {
+            lock.lock()
+            defer { lock.unlock() }
+            let mounted = try mount()
+            mounts.insert(mounted)
+            return mounted
+        }
+
+        /// Everything listed, which is then no longer listed. Nil if an
+        /// image has been mounting for seconds on end: a mount that hangs
+        /// mustn't keep ThockBox from quitting.
+        func takeAll(waiting: TimeInterval) -> (mounts: Set<URL>, folders: Set<URL>)? {
+            guard lock.lock(before: Date().addingTimeInterval(waiting)) else { return nil }
+            defer { lock.unlock() }
+            defer { mounts = []; folders = [] }
+            return (mounts, folders)
+        }
+    }
+
+    nonisolated static let underWay = UnderWay()
+
+    /// Unmounts and deletes what an install has out. Run as ThockBox quits.
+    /// The installed app isn't involved: it's replaced on the main thread,
+    /// where quitting happens too, so never while this runs.
+    nonisolated static func clearAway() {
+        guard let (mounts, folders) = underWay.takeAll(waiting: 5) else { return }
+        // The image first: its file is in the folder.
+        for mount in mounts { detach(mount) }
+        for folder in folders { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    /// Has quitting clear away an install under way. Asked for by each
+    /// install; set up by the first.
+    private nonisolated static func clearsAwayOnQuit() { _ = quitObserver }
+
+    private nonisolated static let quitObserver: Void = {
+        _ = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                                   object: nil, queue: nil) { _ in clearAway() }
+    }()
 
     /// The most a download may unpack to. ThockBox is about 10 MB, and the
     /// limit on the download doesn't see to this: a few megabytes of disk

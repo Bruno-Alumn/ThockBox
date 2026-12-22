@@ -165,6 +165,27 @@ final class UpdateUnpackTests: XCTestCase {
                                     "a download within its limit may hold as much uncompressed")
     }
 
+    /// Quitting while an update installs used to leave its disk image
+    /// mounted and its scratch folder in place until restart: the steps
+    /// that put them away never got to end. What a step did put away is
+    /// left alone.
+    func testQuittingMidInstallUnmountsTheImageAndDeletesTheScratchFolder() throws {
+        let finished = try stage()
+        Updater.underWay.add(folder: finished)
+        Updater.underWay.remove(folder: finished)
+        let scratch = try stage()
+        Updater.underWay.add(folder: scratch)
+        let mount = try Updater.attach(diskImage())
+        let volume = try XCTUnwrap(volumeID(at: mount))
+
+        Updater.clearAway()
+        XCTAssertNotEqual(volumeID(at: mount), volume, "still mounted")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: finished.path))
+        let left = try XCTUnwrap(Updater.underWay.takeAll(waiting: 1))
+        XCTAssertTrue(left.mounts.isEmpty && left.folders.isEmpty, "nothing is cleared away twice")
+    }
+
     /// If hdiutil can't mount it (macOS 27 deprecates `hdiutil attach`),
     /// `diskutil image attach` does, and its output reads the same.
     func testMountsWithDiskutilWhenHdiutilFails() throws {
@@ -187,6 +208,8 @@ final class UpdateUnpackTests: XCTestCase {
         let failing = (tool: "/usr/bin/false", arguments: [String]())
         Updater.detach(mount, using: [failing, Updater.detachCommands[1]])
         XCTAssertNotEqual(volumeID(at: mount), volume, "still mounted")
+        // And quitting has nothing left to unmount.
+        XCTAssertEqual(Updater.underWay.takeAll(waiting: 1)?.mounts, [])
     }
 
     /// An app opened straight from its disk image can't be replaced (nor
