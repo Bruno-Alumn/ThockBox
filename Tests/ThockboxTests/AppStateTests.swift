@@ -533,6 +533,33 @@ final class AppStateTests: XCTestCase {
         XCTAssertTrue(relaunched.enabled)
     }
 
+    /// A timed off started while a Focus holds an earlier one takes its
+    /// place, as it does with no Focus on. The Focus ending used to bring
+    /// the earlier one's time back: 15 minutes chosen in the menu became
+    /// what was left of the hour chosen before the Focus.
+    func testATimedOffStartedDuringAFocusReplacesTheOneItHolds() {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600, now: now)
+        state.applyFocusFilter(soundsOn: false, packID: nil, now: now.addingTimeInterval(60))
+        state.enabled = true   // the menu's Turn Off For needs sounds on
+        state.turnOff(for: 900, now: now.addingTimeInterval(120))
+        state.applyFocusFilter(soundsOn: true, packID: nil, now: now.addingTimeInterval(300))
+        XCTAssertFalse(state.enabled)
+        XCTAssertEqual(state.offUntil, now.addingTimeInterval(1020), "the time the menu showed")
+        state.resumeIfDue(now: now.addingTimeInterval(1020))
+        XCTAssertTrue(state.enabled)
+
+        // A longer one, from Shortcuts or a script, isn't cut short either.
+        state.turnOff(for: 900, now: now)
+        state.applyFocusFilter(soundsOn: false, packID: nil, now: now.addingTimeInterval(60))
+        state.turnOff(for: 7200, now: now.addingTimeInterval(120))
+        state.applyFocusFilter(soundsOn: true, packID: nil, now: now.addingTimeInterval(300))
+        XCTAssertEqual(state.offUntil, now.addingTimeInterval(7320))
+        state.resumeIfDue(now: now.addingTimeInterval(900))
+        XCTAssertFalse(state.enabled, "the first one's time means nothing now")
+    }
+
     /// A Focus that turns sounds off, applied while one already does (one
     /// Focus taking over from another, or macOS applying the same one
     /// again), leaves a timed off started during the first running. It was

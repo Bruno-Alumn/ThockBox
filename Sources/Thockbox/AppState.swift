@@ -129,6 +129,13 @@ final class AppState: ObservableObject {
     func turnOff(for duration: TimeInterval, now: Date = Date()) {
         enabled = false
         setOffUntil(now.addingTimeInterval(duration))
+        // It takes the place of an earlier one a Focus is holding (see
+        // applyFocusFilter), as it would with no Focus on. Left held, the
+        // earlier one's time came back when the Focus ended.
+        if var before = beforeFocus, before.turnedOff, before.offUntil != nil {
+            before.offUntil = offUntil
+            beforeFocus = before
+        }
     }
 
     /// Turns sounds off until they're turned on again, which is what "off"
