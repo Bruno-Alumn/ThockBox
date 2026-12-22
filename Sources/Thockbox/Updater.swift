@@ -167,9 +167,18 @@ final class Updater: ObservableObject {
     }
 
     private func checkIfDue() {
-        let last = defaults.object(forKey: "lastUpdateCheck") as? Date ?? .distantPast
-        guard Date().timeIntervalSince(last) >= 86_400 else { return }
+        guard Self.isCheckDue(last: defaults.object(forKey: "lastUpdateCheck") as? Date, now: Date()) else { return }
         Task { await check(userInitiated: false) }
+    }
+
+    /// Whether a day has passed since the last check. A last check dated in
+    /// the future counts as due: the clock was ahead when it ran and has
+    /// been put right since, and waiting for that date to come round could
+    /// mean months without a check.
+    nonisolated static func isCheckDue(last: Date?, now: Date) -> Bool {
+        guard let last else { return true }
+        let since = now.timeIntervalSince(last)
+        return since >= 86_400 || since < 0
     }
 
     func check(userInitiated: Bool) async {
@@ -177,6 +186,7 @@ final class Updater: ObservableObject {
         case .checking, .downloading, .installing: return
         default: break
         }
+        let before = status
         status = .checking
         do {
             let release = try await fetchLatest()
@@ -189,7 +199,10 @@ final class Updater: ObservableObject {
         } catch {
             klog.error("update check failed: \(error.localizedDescription, privacy: .public)")
             // A failed background check isn't worth showing; a manual one is.
-            status = userInitiated ? .failed(Self.checkFailure(error)) : .idle
+            // It changes nothing either: an update found yesterday is still
+            // there to install when today's check can't reach GitHub (as
+            // when the Mac has just woken and isn't online yet).
+            status = userInitiated ? .failed(Self.checkFailure(error)) : before
         }
     }
 
@@ -241,10 +254,7 @@ final class Updater: ObservableObject {
         status = .downloading
         do {
             guard archive.size ?? 0 <= Self.maxDownloadBytes else { throw UpdateError.tooLarge }
-            // A scratch folder on the same volume as the app, so the final
-            // swap is a rename rather than a copy.
-            let work = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                                   appropriateFor: target, create: true)
+            let work = try Self.scratchFolder(for: target)
             defer { try? FileManager.default.removeItem(at: work) }
             let file = work.appendingPathComponent("update." + (archive.name as NSString).pathExtension)
             try await Self.download(archive.downloadURL, to: file, limit: Self.maxDownloadBytes, session: session)
@@ -290,6 +300,26 @@ final class Updater: ObservableObject {
             klog.error("update failed: \(reason ?? error.localizedDescription, privacy: .public)")
             status = .installFailed(release, reason ?? "The update couldn't be installed.")
         }
+    }
+
+    /// A scratch folder on the same volume as the app, so the final swap is
+    /// a rename rather than a copy. Asked for before anything is downloaded,
+    /// which is also when an app that can't be replaced where it is shows.
+    nonisolated static func scratchFolder(for target: URL) throws -> URL {
+        // Moved, renamed or put in the Trash while running: the swap would
+        // put the new version back where the app used to be, and leave the
+        // copy that was moved as old as it was.
+        guard FileManager.default.fileExists(atPath: target.path) else {
+            throw UpdateError("ThockBox was moved or renamed since it was opened. Quit and reopen it, then try again.")
+        }
+        // Opened straight from its disk image, or from Downloads without
+        // being moved, which macOS runs from a read-only copy. Trying again
+        // can't help; moving it can.
+        if (try? target.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true {
+            throw UpdateError("ThockBox can't be updated where it is. Move it to your Applications folder, open it from there, then try again.")
+        }
+        return try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                           appropriateFor: target, create: true)
     }
 
     /// The most a download may weigh. The disk image is about 4 MB, so no

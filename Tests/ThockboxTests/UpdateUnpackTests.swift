@@ -98,6 +98,39 @@ final class UpdateUnpackTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: mount.appendingPathComponent("ThockBox.app").path))
     }
 
+    /// An app opened straight from its disk image can't be replaced (nor
+    /// one opened from Downloads without being moved, which macOS runs from
+    /// a read-only copy). It says to move it, before anything is downloaded;
+    /// it used to say "The update couldn't be installed." at every try.
+    func testAnAppOnAReadOnlyVolumeSaysToMoveIt() throws {
+        let app = try makeApp(id: ownID, version: "1.2.0", in: try stage())
+        let mount = try Updater.attach(diskImage(of: app))
+        defer { Updater.detach(mount) }
+        XCTAssertThrowsError(try Updater.scratchFolder(for: mount.appendingPathComponent("ThockBox.app"))) { error in
+            XCTAssertEqual((error as? UpdateError)?.message, "ThockBox can't be updated where it is. "
+                + "Move it to your Applications folder, open it from there, then try again.")
+        }
+    }
+
+    /// An app moved or renamed while it runs isn't where it was opened from
+    /// any more. The swap would put the new version back at the old place
+    /// and leave the copy that was moved as old as it was, so it's refused.
+    func testAnAppThatWasMovedIsntUpdatedAtItsOldPlace() throws {
+        let folder = try stage()
+        let app = folder.appendingPathComponent("ThockBox.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        let scratch = try Updater.scratchFolder(for: app)
+        var isFolder: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: scratch.path, isDirectory: &isFolder) && isFolder.boolValue)
+        try FileManager.default.removeItem(at: scratch)
+
+        try FileManager.default.moveItem(at: app, to: folder.appendingPathComponent("Moved.app"))
+        XCTAssertThrowsError(try Updater.scratchFolder(for: app)) { error in
+            XCTAssertEqual((error as? UpdateError)?.message,
+                           "ThockBox was moved or renamed since it was opened. Quit and reopen it, then try again.")
+        }
+    }
+
     func testRefusesAnotherVersion() throws {
         let app = try makeApp(id: ownID, version: "1.1.9", in: try stage())
         assertRefused(try zip(app), "The download doesn't match the release.")
