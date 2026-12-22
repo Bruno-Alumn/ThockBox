@@ -285,6 +285,18 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(state.idleTimeoutMinutes, 0)
     }
 
+    /// "No typing for" offers six timeouts. A saved one that isn't among
+    /// them (written by hand, or by a script in a version that didn't round
+    /// it) left the picker showing nothing: it becomes the nearest offered.
+    func testASavedIdleTimeoutIsOneThePickerOffers() {
+        for (saved, shown) in [(10, 5), (12, 15), (45, 30), (240, 60), (Int.max, 60), (Int.min, 0), (15, 15), (0, 0)] {
+            defaults.set(saved, forKey: "idleTimeoutMinutes")
+            let state = AppState(defaults: defaults)
+            XCTAssertEqual(state.idleTimeoutMinutes, shown, "saved as \(saved)")
+            XCTAssertTrue(AppState.idleTimeoutChoices.contains(state.idleTimeoutMinutes))
+        }
+    }
+
     func testSettingsSurviveARelaunch() {
         let state = AppState(defaults: defaults)
         state.muteModifiers = true

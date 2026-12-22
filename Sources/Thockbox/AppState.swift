@@ -580,9 +580,28 @@ final class AppState: ObservableObject {
         return start < end ? (minute >= start && minute < end) : (minute >= start || minute < end)
     }
 
-    static func minuteOfDay(_ date: Date) -> Int {
-        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+    static func minuteOfDay(_ date: Date, calendar: Calendar = .current) -> Int {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
         return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+    }
+
+    /// The minute of the day quiet hours go by: the one on the clock, but
+    /// for the hour the clock shows twice when it goes back. The second
+    /// time round stays at the minute before the change, so quiet hours
+    /// that began or ended in that hour did so once. Going by the clock
+    /// alone, quiet hours until 01:30 muted again from 01:00 to 01:30 half
+    /// an hour after they were over, and ones from 01:30 let sounds back in
+    /// for as long.
+    static func quietMinute(_ date: Date, calendar: Calendar = .current) -> Int {
+        let zone = calendar.timeZone
+        // Three hours cover any change of the clocks (most are one hour).
+        let earlier = date.addingTimeInterval(-3 * 3600)
+        let gained = TimeInterval(zone.secondsFromGMT(for: earlier) - zone.secondsFromGMT(for: date))
+        if gained > 0, let change = zone.nextDaylightSavingTimeTransition(after: earlier),
+           change <= date, date < change.addingTimeInterval(gained) {
+            return minuteOfDay(change.addingTimeInterval(-1), calendar: calendar)
+        }
+        return minuteOfDay(date, calendar: calendar)
     }
 
     /// Re-checks at the next start or end, so the mute begins and ends on time.
@@ -787,7 +806,9 @@ final class AppState: ObservableObject {
         nextSetShortcut = defaults.data(forKey: "nextSetShortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
         toggleShortcut = defaults.data(forKey: "toggleShortcut")
             .flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .standard
-        idleTimeoutMinutes = max(0, defaults.integer(forKey: "idleTimeoutMinutes"))
+        // One the picker offers: any other (written by hand, or by a script
+        // before those were rounded) left "No typing for" showing nothing.
+        idleTimeoutMinutes = Self.nearestIdleTimeout(defaults.integer(forKey: "idleTimeoutMinutes"))
         quietHours = defaults.bool(forKey: "quietHours")
         quietStart = min(max(defaults.object(forKey: "quietStart") as? Int ?? 22 * 60, 0), 24 * 60 - 1)
         quietEnd = min(max(defaults.object(forKey: "quietEnd") as? Int ?? 8 * 60, 0), 24 * 60 - 1)
@@ -1559,7 +1580,7 @@ final class AppState: ObservableObject {
         if !ownAppActive, let frontApp, listMutes(frontApp.id) { reasons.append(.app(frontApp.name)) }
         if !ownAppActive, muteWhileGaming, let frontApp, frontApp.isGame { reasons.append(.game(frontApp.name)) }
         if let placeMute { reasons.append(placeMute) }
-        if quietHours && Self.isQuiet(minute: Self.minuteOfDay(now), start: quietStart, end: quietEnd) {
+        if quietHours && Self.isQuiet(minute: Self.quietMinute(now), start: quietStart, end: quietEnd) {
             reasons.append(.quietHours)
         }
         if idleMode.isIdle(at: now, timeoutMinutes: idleTimeoutMinutes) { reasons.append(.idle) }
