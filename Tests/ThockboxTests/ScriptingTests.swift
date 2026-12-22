@@ -11,6 +11,13 @@ final class ScriptingTests: XCTestCase {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Resources/Thockbox.sdef")
 
+    /// The scripting properties act on `AppState.shared`. Every test here
+    /// gives it a store of its own first, not the test runner's defaults,
+    /// whichever of them happens to run first.
+    override func setUp() async throws {
+        SharedAppState.isolate()
+    }
+
     func testDictionaryKeysAreHandledByTheDelegate() throws {
         let xml = try XMLDocument(contentsOf: Self.dictionary)
         let keys = try xml.nodes(forXPath: "//class-extension/property/cocoa/@key").compactMap(\.stringValue)
@@ -24,8 +31,6 @@ final class ScriptingTests: XCTestCase {
 
     /// AppleScript can start a timed off by setting `off until`, and end it.
     func testSettingOffUntilTurnsSoundsOffAndOn() {
-        // A store of its own, not the test runner's defaults.
-        SharedAppState.isolate()
         let state = AppState.shared
         let wasEnabled = state.enabled
         defer { state.enabled = wasEnabled }
@@ -142,7 +147,6 @@ final class ScriptingTests: XCTestCase {
     }
 
     func testExtraSoundsCanBeScripted() {
-        SharedAppState.isolate()
         let state = AppState.shared
         let was = state.returnDing
         defer { state.returnDing = was }
