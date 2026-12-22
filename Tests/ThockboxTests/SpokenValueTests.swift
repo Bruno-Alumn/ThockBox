@@ -16,7 +16,7 @@ final class SpokenValueTests: XCTestCase {
     }
 
     func testShortcutsAsWords() {
-        XCTAssertEqual(Shortcut.standard.spoken, "Control Command K")
+        XCTAssertEqual(Shortcut(keyCode: 40, flags: [.control, .command], key: "K").spoken, "Control Command K")
         XCTAssertEqual(Shortcut(keyCode: 49, flags: [.option, .command], key: "Space").spoken, "Option Command Space")
         XCTAssertEqual(Shortcut(keyCode: 123, flags: [.command], key: "←").spoken, "Command Left Arrow")
     }

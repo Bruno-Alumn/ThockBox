@@ -87,6 +87,41 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(AppState(defaults: defaults).appPacks, ["com.apple.Terminal": sets[1]])
     }
 
+    /// Picking a set while the app in front has a set of its own (from the
+    /// menu, or with the next-set shortcut) plays a sample of the set
+    /// picked. It used to play the app's set, as if that were how the new
+    /// one sounds. The app's set is back once the sample has played.
+    func testTheSampleIsOfTheSetPicked() throws {
+        let state = AppState(defaults: defaults)
+        state.postsNotifications = false
+        try loadBundledSets(state)
+        let sets = state.packs.map(\.id)
+        guard sets.count >= 3 else { return XCTFail("needs three bundled sets, found \(sets)") }
+        state.selectedPackID = sets[0]
+        state.appPacks = ["com.apple.Terminal": sets[1]]
+        state.setFrontApp(id: "com.apple.Terminal", name: "Terminal")
+        XCTAssertEqual(state.loadedPackID, sets[1])
+
+        state.selectedPackID = sets[2]
+        XCTAssertEqual(state.loadedPackID, sets[2], "what the sample plays")
+        XCTAssertEqual(state.playingPack?.id, sets[1], "Terminal still has its own")
+        let deadline = Date().addingTimeInterval(10)
+        while state.loadedPackID != sets[1], Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(state.loadedPackID, sets[1], "Terminal's set again after the sample")
+
+        // A change nobody is there to hear (a Focus, the day's set) loads
+        // nothing but what plays.
+        state.selectPackFromElsewhere(sets[0], preview: false)
+        XCTAssertEqual(state.loadedPackID, sets[1])
+        // With ThockBox's own window in front, the picked set is what plays.
+        state.ownAppActive = true
+        state.selectedPackID = sets[2]
+        XCTAssertEqual(state.loadedPackID, sets[2])
+        XCTAssertEqual(state.playingPack?.id, sets[2])
+    }
+
     /// A set that's gone (removed in Finder) falls back to the selected one.
     func testAMissingAppSetFallsBack() throws {
         let state = AppState(defaults: defaults)
@@ -250,6 +285,73 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(state.idleTimeoutMinutes, 0)
     }
 
+    /// "No typing for" offers six timeouts. A saved one that isn't among
+    /// them (written by hand, or by a script in a version that didn't round
+    /// it) left the picker showing nothing: it becomes the nearest offered.
+    func testASavedIdleTimeoutIsOneThePickerOffers() {
+        for (saved, shown) in [(10, 5), (12, 15), (45, 30), (240, 60), (Int.max, 60), (Int.min, 0), (15, 15), (0, 0)] {
+            defaults.set(saved, forKey: "idleTimeoutMinutes")
+            let state = AppState(defaults: defaults)
+            XCTAssertEqual(state.idleTimeoutMinutes, shown, "saved as \(saved)")
+            XCTAssertTrue(AppState.idleTimeoutChoices.contains(state.idleTimeoutMinutes))
+        }
+    }
+
+    /// "Open at login" that macOS refuses goes back off, and says so with
+    /// macOS's reason. It used to go back without a word. When the switch
+    /// ends up as asked, there's nothing to say.
+    func testOpenAtLoginThatMacOSRefusesSaysWhy() {
+        struct Refused: LocalizedError {
+            var errorDescription: String? { "Operation not permitted." }
+        }
+        let state = AppState(defaults: defaults)
+        var registered = false
+        var refuses = true
+        var said: [String] = []
+        state.loginItemIsOn = { registered }
+        state.setLoginItem = { on in
+            if refuses { throw Refused() }
+            registered = on
+        }
+        state.showLoginItemProblem = { turningOn, reason in said.append("\(turningOn ? "on" : "off"): \(reason)") }
+
+        state.launchAtLogin = true
+        XCTAssertFalse(state.launchAtLogin, "the switch goes back")
+        XCTAssertEqual(said, ["on: Operation not permitted."])
+        XCTAssertFalse(AppState(defaults: defaults).launchAtLogin, "and isn't saved as on")
+
+        refuses = false
+        state.launchAtLogin = true
+        XCTAssertTrue(state.launchAtLogin)
+        XCTAssertTrue(registered)
+        XCTAssertEqual(said.count, 1, "nothing to say when it works")
+
+        // Changed in System Settings meanwhile: followed, without a word.
+        registered = false
+        state.reconcileLoginItem()
+        XCTAssertFalse(state.launchAtLogin)
+        XCTAssertEqual(said.count, 1)
+
+        // An error that still leaves it as asked (macOS reports one for a
+        // login item that's there already) isn't a failure to report.
+        registered = true
+        state.reconcileLoginItem()
+        state.setLoginItem = { _ in throw Refused() }
+        state.launchAtLogin = false
+        XCTAssertTrue(state.launchAtLogin, "still on: macOS refused to remove it")
+        XCTAssertEqual(said.last, "off: Operation not permitted.")
+        registered = false
+        state.reconcileLoginItem()
+        state.setLoginItem = { _ in registered = true; throw Refused() }
+        state.launchAtLogin = true
+        XCTAssertTrue(state.launchAtLogin)
+        XCTAssertEqual(said.count, 2, "on, as asked")
+
+        let text = "macOS didn't allow it (Operation not permitted). You can change it yourself in System Settings › General › Login Items."
+        XCTAssertEqual(AppState.loginItemProblemText(reason: "Operation not permitted."), text)
+        XCTAssertEqual(AppState.loginItemProblemText(reason: "Operation not permitted"), text)
+    }
+
     func testSettingsSurviveARelaunch() {
         let state = AppState(defaults: defaults)
         state.muteModifiers = true
@@ -324,6 +426,24 @@ final class AppStateTests: XCTestCase {
         XCTAssertFalse(before.isValid)
         XCTAssertTrue(after.isValid)
         XCTAssertEqual(after.fireDate.timeIntervalSince(now), 3600, accuracy: 0.001, "for the same time")
+    }
+
+    /// The clock set ahead past the time a timed off ends brings sounds
+    /// back then, not when the timer has counted out what was left of the
+    /// hour: until it had, the menu said "Sounds off until" a time gone by.
+    /// Set back, the wait is still for the same time.
+    func testATimedOffFollowsTheClockBeingChanged() throws {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600, now: now)
+        state.clockChanged(now: now.addingTimeInterval(-1800))
+        XCTAssertFalse(state.enabled, "set back: not yet")
+        XCTAssertEqual(state.offUntil, now.addingTimeInterval(3600))
+        XCTAssertEqual(state.resumeTimer?.isValid, true)
+        state.clockChanged(now: now.addingTimeInterval(2 * 3600))
+        XCTAssertTrue(state.enabled, "set ahead, past the time")
+        XCTAssertNil(state.offUntil)
+        XCTAssertNil(AppState(defaults: defaults).offUntil)
     }
 
     /// A timed off started while a Focus keeps sounds off, and running out
@@ -436,6 +556,43 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(state.heldKeys, [36], "a repeat is the same press")
         keyDown(state, 36)
         XCTAssertTrue(state.heldKeys.isEmpty)
+    }
+
+    /// Tab into a password field is heard going down and never coming up:
+    /// the field takes the keyboard while the key is down. The press used
+    /// to stay on record until Tab was heard again, and if that was Tab
+    /// leaving the field, with its press hidden, the release clicked alone.
+    /// A moment after Tab or Return goes down, what's still on record under
+    /// secure input is forgotten.
+    func testAPressLeftDownWhenAPasswordFieldTakesTheKeyboardIsForgotten() {
+        let state = AppState(defaults: defaults)
+        var passwordField = false
+        state.isSecureInputOn = { passwordField }
+        keyDown(state, 0)
+        XCTAssertFalse(state.secureInputCheckIsDue, "a letter doesn't move between fields")
+        state.handle(.keyUp(keycode: 0))
+
+        keyDown(state, 48)
+        XCTAssertTrue(state.secureInputCheckIsDue)
+        state.forgetPressesUnderSecureInput()
+        XCTAssertEqual(state.heldKeys, [48], "no password field: Tab is only held")
+        passwordField = true
+        state.forgetPressesUnderSecureInput()
+        XCTAssertTrue(state.heldKeys.isEmpty, "its release won't come")
+
+        // The check runs by itself after Return and keypad Enter too.
+        for key: UInt16 in [36, 76] {
+            passwordField = false
+            keyDown(state, key)
+            XCTAssertEqual(state.heldKeys, [key])
+            passwordField = true
+            let deadline = Date().addingTimeInterval(10)
+            while !state.heldKeys.isEmpty, Date() < deadline {
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            }
+            XCTAssertTrue(state.heldKeys.isEmpty, "forgotten \(AppState.secureInputCheckDelay) s after key \(key) went down")
+            XCTAssertFalse(state.secureInputCheckIsDue)
+        }
     }
 
     /// Turning sounds on with ⌃⌘K mustn't play releases for K, ⌃ and ⌘
@@ -885,6 +1042,69 @@ final class AutoMuteTests: XCTestCase {
         state.setFrontApp(id: "com.example.game", name: "Game")
         state.mutedApps = []
         XCTAssertNil(state.automaticMute, "removing the app unmutes")
+    }
+
+    /// With ThockBox's own window in front, the app you came from isn't
+    /// the one you type in. Its place on the muted list kept the Try it
+    /// field and the sample of a newly picked set silent, and Settings said
+    /// "Muted in" that app. Back in the app, it's muted again.
+    func testTheAppListDoesntMuteThockBoxsOwnWindows() {
+        let state = AppState(defaults: defaults)
+        state.setAccessibilityTrusted(true)
+        state.mutedApps = ["com.example.editor"]
+        state.setFrontApp(id: "com.example.editor", name: "Editor")
+        XCTAssertEqual(state.automaticMute, .app("Editor"))
+        state.ownAppActive = true
+        XCTAssertNil(state.automaticMute)
+        XCTAssertTrue(state.status.isPlaying, "the status line says what's true")
+        state.ownAppActive = false
+        XCTAssertEqual(state.automaticMute, .app("Editor"))
+        XCTAssertEqual(state.status.title, "Muted in Editor")
+
+        // "Only in chosen apps": ThockBox's windows are where sets are
+        // tried, whichever app they were opened from.
+        state.playOnlyInListedApps = true
+        state.setFrontApp(id: "com.example.other", name: "Other")
+        XCTAssertEqual(state.automaticMute, .app("Other"))
+        state.ownAppActive = true
+        XCTAssertNil(state.automaticMute)
+    }
+
+    /// The same for a game left in the background, and only for these two:
+    /// a mute that isn't about the app in front still holds in Settings.
+    func testOtherMutesStillHoldInThockBoxsOwnWindows() {
+        let state = AppState(defaults: defaults)
+        state.muteWhileGaming = true
+        state.setFrontApp(id: "com.example.game", name: "Game", isGame: true)
+        XCTAssertEqual(state.automaticMute, .game("Game"))
+        state.ownAppActive = true
+        XCTAssertNil(state.automaticMute)
+        state.muteWhenLocked = true
+        state.setScreenLocked(true)
+        XCTAssertEqual(state.automaticMute, .screenLocked)
+        state.setScreenLocked(false)
+        state.ownAppActive = false
+        XCTAssertEqual(state.automaticMute, .game("Game"))
+    }
+
+    /// Play Anyway for the app in front lasts until another app comes
+    /// forward. Opening Settings from it and going back isn't that: the
+    /// app's mute only steps aside for ThockBox's own window, and came
+    /// back afterwards as if Play Anyway had never been chosen.
+    func testPlayAnywayInAnAppLastsThroughAVisitToThockBoxsWindows() {
+        let state = AppState(defaults: defaults)
+        state.mutedApps = ["com.example.editor"]
+        state.setFrontApp(id: "com.example.editor", name: "Editor")
+        state.playAnyway()
+        XCTAssertNil(state.automaticMute)
+        state.ownAppActive = true
+        XCTAssertNil(state.automaticMute)
+        state.ownAppActive = false
+        XCTAssertNil(state.automaticMute, "back in the app, still playing")
+        // Its reason ending still ends it.
+        state.setFrontApp(id: "com.example.other", name: "Other")
+        state.setFrontApp(id: "com.example.editor", name: "Editor")
+        XCTAssertEqual(state.automaticMute, .app("Editor"))
     }
 
     func testMenuBarIconIsShownByDefaultAndRemembered() {

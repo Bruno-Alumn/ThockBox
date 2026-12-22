@@ -4,6 +4,10 @@ import Carbon.HIToolbox
 /// Which app, if any, has Secure Input on. AppState checks this when the
 /// menu or Settings opens.
 enum SecureInput {
+    /// Whether any app has Secure Input on. Much cheaper than `holder()`,
+    /// which also finds out which app.
+    static var isOn: Bool { IsSecureEventInputEnabled() }
+
     /// The app holding Secure Input, if any. While it's on (a focused
     /// password field, Terminal's Secure Keyboard Entry, or an app that
     /// forgot to turn it off), macOS sends no key events to other apps, so

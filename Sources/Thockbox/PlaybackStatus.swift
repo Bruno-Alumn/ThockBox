@@ -50,6 +50,14 @@ enum AutomaticMute: Equatable {
         return self == other
     }
 
+    /// Because of the app in front, rather than the Mac, the place or the time.
+    var isAboutTheFrontApp: Bool {
+        switch self {
+        case .app, .game: true
+        default: false
+        }
+    }
+
     var message: String {
         switch self {
         case .call: "Muted while another app uses the microphone."
@@ -107,7 +115,7 @@ enum PlaybackStatus: Equatable {
     var title: String {
         switch self {
         case .needsAccess: "Needs Accessibility access"
-        case .off(_, let until?): "Sounds off until \(Self.time(of: until))"
+        case .off(_, let until?): "Sounds off until \(Self.resumeTime(until))"
         case .off: "Sounds off"
         case .blocked(let app): "Paused by \(app)"
         case .muted(.call): "Muted during a call"
@@ -127,14 +135,27 @@ enum PlaybackStatus: Equatable {
         }
     }
 
-    /// When a timed off ends: the time alone while that's within a day,
-    /// which is all the menu's Turn Off For sets, and with its date from
-    /// then on. A script can set any date, and three days ahead "until
-    /// 9:00 AM" read as tomorrow morning.
-    static func time(of until: Date, now: Date = Date()) -> String {
-        until.timeIntervalSince(now) < 86_400
-            ? until.formatted(date: .omitted, time: .shortened)
-            : until.formatted(date: .abbreviated, time: .shortened)
+    /// When a timed off ends, in as few words as leave no doubt which day.
+    /// A script can set it days ahead, and the Shortcuts action's 24 hours
+    /// ends at the time it is now: "Sounds off until 14:30", read at 14:30.
+    /// The time alone still says it for later today and for anything under
+    /// half a day off (Until 8 AM, chosen in the evening). After that comes
+    /// the day of the week, and past a week the date. Not "tomorrow": the
+    /// line isn't written again at midnight, when that stops being true.
+    /// `bareTimePrefix` goes before a time that stands alone ("at 14:30").
+    static func resumeTime(_ until: Date, now: Date = Date(), calendar: Calendar = .current,
+                           bareTimePrefix: String = "") -> String {
+        let style = Date.FormatStyle(locale: calendar.locale ?? .current, calendar: calendar, timeZone: calendar.timeZone)
+        let today = calendar.startOfDay(for: now)
+        let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: until)).day ?? 0
+        if days <= 0 || until.timeIntervalSince(now) < 12 * 3600 {
+            return bareTimePrefix + until.formatted(style.hour().minute())
+        }
+        // Six days on at most: a week on is today's name again.
+        if days < 7 { return until.formatted(style.weekday(.abbreviated).hour().minute()) }
+        let sameYear = calendar.component(.year, from: until) == calendar.component(.year, from: now)
+        return until.formatted(sameYear ? style.month(.abbreviated).day().hour().minute()
+                                        : style.year().month(.abbreviated).day().hour().minute())
     }
 
     /// One sentence of explanation, when the title alone isn't enough.

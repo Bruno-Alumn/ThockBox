@@ -124,7 +124,7 @@ private struct SoundPage: View {
                 Toggle("Play keyboard sounds", isOn: $state.enabled)
             } footer: {
                 if let until = state.offUntil {
-                    formFooter("Back on at \(PlaybackStatus.time(of: until)).")
+                    formFooter("Back on \(PlaybackStatus.resumeTime(until, bareTimePrefix: "at ")).")
                 } else {
                     formFooter("Shortcut: \(state.toggleShortcut.display)")
                         .accessibilityLabel("Shortcut: \(state.toggleShortcut.spoken)")

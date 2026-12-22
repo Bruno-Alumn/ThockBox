@@ -245,6 +245,18 @@ final class AppState: ObservableObject {
             enabled = true
         }
     }
+
+    /// The clock or the time zone was changed. Quiet hours, the day's
+    /// counts and a timed off all go by the clock. The last was left out:
+    /// after Turn Off For › 1 Hour, with the clock then set two hours
+    /// ahead, sounds stayed off under "Sounds off until" a time already
+    /// past, until the timer had counted its hour out or the menu was
+    /// opened. `now` is a parameter so tests can move the clock.
+    func clockChanged(now: Date = Date()) {
+        updateQuietTimer(now: now)
+        stats.rollOver()
+        resumeIfDue(now: now)
+    }
     @Published var volume: Float {
         didSet {
             defaults.set(volume, forKey: "volume")
@@ -668,9 +680,33 @@ final class AppState: ObservableObject {
         return start < end ? (minute >= start && minute < end) : (minute >= start || minute < end)
     }
 
-    static func minuteOfDay(_ date: Date) -> Int {
-        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+    static func minuteOfDay(_ date: Date, calendar: Calendar = .current) -> Int {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
         return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+    }
+
+    /// The minute of the day quiet hours go by: the one on the clock, but
+    /// for the hour the clock shows twice when it goes back. The second
+    /// time round stays at the minute before the change, so quiet hours
+    /// that began or ended in that hour did so once. Going by the clock
+    /// alone, quiet hours until 01:30 muted again from 01:00 to 01:30 half
+    /// an hour after they were over, and ones from 01:30 let sounds back in
+    /// for as long.
+    static func quietMinute(_ date: Date, calendar: Calendar = .current) -> Int {
+        let zone = calendar.timeZone
+        let offset = zone.secondsFromGMT(for: date)
+        // Three hours cover any change of the clocks (most are one hour).
+        let earlier = date.addingTimeInterval(-3 * 3600)
+        let gained = zone.secondsFromGMT(for: earlier) - offset
+        if gained > 0, let change = zone.nextDaylightSavingTimeTransition(after: earlier),
+           change <= date, date < change.addingTimeInterval(TimeInterval(gained)) {
+            return minuteOfDay(change.addingTimeInterval(-1), calendar: calendar)
+        }
+        // The clock's minute, worked out from the offset just read: a key
+        // pressed while muted asks this, and the calendar takes twice as
+        // long to say the same (~0.35 µs against ~0.2 for all of this).
+        let seconds = Int(date.timeIntervalSince1970.rounded(.down)) + offset
+        return (seconds % 86_400 + 86_400) % 86_400 / 60
     }
 
     /// Re-checks at the next start or end, so the mute begins and ends on time.
@@ -875,7 +911,9 @@ final class AppState: ObservableObject {
         nextSetShortcut = defaults.data(forKey: "nextSetShortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
         toggleShortcut = defaults.data(forKey: "toggleShortcut")
             .flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .standard
-        idleTimeoutMinutes = max(0, defaults.integer(forKey: "idleTimeoutMinutes"))
+        // One the picker offers: any other (written by hand, or by a script
+        // before those were rounded) left "No typing for" showing nothing.
+        idleTimeoutMinutes = Self.nearestIdleTimeout(defaults.integer(forKey: "idleTimeoutMinutes"))
         quietHours = defaults.bool(forKey: "quietHours")
         quietStart = min(max(defaults.object(forKey: "quietStart") as? Int ?? 22 * 60, 0), 24 * 60 - 1)
         quietEnd = min(max(defaults.object(forKey: "quietEnd") as? Int ?? 8 * 60, 0), 24 * 60 - 1)
@@ -969,8 +1007,7 @@ final class AppState: ObservableObject {
         // zone and clock changes.
         for name in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.updateQuietTimer()
-                self?.stats.rollOver()
+                self?.clockChanged()
             }
         }
         for (name, active) in [(NSApplication.didBecomeActiveNotification, true),
@@ -1143,10 +1180,17 @@ final class AppState: ObservableObject {
         }
     }
 
-    private var loadedPackID: String?
-    /// ThockBox's own window is active; set from NSApplication notifications.
-    private var ownAppActive = false {
-        didSet { if ownAppActive != oldValue { followFrontAppPack() } }
+    /// The set the engine has loaded (readable for tests).
+    private(set) var loadedPackID: String?
+    /// ThockBox's own window is active; set from NSApplication notifications
+    /// (and by tests). The app you came from is no longer the one you type
+    /// in, so neither its own set nor the app list's mute applies.
+    var ownAppActive = false {
+        didSet {
+            guard ownAppActive != oldValue else { return }
+            followFrontAppPack()
+            updateAutomaticMute()
+        }
     }
 
     /// Loads the front app's set when it differs from what's loaded.
@@ -1176,11 +1220,33 @@ final class AppState: ObservableObject {
             klog.error("no sound packs found")
             return
         }
+        // The sample is of the set just picked. While the app in front has
+        // a set of its own (picking from the menu, the next-set shortcut),
+        // that isn't the set that plays: the sample used to be the app's
+        // set, as if that were how the picked one sounds. So the picked set
+        // is loaded for as long as its sample takes, then the app's again.
+        if notify, let picked = currentPack, picked.id != pack.id {
+            engine.load(pack: picked)
+            loadedPackID = picked.id
+            klog.notice("sample of pack \(picked.id, privacy: .public)")
+            previewOfPickedSet += 1
+            let preview = previewOfPickedSet
+            playSwitchPreview { [weak self] in
+                // Unless another set was picked meanwhile: its sample is
+                // still playing, and puts the app's set back itself.
+                if self?.previewOfPickedSet == preview { self?.followFrontAppPack() }
+            }
+            return
+        }
         engine.load(pack: pack)
         loadedPackID = pack.id
         klog.notice("loaded pack \(pack.id, privacy: .public)")
         if notify { playSwitchPreview() }
     }
+
+    /// Counts the samples played of a set that isn't the one playing, so
+    /// only the last of several in a row puts the playing set back.
+    private var previewOfPickedSet = 0
 
     // MARK: - Preference previews (audible feedback for settings changes)
 
@@ -1195,10 +1261,12 @@ final class AppState: ObservableObject {
     }
 
     /// A short down/up pair so a new switch or volume can be judged instantly.
-    func playSwitchPreview() {
+    /// `done` runs once the release has been played.
+    func playSwitchPreview(then done: (() -> Void)? = nil) {
         engine.playKey(keyClass: .row2, up: false, x: 0.5)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
             self?.engine.playKey(keyClass: .row2, up: true, x: 0.5)
+            done?()
         }
     }
 
@@ -1229,6 +1297,40 @@ final class AppState: ObservableObject {
 
     /// Keys whose press was heard and whose release is still to come (for tests).
     var heldKeys: Set<UInt16> { dynamics.heldKeys }
+
+    /// Whether an app holds secure input right now; tests replace it.
+    var isSecureInputOn: () -> Bool = { SecureInput.isOn }
+    private var secureInputCheck: DispatchWorkItem?
+    /// Whether that check is about to run (for tests).
+    var secureInputCheckIsDue: Bool { secureInputCheck != nil }
+    /// Long enough for the field a key moved to to have taken the keyboard.
+    static let secureInputCheckDelay: TimeInterval = 0.3
+
+    /// Tab or Return into a password field is heard going down but not
+    /// coming up: secure input begins while the key is down, and macOS
+    /// sends other apps no key events under it. The press stayed on
+    /// record, and the same key's next release to be heard clicked alone:
+    /// Tab again to leave the field, whose own press was hidden. So a
+    /// moment after one of these keys goes down, presses still on record
+    /// under secure input are forgotten. Only these keys, which move
+    /// between fields, and one check for a run of them: every other press
+    /// costs three comparisons.
+    private func checkSecureInputSoon() {
+        secureInputCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.secureInputCheck = nil
+            self?.forgetPressesUnderSecureInput()
+        }
+        secureInputCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.secureInputCheckDelay, execute: work)
+    }
+
+    /// Internal so tests can run it without waiting.
+    func forgetPressesUnderSecureInput() {
+        guard isSecureInputOn(), !dynamics.heldKeys.isEmpty else { return }
+        dynamics.releaseAll()
+        klog.notice("secure input began with a key down: its release stays silent")
+    }
 
     /// Plain copies of what every key press reads. Reading a @Published
     /// value takes ~0.4 µs, and a press with its release read ten of them:
@@ -1304,6 +1406,8 @@ final class AppState: ObservableObject {
                 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
             }
             stats.record()
+            // Tab, Return and Enter can move into a password field.
+            if keycode == 48 || keycode == 36 || keycode == 76 { checkSecureInputSoon() }
         case let .keyUp(keycode):
             // The press is over whether or not its release plays. Left on
             // record when sounds went off or muted with the key down, it
@@ -1371,23 +1475,54 @@ final class AppState: ObservableObject {
         if secureInputApp != holder { secureInputApp = holder }
     }
 
+    /// Opening at login, as macOS keeps it. Tests replace these two: the
+    /// real ones would put whatever runs the tests among the login items.
+    var loginItemIsOn: () -> Bool = { SMAppService.mainApp.status == .enabled }
+    var setLoginItem: (Bool) throws -> Void = { on in
+        if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+    }
+    /// Says that "Open at login" couldn't be switched, and macOS's reason
+    /// for it; tests replace it.
+    var showLoginItemProblem: (_ turningOn: Bool, _ reason: String) -> Void = AppState.alertLoginItemProblem
+
     private func updateLoginItem() {
+        let wanted = launchAtLogin
         do {
-            if launchAtLogin {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
+            try setLoginItem(wanted)
         } catch {
             klog.error("login item update failed: \(error, privacy: .public)")
             reconcileLoginItem()
+            // The switch has gone back by itself. Without a word it looked
+            // like a click that didn't take, however often it was tried.
+            if launchAtLogin != wanted { showLoginItemProblem(wanted, error.localizedDescription) }
         }
+    }
+
+    /// Not shown from inside the switch's own change, which is where the
+    /// failure is found out: after it.
+    private static func alertLoginItemProblem(turningOn: Bool, reason: String) {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = turningOn ? "Couldn't Set ThockBox to Open at Login"
+                                          : "Couldn't Stop ThockBox Opening at Login"
+            alert.informativeText = loginItemProblemText(reason: reason)
+            alert.addButton(withTitle: "Open Login Items Settings")
+            alert.addButton(withTitle: "OK")
+            if alert.runModal() == .alertFirstButtonReturn { SMAppService.openSystemSettingsLoginItems() }
+        }
+    }
+
+    /// macOS's reason comes with or without a full stop.
+    static func loginItemProblemText(reason: String) -> String {
+        let reason = reason.hasSuffix(".") ? String(reason.dropLast()) : reason
+        return "macOS didn't allow it (\(reason)). You can change it yourself in System Settings › General › Login Items."
     }
 
     /// Keep the checkbox truthful: reflect the actual SMAppService status
     /// (registration can fail, or be changed in System Settings).
     func reconcileLoginItem() {
-        let enabled = SMAppService.mainApp.status == .enabled
+        let enabled = loginItemIsOn()
         // Only on a change: it also runs whenever the menu or Settings opens.
         guard launchAtLogin != enabled else { return }
         reconcilingLoginItem = true
@@ -1633,14 +1768,23 @@ final class AppState: ObservableObject {
         if let frontApp, listMutes(frontApp.id) { reasons.append(.app(frontApp.name)) }
         if muteWhileGaming, let frontApp, frontApp.isGame { reasons.append(.game(frontApp.name)) }
         if let placeMute { reasons.append(placeMute) }
-        if quietHours && Self.isQuiet(minute: Self.minuteOfDay(now), start: quietStart, end: quietEnd) {
+        if quietHours && Self.isQuiet(minute: Self.quietMinute(now), start: quietStart, end: quietEnd) {
             reasons.append(.quietHours)
         }
         if idleMode.isIdle(at: now, timeoutMinutes: idleTimeoutMinutes) { reasons.append(.idle) }
         // Play Anyway sets a reason aside while it lasts; the others still
         // count (going idle still mutes), and once it's gone, so is the override.
         overriddenMutes.removeAll { old in !reasons.contains { $0.isSame(as: old) } }
-        let reason = reasons.first { reason in !overriddenMutes.contains { reason.isSame(as: $0) } }
+        let reason = reasons.first { reason in
+            // The app list and a game don't mute ThockBox's own window:
+            // `frontApp` is still the app you came from, and its mute kept
+            // the Try it field and the sample of a newly picked set silent,
+            // under "Muted in <that app>". With "only in chosen apps" they
+            // were silent coming from any other. The reason isn't over,
+            // though, so Play Anyway for that app lasts through the visit.
+            if ownAppActive, reason.isAboutTheFrontApp { return false }
+            return !overriddenMutes.contains { reason.isSame(as: $0) }
+        }
         guard reason != automaticMute else { return }
         let wasMuted = isAutomaticallyMuted
         automaticMute = reason
