@@ -361,6 +361,24 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(after.fireDate.timeIntervalSince(now), 3600, accuracy: 0.001, "for the same time")
     }
 
+    /// The clock set ahead past the time a timed off ends brings sounds
+    /// back then, not when the timer has counted out what was left of the
+    /// hour: until it had, the menu said "Sounds off until" a time gone by.
+    /// Set back, the wait is still for the same time.
+    func testATimedOffFollowsTheClockBeingChanged() throws {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600, now: now)
+        state.clockChanged(now: now.addingTimeInterval(-1800))
+        XCTAssertFalse(state.enabled, "set back: not yet")
+        XCTAssertEqual(state.offUntil, now.addingTimeInterval(3600))
+        XCTAssertEqual(state.resumeTimer?.isValid, true)
+        state.clockChanged(now: now.addingTimeInterval(2 * 3600))
+        XCTAssertTrue(state.enabled, "set ahead, past the time")
+        XCTAssertNil(state.offUntil)
+        XCTAssertNil(AppState(defaults: defaults).offUntil)
+    }
+
     /// A timed off started while a Focus keeps sounds off, and running out
     /// during it, waits for the Focus: sounds come back when the Focus ends,
     /// not in the middle of it. (One that was already running when the

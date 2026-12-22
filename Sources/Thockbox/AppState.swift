@@ -172,6 +172,18 @@ final class AppState: ObservableObject {
             enabled = true
         }
     }
+
+    /// The clock or the time zone was changed. Quiet hours, the day's
+    /// counts and a timed off all go by the clock. The last was left out:
+    /// after Turn Off For › 1 Hour, with the clock then set two hours
+    /// ahead, sounds stayed off under "Sounds off until" a time already
+    /// past, until the timer had counted its hour out or the menu was
+    /// opened. `now` is a parameter so tests can move the clock.
+    func clockChanged(now: Date = Date()) {
+        updateQuietTimer(now: now)
+        stats.rollOver()
+        resumeIfDue(now: now)
+    }
     @Published var volume: Float {
         didSet {
             defaults.set(volume, forKey: "volume")
@@ -867,8 +879,7 @@ final class AppState: ObservableObject {
         // zone and clock changes.
         for name in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.updateQuietTimer()
-                self?.stats.rollOver()
+                self?.clockChanged()
             }
         }
         for (name, active) in [(NSApplication.didBecomeActiveNotification, true),
