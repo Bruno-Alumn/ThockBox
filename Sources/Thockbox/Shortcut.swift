@@ -11,6 +11,15 @@ struct Shortcut: Codable, Equatable {
     static let standard = Shortcut(keyCode: 40, flags: [.control, .command], key: "K")
     private static let relevant: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
 
+    /// The same keys are the same shortcut, whatever they're called. The
+    /// name comes from the keyboard layout in use when it was recorded, and
+    /// the standard one is always "K": on Dvorak that key is T and on a
+    /// Russian layout Л, so recording it for something else passed as a
+    /// different shortcut, and two were left on the same keys.
+    static func == (a: Shortcut, b: Shortcut) -> Bool {
+        a.keyCode == b.keyCode && a.modifiers == b.modifiers
+    }
+
     init(keyCode: UInt16, flags: NSEvent.ModifierFlags, key: String) {
         self.keyCode = keyCode
         self.modifiers = flags.intersection(Self.relevant).rawValue
@@ -53,6 +62,9 @@ struct Shortcut: Codable, Equatable {
         115: "↖", 119: "↘", 116: "⇞", 121: "⇟",
         122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6",
         98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12",
+        // The event's own character for these has no glyph (F13 is U+F710),
+        // so a shortcut on one showed as ⌃ and an empty box.
+        105: "F13", 107: "F14", 113: "F15", 106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20",
     ]
 
     private static func name(for event: NSEvent) -> String {

@@ -116,6 +116,32 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(state.selectedPackID, sets[1], "once a day")
     }
 
+    /// The date going back a day (flying west over midnight, the clock set
+    /// back) isn't a new day: the set stays, and stays when the date comes
+    /// back to the day it was chosen on. It used to change both times.
+    func testTheDateGoingBackKeepsTheDaysSet() {
+        let state = AppState(defaults: defaults)
+        state.postsNotifications = false
+        state.reloadPacks()
+        let sets = state.packs.map(\.id)
+        guard sets.count >= 3 else { return XCTFail("needs three bundled sets, found \(sets)") }
+        state.selectedPackID = sets[0]
+        let today = Calendar.current.startOfDay(for: Date()).addingTimeInterval(12 * 3600)
+        state.newSetEachDay = true
+        state.rotateSetIfNewDay(now: today.addingTimeInterval(86_400))
+        XCTAssertEqual(state.selectedPackID, sets[1])
+        state.rotateSetIfNewDay(now: today)
+        XCTAssertEqual(state.selectedPackID, sets[1], "back on yesterday's date: it had its set")
+        state.rotateSetIfNewDay(now: today.addingTimeInterval(86_400))
+        XCTAssertEqual(state.selectedPackID, sets[1], "and so has the day it comes back to")
+        state.rotateSetIfNewDay(now: today.addingTimeInterval(2 * 86_400))
+        XCTAssertEqual(state.selectedPackID, sets[2], "the next new day")
+        // Weeks back isn't a time zone: the clock was wrong, and waiting for
+        // it to catch up would stop the sets changing for as long.
+        state.rotateSetIfNewDay(now: today.addingTimeInterval(-30 * 86_400))
+        XCTAssertNotEqual(state.selectedPackID, sets[2])
+    }
+
     /// Volume steps by 10%, lands on round values, and never goes silent.
     func testVolumeSteps() {
         let state = AppState(defaults: defaults)
@@ -128,6 +154,20 @@ final class AppStateTests: XCTestCase {
         state.volume = 0.1
         state.stepVolume(by: -0.1)
         XCTAssertEqual(state.volume, 0.05, accuracy: 0.001, "a step down never mutes")
+    }
+
+    /// The slider goes below the 5% a step down stops at. Volume down from
+    /// there used to turn it up to 5%.
+    func testVolumeDownNeverTurnsItUp() {
+        let state = AppState(defaults: defaults)
+        state.volume = 0
+        state.stepVolume(by: -0.1)
+        XCTAssertEqual(state.volume, 0)
+        state.volume = 0.02
+        state.stepVolume(by: -0.1)
+        XCTAssertEqual(state.volume, 0.02)
+        state.stepVolume(by: 0.1)
+        XCTAssertEqual(state.volume, 0.1, accuracy: 0.001, "up still steps")
     }
 
     func testVolumeShortcutsAreSaved() {
@@ -227,6 +267,119 @@ final class AppStateTests: XCTestCase {
         state.enabled = true
         XCTAssertNil(state.offUntil, "turning on by hand cancels it")
         XCTAssertNil(AppState(defaults: defaults).offUntil)
+    }
+
+    /// The timer behind Turn Off For counts time awake, not the clock, so it
+    /// can fire before the time has come (the clock set back). It has to
+    /// wait again then. It never did: a timer still counts as running while
+    /// its own block runs, so sounds stayed off until the menu was opened.
+    func testATimedOffThatFiresEarlyWaitsAgain() throws {
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600)
+        let timer = try XCTUnwrap(state.resumeTimer)
+        timer.fire()    // as the run loop fires it, only too soon
+        XCTAssertFalse(state.enabled, "not yet")
+        XCTAssertNotNil(state.offUntil)
+        XCTAssertFalse(timer.isValid, "that one is spent")
+        XCTAssertEqual(state.resumeTimer?.isValid, true, "waiting again")
+    }
+
+    /// A sleep pushes the timer back by as long as it lasted, so the check
+    /// on wake starts the wait again from the clock, even though the timer
+    /// is still running. Left alone, sounds came back that much late.
+    func testATimedOffIsTimedAgainFromTheClock() throws {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600, now: now)
+        let before = try XCTUnwrap(state.resumeTimer)
+        state.resumeIfDue(now: now.addingTimeInterval(1800))
+        let after = try XCTUnwrap(state.resumeTimer)
+        XCTAssertFalse(after === before, "a new wait")
+        XCTAssertFalse(before.isValid)
+        XCTAssertTrue(after.isValid)
+        XCTAssertEqual(after.fireDate.timeIntervalSince(now), 3600, accuracy: 0.001, "for the same time")
+    }
+
+    /// A timed off that runs out while a Focus keeps sounds off waits for
+    /// the Focus. Sounds used to come on in the middle of it, then go off
+    /// when it ended and stay off, because off is how the Focus found them.
+    func testATimedOffEndingDuringAFocusWaitsForIt() {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600, now: now)
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.resumeIfDue(now: now.addingTimeInterval(3600))
+        XCTAssertFalse(state.enabled, "the Focus still keeps sounds off")
+        XCTAssertNil(state.offUntil, "the timed off itself is over")
+        XCTAssertNil(AppState(defaults: defaults).offUntil)
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertTrue(state.enabled, "back on when the Focus ends")
+    }
+
+    /// The other way round is unchanged: the Focus ends first, and the timed
+    /// off runs on to its time.
+    func testAFocusEndingDuringATimedOffLeavesItRunning() {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600, now: now)
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertFalse(state.enabled)
+        XCTAssertNotNil(state.offUntil)
+        state.resumeIfDue(now: now.addingTimeInterval(3600))
+        XCTAssertTrue(state.enabled)
+    }
+
+    /// A key release only sounds if its press did. Sounds going off with a
+    /// key down leave its release silent, and the press has to be forgotten
+    /// with it: kept, it gave that key's next release a click of its own.
+    /// ⌥-clicking the menu bar icon off and on again did that every time.
+    func testAReleaseThatIsntHeardStillEndsItsPress() {
+        let state = AppState(defaults: defaults)
+        keyDown(state, 58, [.option])
+        XCTAssertEqual(state.heldKeys, [58], "heard: its release will be too")
+        state.handle(.optionStatusItemClick)
+        XCTAssertFalse(state.enabled)
+        state.handle(.keyUp(keycode: 58))
+        XCTAssertTrue(state.heldKeys.isEmpty, "⌥ came up with sounds off")
+    }
+
+    /// The same for ⌃ and ⌘ of the on/off shortcut, whose releases are
+    /// swallowed after it turns sounds off.
+    func testSwallowedReleasesEndTheirPressToo() {
+        let state = AppState(defaults: defaults)
+        keyDown(state, 59, [.control])
+        keyDown(state, 55, [.control, .command])
+        XCTAssertEqual(state.heldKeys, [59, 55])
+        keyDown(state, Shortcut.standard.keyCode, [.control, .command])
+        XCTAssertFalse(state.enabled)
+        for code in [Shortcut.standard.keyCode, 55, 59] { state.handle(.keyUp(keycode: code)) }
+        XCTAssertTrue(state.heldKeys.isEmpty)
+    }
+
+    /// And for a key that comes up after a mute began with it down.
+    func testAReleaseWhileMutedEndsItsPressToo() {
+        let state = AppState(defaults: defaults)
+        state.muteWhenLocked = true
+        keyDown(state, 0)
+        state.setScreenLocked(true)
+        state.handle(.keyUp(keycode: 0))
+        XCTAssertTrue(state.heldKeys.isEmpty)
+    }
+
+    /// A release can go missing: a password field takes the keyboard while
+    /// the key is down. The key's next press ends the old one, also when
+    /// that press isn't heard, so its release stays silent.
+    func testAPressThatIsntHeardEndsAnEarlierOne() {
+        let state = AppState(defaults: defaults)
+        state.muteWhenLocked = true
+        keyDown(state, 36)
+        XCTAssertEqual(state.heldKeys, [36])
+        state.setScreenLocked(true)
+        state.handle(.keyDown(keycode: 36, isRepeat: true, flags: []))
+        XCTAssertEqual(state.heldKeys, [36], "a repeat is the same press")
+        keyDown(state, 36)
+        XCTAssertTrue(state.heldKeys.isEmpty)
     }
 
     /// Turning sounds on with ⌃⌘K mustn't play releases for K, ⌃ and ⌘

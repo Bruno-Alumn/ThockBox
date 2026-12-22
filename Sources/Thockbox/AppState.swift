@@ -27,7 +27,8 @@ final class AppState: ObservableObject {
     }
     /// When sounds come back after Turn Off For; nil otherwise.
     @Published private(set) var offUntil: Date?
-    private var resumeTimer: Timer?
+    /// Brings sounds back at `offUntil`. Readable so tests can fire it.
+    private(set) var resumeTimer: Timer?
 
     /// What the Focus filter changed from, to put back when the Focus ends.
     /// Saved, so a relaunch during a Focus still restores it afterwards.
@@ -88,27 +89,42 @@ final class AppState: ObservableObject {
     }
 
     private func setOffUntil(_ date: Date?) {
-        resumeTimer?.invalidate()
-        resumeTimer = nil
         if offUntil != date { offUntil = date }
         defaults.set(date, forKey: "offUntil")
-        guard let date else { return }
-        let timer = Timer(fire: date, interval: 0, repeats: false) { [weak self] _ in
+        startResumeTimer()
+    }
+
+    /// Waits for `offUntil`, counted from where the clock is now.
+    private func startResumeTimer() {
+        resumeTimer?.invalidate()
+        resumeTimer = nil
+        guard let offUntil else { return }
+        let timer = Timer(fire: offUntil, interval: 0, repeats: false) { [weak self] _ in
             self?.resumeIfDue()
         }
         RunLoop.main.add(timer, forMode: .common)
         resumeTimer = timer
     }
 
-    /// Internal so tests can pass a time. Also run on wake and whenever the
-    /// menu or Settings opens: the timer runs on elapsed time, so after the
-    /// clock is set back or a sleep it can fire early or be missed.
+    /// Internal so tests can pass a time. Run by the timer, on wake and
+    /// whenever the menu or Settings opens. The timer counts time awake, not
+    /// the clock: a sleep pushes it back by as long as it lasted, and once
+    /// the clock is set back it fires early. So while the time hasn't come,
+    /// the wait starts again from the clock. Asking the timer whether it's
+    /// still running doesn't work here: it is, while its own block runs, so
+    /// one that fired early was never started again.
     func resumeIfDue(now: Date = Date()) {
         guard let offUntil else { return }
-        if now >= offUntil {
+        guard now >= offUntil else { return startResumeTimer() }
+        if var before = beforeFocus, before.turnedOff {
+            // A Focus is keeping sounds off. They come back when it ends,
+            // not in the middle of it, and not off for good because that's
+            // how the Focus found them.
+            before.enabled = true
+            beforeFocus = before
+            setOffUntil(nil)
+        } else {
             enabled = true
-        } else if resumeTimer?.isValid != true {
-            setOffUntil(offUntil) // fired early: wait again
         }
     }
     @Published var volume: Float {
@@ -365,10 +381,13 @@ final class AppState: ObservableObject {
         [toggleShortcut] + [nextSetShortcut, volumeUpShortcut, volumeDownShortcut].compactMap { $0 }
     }
 
-    /// One volume step, as the volume shortcuts take; stays within 5%–100%
-    /// so a press never silences it outright (the on/off shortcut does that).
+    /// One volume step, as the volume shortcuts take. A step down stops at 5%
+    /// so a press never silences it outright (the on/off shortcut does that),
+    /// and leaves alone a volume the slider already set lower than that:
+    /// volume down used to bring 0% up to 5%.
     func stepVolume(by step: Float) {
-        volume = min(1, max(0.05, ((volume + step) * 20).rounded() / 20))
+        let stepped = min(1, max(0.05, ((volume + step) * 20).rounded() / 20))
+        volume = step < 0 ? min(volume, stepped) : stepped
     }
 
     /// A different set each day: the next one in the list on the first
@@ -385,7 +404,13 @@ final class AppState: ObservableObject {
     func rotateSetIfNewDay(now: Date = Date()) {
         guard newSetEachDay else { return }
         let today = KeystrokeStats.dayStamp(now)
-        guard defaults.string(forKey: "setDay") != today else { return }
+        let last = defaults.string(forKey: "setDay")
+        guard last != today else { return }
+        // The date can also go back a day or two (flying west, the clock set
+        // back). That day had its set already, and so has the one the date
+        // then comes back to: keep the set and the day it was chosen on.
+        // Further back than time zones reach, the clock was wrong before.
+        if let last, today < last, last <= KeystrokeStats.dayStamp(now.addingTimeInterval(2 * 86_400)) { return }
         defaults.set(today, forKey: "setDay")
         // Nobody asked for this change just now: no sample click at midnight.
         switchToNextSet(preview: false)
@@ -412,6 +437,8 @@ final class AppState: ObservableObject {
     private var registersHotKeys = false
     /// Whether the shortcut is a system hotkey right now (for tests).
     var usesSystemHotKey: Bool { hotKey != nil }
+    /// How many of the optional shortcuts are system hotkeys (for tests).
+    var optionalHotKeyCount: Int { volumeHotKeys.count + (nextSetHotKey == nil ? 0 : 1) }
 
     /// Internal so tests can turn hotkeys on without starting the app.
     func startHotKeys() {
@@ -429,15 +456,17 @@ final class AppState: ObservableObject {
         guard !isRecordingShortcut, !CommandLine.arguments.contains("--health-check") else { return }
         // A shortcut saved before the stricter rule (⌥K, ⌘⇧S) stays with the
         // key monitor, which only listens: as a system hotkey it would stop
-        // reaching every app.
-        guard Shortcut.isAllowed(toggleShortcut.flags) else { return }
-        hotKey = GlobalHotKey(toggleShortcut) { [weak self] in
-            guard let self else { return }
-            enabled.toggle()
-            // The key-ups still reach the monitors; don't let them play.
-            suppressReleasesAfterShortcut()
+        // reaching every app. Only this one is left out: the others below
+        // have no key monitor to fall back on, and used to stay dead.
+        if Shortcut.isAllowed(toggleShortcut.flags) {
+            hotKey = GlobalHotKey(toggleShortcut) { [weak self] in
+                guard let self else { return }
+                enabled.toggle()
+                // The key-ups still reach the monitors; don't let them play.
+                suppressReleasesAfterShortcut()
+            }
+            if hotKey == nil { klog.error("couldn't register \(self.toggleShortcut.display, privacy: .public) as a hotkey") }
         }
-        if hotKey == nil { klog.error("couldn't register \(self.toggleShortcut.display, privacy: .public) as a hotkey") }
         // The optional shortcuts (volume, next set) are only ever system
         // hotkeys: the recorder only accepts ones that meet the stricter rule.
         for (id, shortcut, step) in [(UInt32(3), volumeUpShortcut, Float(0.1)), (UInt32(4), volumeDownShortcut, Float(-0.1))] {
@@ -1040,6 +1069,9 @@ final class AppState: ObservableObject {
 
     private var loggedFirstEvent = false
 
+    /// Keys whose press was heard and whose release is still to come (for tests).
+    var heldKeys: Set<UInt16> { dynamics.heldKeys }
+
     /// Plain copies of what every key press reads. Reading a @Published
     /// value takes ~0.4 µs, and a press with its release read ten of them:
     /// more than the rest of `handle` apart from playing the sound.
@@ -1094,7 +1126,13 @@ final class AppState: ObservableObject {
                 return
             }
             if !isRepeat { suppressedKeyUps.removeAll() }
-            guard keys.enabled, !isAutomaticallyMuted, !isRepeat, audible(keycode) else { return }
+            guard keys.enabled, !isAutomaticallyMuted, !isRepeat, audible(keycode) else {
+                // A press that isn't heard has no release sound. One heard
+                // earlier may still be on record if its release never came
+                // (a password field took the keyboard while it was down).
+                if !isRepeat { _ = dynamics.release(keycode) }
+                return
+            }
             // Sound first; stats and haptics can trail it.
             let info = KeyMap.info(for: keycode)
             let velocity = dynamics.press(keycode, at: ProcessInfo.processInfo.systemUptime)
@@ -1109,9 +1147,14 @@ final class AppState: ObservableObject {
             }
             stats.record()
         case let .keyUp(keycode):
+            // The press is over whether or not its release plays. Left on
+            // record when sounds went off or muted with the key down, it
+            // gave the key's next release a click with no press before it:
+            // ⌥ coming up after an ⌥-click on the menu bar icon, each time.
+            let velocity = dynamics.release(keycode)
             if suppressedKeyUps.remove(keycode) != nil { return }
             guard keys.enabled, !isAutomaticallyMuted, audible(keycode) else { return }
-            guard let velocity = dynamics.release(keycode), keys.keyReleaseSounds else { return }
+            guard let velocity, keys.keyReleaseSounds else { return }
             let info = KeyMap.info(for: keycode)
             engine.playKey(keyClass: info.keyClass, up: true, x: info.x, velocity: velocity)
         case .mouseDown:

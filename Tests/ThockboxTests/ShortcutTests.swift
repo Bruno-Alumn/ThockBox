@@ -25,6 +25,31 @@ final class ShortcutTests: XCTestCase {
         XCTAssertNil(Shortcut(event: event(1, "S", [.command, .shift])), "save as")
     }
 
+    /// A shortcut is its keys, not their name. The name comes from the
+    /// keyboard layout: the key of the standard ⌃⌘K is T on Dvorak and Л on
+    /// a Russian layout, and recorded there for another shortcut it has to
+    /// count as taken. It didn't, and the second shortcut never worked.
+    func testTheSameKeysAreTheSameShortcutUnderAnyName() throws {
+        let onDvorak = try XCTUnwrap(Shortcut(event: event(40, "t", [.command, .control])))
+        XCTAssertEqual(onDvorak.display, "⌃⌘T")
+        XCTAssertEqual(onDvorak, .standard)
+        XCTAssertNotEqual(Shortcut(event: event(17, "t", [.command, .control])), onDvorak, "T on a US keyboard is another key")
+        XCTAssertNotEqual(Shortcut(event: event(40, "k", [.command, .option])), .standard, "other modifiers")
+
+        let suite = "ThockboxTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(AppState(defaults: defaults).allShortcuts.contains(onDvorak), "what the recorder asks")
+    }
+
+    /// F13 to F20 (a full-size keyboard) are named like F1 to F12. The
+    /// character their events carry is a private code with no glyph.
+    func testTheUpperFunctionKeysHaveNames() {
+        XCTAssertEqual(Shortcut(event: event(105, "\u{F710}", [.control]))?.display, "⌃F13")
+        XCTAssertEqual(Shortcut(event: event(80, "\u{F716}", [.control, .command]))?.display, "⌃⌘F19")
+        XCTAssertEqual(Shortcut(event: event(90, "\u{F717}", [.control]))?.spoken, "Control F20")
+    }
+
     func testIgnoresNonModifierFlags() {
         XCTAssertTrue(Shortcut.standard.matches(keyCode: 40, flags: [.command, .control, .capsLock, .numericPad]))
         XCTAssertFalse(Shortcut.standard.matches(keyCode: 40, flags: [.command, .control, .option]))
