@@ -86,6 +86,44 @@ final class KeystrokeStatsTests: XCTestCase {
         XCTAssertEqual(stats.total, 10, "the total keeps them")
     }
 
+    /// A clock set months ahead and then put right: a slip in Date & Time,
+    /// or a date changed to try something. Every day kept was "over 30 days
+    /// old" for that moment, and the history was emptied for good. The days
+    /// are out of every figure while the date is ahead, and back with it.
+    func testAClockSetAheadAndPutBackKeepsTheHistory() {
+        var stats = KeystrokeStats(defaults: defaults, now: day("2026-11-01"))
+        for d in ["2026-11-01", "2026-11-02", "2026-11-03"] {
+            for _ in 0..<5 { stats.record(now: day(d)) }
+        }
+        stats.rollOver(now: day("2027-03-01"))
+        XCTAssertNil(stats.bestDay, "four months on, none of them counts")
+        XCTAssertEqual(stats.csv(), "date,keystrokes\n2027-03-01,0\n")
+        XCTAssertEqual(defaults.dictionary(forKey: "statsHistory")?.count, 0)
+
+        // Put right after a relaunch, as when the date was wrong at startup.
+        stats = KeystrokeStats(defaults: defaults, now: day("2026-11-03", hour: 13))
+        XCTAssertEqual(stats.today, 5, "the 3rd, where it left off")
+        XCTAssertEqual(stats.csv(), "date,keystrokes\n2026-11-01,5\n2026-11-02,5\n2026-11-03,5\n")
+        XCTAssertEqual(stats.bestDay?.count, 5)
+        XCTAssertEqual(stats.total, 15)
+        XCTAssertEqual(stats.streak(now: day("2026-11-03", hour: 13)), 3)
+    }
+
+    /// The same wait doesn't keep old days around: back from a long break,
+    /// they're out of the figures that day and gone at the next midnight.
+    func testDaysThatPassedThirtyAreGoneADayLater() {
+        var stats = KeystrokeStats(defaults: defaults, now: day("2026-09-01"))
+        for _ in 0..<9 { stats.record(now: day("2026-09-01")) }
+        stats.rollOver(now: day("2026-11-01"))
+        XCTAssertEqual(defaults.dictionary(forKey: "statsHistoryLeaving") as? [String: Int], ["2026-09-01": 9])
+        XCTAssertEqual(stats.csv(), "date,keystrokes\n2026-11-01,0\n")
+        stats.rollOver(now: day("2026-11-02"))
+        XCTAssertEqual(defaults.dictionary(forKey: "statsHistoryLeaving")?.count, 0)
+        // And the date going back after that doesn't bring them back.
+        stats.rollOver(now: day("2026-09-02"))
+        XCTAssertEqual(stats.csv(), "date,keystrokes\n2026-09-02,0\n")
+    }
+
     /// A new day saves the total as well. The finished day is saved in
     /// full then, but its last keys (up to 99) weren't in the saved total
     /// yet, and stayed out of it if ThockBox was killed before the next save.
