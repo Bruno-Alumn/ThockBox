@@ -78,6 +78,9 @@ enum MenuBarText {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppState.shared.startUp()
+        // After startUp, which adds the key listener's own mouse monitor:
+        // the monitor added last is asked first, and this one has to keep
+        // a click on the icon from that one (see IconClick).
         IconClick.install(state: AppState.shared)
         DockIcon.install(state: AppState.shared)
         Updater.shared.startUp()
