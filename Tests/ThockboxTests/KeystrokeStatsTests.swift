@@ -329,6 +329,23 @@ final class StatsStoreTests: XCTestCase {
         XCTAssertEqual(skipped.map { newYork.component(.hour, from: $0) }, 3)
     }
 
+    /// VoiceOver reads an hour's bar as a time of day, "18:00, 240
+    /// keystrokes". With the name under the chart, a Mac on a 24-hour clock
+    /// read it as two numbers: "18, 240 keystrokes".
+    func testVoiceOverReadsABarsHourAsATime() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        var time = Date.FormatStyle.dateTime.hour().minute()
+        time.timeZone = .gmt
+        let spoken = (0..<24).map(HourlyChart.spokenHour)
+        for hour in 0..<24 {
+            let date = calendar.date(from: DateComponents(year: 2026, month: 1, day: 15, hour: hour))!
+            XCTAssertEqual(spoken[hour], date.formatted(time), "hour \(hour)")
+            XCTAssertFalse(spoken[hour].allSatisfy(\.isNumber), "\(spoken[hour]) is a bare number")
+        }
+        XCTAssertEqual(Set(spoken).count, 24, "\(spoken)")
+    }
+
     /// A bar with one keystroke is read in the same digits as its
     /// neighbors. It alone was in Western digits, whatever the region's.
     func testABarWithOneKeystrokeIsInTheRegionsDigits() {

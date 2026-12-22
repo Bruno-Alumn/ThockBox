@@ -45,7 +45,7 @@ struct HourlyChart: View {
             BarMark(x: .value("Hour", hour), y: .value("Keystrokes", count))
                 .foregroundStyle(Color.thockCoral)
                 .cornerRadius(2)
-                .accessibilityLabel(Self.hourName(hour))
+                .accessibilityLabel(Self.spokenHour(hour))
                 .accessibilityValue(KeystrokeChart.spoken(count))
         }
         .chartXScale(domain: -0.5...23.5)
@@ -79,5 +79,14 @@ struct HourlyChart: View {
         var name = Date.FormatStyle.dateTime.hour()
         name.timeZone = .gmt
         return Date(timeIntervalSinceReferenceDate: TimeInterval(hour) * 3600).formatted(name)
+    }
+
+    /// The hour as VoiceOver reads a bar: "6:00 AM" or "18:00". On a
+    /// 24-hour clock the name under the chart is a bare number, and a bar
+    /// read "18, 240 keystrokes".
+    static func spokenHour(_ hour: Int) -> String {
+        var time = Date.FormatStyle.dateTime.hour().minute()
+        time.timeZone = .gmt
+        return Date(timeIntervalSinceReferenceDate: TimeInterval(hour) * 3600).formatted(time)
     }
 }
