@@ -74,6 +74,117 @@ final class SettingsTransferTests: XCTestCase {
         XCTAssertNil(stored(defaults, "volumeDownShortcut"), "the same keys twice: only the first is kept")
     }
 
+    /// "Used once" counts the shortcuts this Mac keeps because the file has
+    /// none for them, and ⌃⌘K while on/off was never changed. An import
+    /// used to put a second action on the same keys, and one of the two
+    /// then did nothing.
+    func testImportedShortcutsDontRepeatOnesThisMacKeeps() throws {
+        let (defaults, clean) = suite()
+        defer { clean() }
+        let mine = try JSONEncoder().encode(Shortcut(keyCode: 38, flags: [.control, .option], key: "J"))
+        // The same keys as recorded on another keyboard, where they're named differently.
+        let theirs = try JSONEncoder().encode(Shortcut(keyCode: 38, flags: [.control, .option], key: "С"))
+        let standard = try JSONEncoder().encode(Shortcut.standard)
+        defaults.set(mine, forKey: "nextSetShortcut")
+        var file = try PropertyListSerialization.data(fromPropertyList: [
+            "ThockBoxSettings": 1, "volumeUpShortcut": theirs, "volumeDownShortcut": standard,
+        ], format: .xml, options: 0)
+        try SettingsTransfer.importSettings(file, into: defaults)
+        XCTAssertNil(stored(defaults, "volumeUpShortcut"), "this Mac's next-set shortcut")
+        XCTAssertNil(stored(defaults, "volumeDownShortcut"), "on/off is still ⌃⌘K here")
+        XCTAssertEqual(stored(defaults, "nextSetShortcut") as? Data, mine)
+
+        // A file that brings its own on/off frees ⌃⌘K for something else.
+        file = try PropertyListSerialization.data(fromPropertyList: [
+            "ThockBoxSettings": 1, "volumeDownShortcut": standard,
+            "toggleShortcut": try JSONEncoder().encode(Shortcut(keyCode: 17, flags: [.control, .option], key: "T")),
+        ], format: .xml, options: 0)
+        XCTAssertEqual(try SettingsTransfer.importSettings(file, into: defaults), 2)
+        XCTAssertEqual(stored(defaults, "volumeDownShortcut") as? Data, standard)
+    }
+
+    /// Every setting that travels is one the app reads when it starts:
+    /// exported from one Mac and imported on another, each is in effect
+    /// after the relaunch. A key added to the list that nothing reads fails
+    /// here.
+    @MainActor
+    func testEverySettingThatTravelsTakesEffect() throws {
+        let (mac, cleanMac) = suite()
+        defer { cleanMac() }
+        func shortcut(_ keyCode: UInt16, _ key: String) throws -> Data {
+            try JSONEncoder().encode(Shortcut(keyCode: keyCode, flags: [.control, .option], key: key))
+        }
+        // None of these is the value a new install starts with.
+        let settings: [String: Any] = [
+            "pack": "oreo", "appPacks": ["com.apple.Terminal": "cream"], "newSetEachDay": true,
+            "volume": 0.25, "toneX": 0.5, "toneY": -0.5, "pitchVariation": 20.0,
+            "spatialAudio": true, "followHeadMovement": true,
+            "toggleShortcut": try shortcut(0, "A"), "nextSetShortcut": try shortcut(1, "S"),
+            "volumeUpShortcut": try shortcut(2, "D"), "volumeDownShortcut": try shortcut(3, "F"),
+            "muteModifiers": true, "functionKeysAudible": false, "mouseClicks": true, "keyReleaseSounds": false,
+            "generatedKeySounds": false, "scrollSounds": true, "returnDing": true, "hapticFeedback": true,
+            "muteDuringCalls": true, "muteDuringMeetings": true, "muteWhileMedia": true,
+            "ignoredMediaApps": ["com.apple.Music"], "muteWhileGaming": true, "muteByPlace": true,
+            "playOnlyAtPlaces": true, "muteWhileSharing": true, "muteWhenLocked": true, "headphonesOnly": true,
+            "idleTimeoutMinutes": 15, "quietHours": true, "quietStart": 60, "quietEnd": 120,
+            "mutedApps": ["com.apple.Safari"], "playOnlyInListedApps": true, "showMenuBarIcon": false,
+            "dimIconWhenOff": false, "showKeystrokesInMenuBar": true, "showSpeedInMenuBar": true,
+            "dockIconStyle": "graphite", "iconClickAction": "toggleSounds", "notifySetChanges": true,
+            "checkForUpdates": false,
+        ]
+        XCTAssertEqual(Set(settings.keys), SettingsTransfer.keys, "a new key needs a value here and a check below")
+        settings.forEach { mac.set($0.value, forKey: $0.key) }
+
+        let (other, cleanOther) = suite()
+        defer { cleanOther() }
+        XCTAssertEqual(try SettingsTransfer.importSettings(SettingsTransfer.export(from: mac), into: other),
+                       settings.count)
+        let state = AppState(defaults: other)   // the relaunch after an import
+        state.setActiveOutput(uid: "speakers")  // as starting up does
+        XCTAssertEqual(state.selectedPackID, "oreo")
+        XCTAssertEqual(state.appPacks, ["com.apple.Terminal": "cream"])
+        XCTAssertTrue(state.newSetEachDay)
+        XCTAssertEqual(state.volume, 0.25)
+        XCTAssertEqual(state.toneX, 0.5)
+        XCTAssertEqual(state.toneY, -0.5)
+        XCTAssertEqual(state.pitchVariation, 20)
+        XCTAssertTrue(state.spatialAudio)
+        XCTAssertTrue(state.followHeadMovement)
+        XCTAssertEqual([state.toggleShortcut.keyCode, state.nextSetShortcut?.keyCode,
+                        state.volumeUpShortcut?.keyCode, state.volumeDownShortcut?.keyCode], [0, 1, 2, 3])
+        XCTAssertTrue(state.muteModifiers)
+        XCTAssertFalse(state.functionKeysAudible)
+        XCTAssertTrue(state.mouseClicks)
+        XCTAssertFalse(state.keyReleaseSounds)
+        XCTAssertFalse(state.generatedKeySounds)
+        XCTAssertTrue(state.scrollSounds)
+        XCTAssertTrue(state.returnDing)
+        XCTAssertTrue(state.hapticFeedback)
+        XCTAssertTrue(state.muteDuringCalls)
+        XCTAssertTrue(state.muteDuringMeetings)
+        XCTAssertTrue(state.muteWhileMedia)
+        XCTAssertEqual(state.ignoredMediaApps, ["com.apple.Music"])
+        XCTAssertTrue(state.muteWhileGaming)
+        XCTAssertTrue(state.muteByPlace)
+        XCTAssertTrue(state.playOnlyAtPlaces)
+        XCTAssertTrue(state.muteWhileSharing)
+        XCTAssertTrue(state.muteWhenLocked)
+        XCTAssertTrue(state.headphonesOnly)
+        XCTAssertEqual(state.idleTimeoutMinutes, 15)
+        XCTAssertTrue(state.quietHours)
+        XCTAssertEqual([state.quietStart, state.quietEnd], [60, 120])
+        XCTAssertEqual(state.mutedApps, ["com.apple.Safari"])
+        XCTAssertTrue(state.playOnlyInListedApps)
+        XCTAssertFalse(state.showMenuBarIcon)
+        XCTAssertFalse(state.dimIconWhenOff)
+        XCTAssertTrue(state.showKeystrokesInMenuBar)
+        XCTAssertTrue(state.showSpeedInMenuBar)
+        XCTAssertEqual(state.dockIconStyle, .graphite)
+        XCTAssertEqual(state.iconClickAction, .toggleSounds)
+        XCTAssertTrue(state.notifySetChanges)
+        XCTAssertFalse(Updater(defaults: other).checksAutomatically)
+    }
+
     /// A number that isn't one can't be any setting's value, and would crash
     /// where it's used at every launch from then on.
     func testNumbersThatArentNumbersAreSkipped() throws {
