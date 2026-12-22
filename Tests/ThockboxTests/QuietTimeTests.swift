@@ -71,6 +71,31 @@ final class QuietTimeTests: XCTestCase {
         XCTAssertEqual(AppState.quietMinute(tokyo, calendar: calendar), 75)
     }
 
+    /// The minute is worked out without the calendar, which is slower, and
+    /// must be the one the calendar gives: in zones a quarter or half an
+    /// hour off the others, before 1970, and to the last second of a minute.
+    func testTheQuietMinuteIsTheOneOnTheClockInEveryZone() throws {
+        for id in ["Asia/Kolkata", "Asia/Kathmandu", "Australia/Lord_Howe", "America/St_Johns", "Pacific/Chatham",
+                   "Europe/Madrid", "America/Santiago", "Pacific/Apia", "UTC"] {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try XCTUnwrap(TimeZone(identifier: id))
+            let zone = calendar.timeZone
+            // Every 37 minutes and a bit for two years from 2027, and for a
+            // while in 1965.
+            for start in [1_798_761_600.0, -157_766_400.0] {
+                for step in 0..<28_000 {
+                    let date = Date(timeIntervalSince1970: start + Double(step) * 2_239.9)
+                    // But for the hour shown twice (the test above).
+                    if zone.secondsFromGMT(for: date.addingTimeInterval(-3 * 3600)) > zone.secondsFromGMT(for: date) { continue }
+                    let minute = AppState.quietMinute(date, calendar: calendar)
+                    if minute != AppState.minuteOfDay(date, calendar: calendar) {
+                        return XCTFail("\(id) \(date): \(minute), not \(AppState.minuteOfDay(date, calendar: calendar))")
+                    }
+                }
+            }
+        }
+    }
+
     /// 02:30 doesn't exist on the day the clocks go forward: the picker
     /// shows when quiet hours start that day instead, 03:00.
     func testATimeTheClockSkipsShowsTheNextOneThatExists() throws {
