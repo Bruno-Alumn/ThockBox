@@ -290,6 +290,50 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(state.selectedPackID, "cream", "the set goes back")
     }
 
+    /// A Focus that turns sounds off holds a timed off that was running. The
+    /// timer used to turn sounds on in the middle of the Focus, and the
+    /// Focus ending then turned them off with nothing to bring them back.
+    func testAFocusThatTurnsSoundsOffHoldsATimedOff() {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600, now: now)
+        state.applyFocusFilter(soundsOn: false, packID: nil, now: now.addingTimeInterval(600))
+        state.resumeIfDue(now: now.addingTimeInterval(3600))
+        XCTAssertFalse(state.enabled, "the Focus still says off")
+        XCTAssertNil(AppState(defaults: defaults).offUntil, "also after a relaunch during the Focus")
+        state.applyFocusFilter(soundsOn: true, packID: nil, now: now.addingTimeInterval(7200))
+        XCTAssertTrue(state.enabled, "the hour was up when the Focus ended")
+        XCTAssertNil(state.offUntil)
+    }
+
+    /// When the Focus ends first, the timed off carries on to its own time,
+    /// also when ThockBox was relaunched during the Focus.
+    func testATimedOffCarriesOnAfterAShorterFocus() {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600, now: now)
+        state.applyFocusFilter(soundsOn: false, packID: nil, now: now.addingTimeInterval(600))
+        let relaunched = AppState(defaults: defaults)
+        relaunched.applyFocusFilter(soundsOn: true, packID: nil, now: now.addingTimeInterval(1200))
+        XCTAssertFalse(relaunched.enabled)
+        XCTAssertEqual(relaunched.offUntil?.timeIntervalSince(now) ?? 0, 3600, accuracy: 0.001)
+        relaunched.resumeIfDue(now: now.addingTimeInterval(3601))
+        XCTAssertTrue(relaunched.enabled)
+    }
+
+    /// Sounds turned off by hand during a Focus that only picks a set stay
+    /// off after a second Focus that turns them off: what's put back is
+    /// on/off from when a Focus first turned sounds off.
+    func testOnOffIsRememberedFromWhenAFocusFirstTurnsSoundsOff() {
+        let state = AppState(defaults: defaults)
+        state.applyFocusFilter(soundsOn: true, packID: "holy-panda")
+        state.enabled = false
+        state.applyFocusFilter(soundsOn: false, packID: nil)   // switching Focus
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertFalse(state.enabled, "off by hand before the second Focus")
+        XCTAssertEqual(state.selectedPackID, "cream")
+    }
+
     /// Like Klack, the icon dims while sounds are off unless that's turned off.
     func testIconDimsWhenOffByDefault() {
         XCTAssertTrue(AppState(defaults: defaults).dimIconWhenOff)

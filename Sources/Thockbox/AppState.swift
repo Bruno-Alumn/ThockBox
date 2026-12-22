@@ -36,6 +36,9 @@ final class AppState: ObservableObject {
         var packID: String
         /// Whether a Focus turned sounds off; only then are they turned back.
         var turnedOff = false
+        /// When a timed off that was running would have ended. The Focus
+        /// holds it: see applyFocusFilter.
+        var offUntil: Date?
     }
 
     private var beforeFocus: FocusBefore? {
@@ -50,27 +53,55 @@ final class AppState: ObservableObject {
     /// Applies a Focus filter. Default values (sounds on, no set) mean the
     /// Focus ended: put back what was there before it started. A Focus that
     /// only picks a set leaves on/off alone, so it doesn't cancel a timed
-    /// off or undo turning sounds off by hand.
-    func applyFocusFilter(soundsOn: Bool, packID: String?) {
+    /// off or undo turning sounds off by hand. One that turns sounds off
+    /// holds a timed off until it ends: left running, its timer turned
+    /// sounds on in the middle of the Focus, and the Focus ending then
+    /// turned them off for good.
+    /// `now` is a parameter so tests can let time pass.
+    func applyFocusFilter(soundsOn: Bool, packID: String?, now: Date = Date()) {
         guard !soundsOn || packID != nil else {
             if let before = beforeFocus {
                 beforeFocus = nil
                 selectPackFromElsewhere(before.packID, preview: false)
-                if before.turnedOff { enabled = before.enabled }
+                if before.turnedOff { restoreOnOff(before, now: now) }
             }
             return
         }
         var before = beforeFocus ?? FocusBefore(enabled: enabled, packID: selectedPackID)
         if let packID { selectPackFromElsewhere(packID, preview: false) }
         if !soundsOn {
+            if !before.turnedOff {
+                // On/off as it is now, not as it was when an earlier Focus
+                // that only picked a set began: it may have changed since.
+                before.enabled = enabled
+                before.offUntil = offUntil
+            }
             before.turnedOff = true
             enabled = false
+            setOffUntil(nil)
         } else if before.turnedOff {
             // Switched from a Focus that turned sounds off to one that doesn't.
             before.turnedOff = false
-            enabled = before.enabled
+            restoreOnOff(before, now: now)
+            before.enabled = enabled
+            before.offUntil = nil
         }
         beforeFocus = before
+    }
+
+    /// On or off as it was before a Focus turned sounds off. A timed off
+    /// from before it carries on if there's time left, and is over if not.
+    private func restoreOnOff(_ before: FocusBefore, now: Date) {
+        guard !before.enabled, let until = before.offUntil else {
+            enabled = before.enabled
+            return
+        }
+        if until > now {
+            enabled = false
+            setOffUntil(until)
+        } else {
+            enabled = true
+        }
     }
 
     /// Turns sounds off and back on by themselves after `duration`, even
