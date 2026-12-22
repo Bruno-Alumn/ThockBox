@@ -21,6 +21,24 @@ final class KeystrokeStatsTests: XCTestCase {
         return c.date!
     }
 
+    /// The date can go back: flying west over midnight, or the clock set
+    /// back. The day gone back to carries on from its count; it used to
+    /// start again at zero, and the next midnight then replaced what had
+    /// been counted with only what was typed since.
+    func testGoingBackADayKeepsThatDaysCount() {
+        var stats = KeystrokeStats(defaults: defaults, now: day("2026-11-21"))
+        for _ in 0..<6 { stats.record(now: day("2026-11-21")) }
+        for _ in 0..<2 { stats.record(now: day("2026-11-22", hour: 1)) }
+        stats.record(now: day("2026-11-21", hour: 20))
+        XCTAssertEqual(stats.today, 7, "the 21st again, where it left off")
+        stats.flush()
+        XCTAssertEqual(KeystrokeStats(defaults: defaults, now: day("2026-11-21", hour: 21)).today, 7, "saved")
+        stats.record(now: day("2026-11-22", hour: 9))
+        XCTAssertEqual(stats.today, 3, "and the 22nd where it left off")
+        XCTAssertEqual(stats.csv(), "date,keystrokes\n2026-11-21,7\n2026-11-22,3\n")
+        XCTAssertEqual(stats.total, 10)
+    }
+
     func testCSVListsDaysOldestFirstWithToday() {
         var stats = KeystrokeStats(defaults: defaults, now: day("2026-11-01"))
         for _ in 0..<3 { stats.record(now: day("2026-11-01")) }
@@ -112,6 +130,25 @@ final class KeystrokeStatsTests: XCTestCase {
         stats.record(now: day("2026-11-02", hour: 9))
         XCTAssertEqual(stats.todayByHour[9], 1, "a new day starts over")
         XCTAssertEqual(stats.todayByHour.reduce(0, +), 1)
+    }
+
+    /// The day and hour are looked up on the first press of an hour and
+    /// reused for the rest of it; the next hour and midnight still start
+    /// on their first press.
+    func testPressesEitherSideOfTheHourCountInTheirOwnHour() {
+        let late = day("2026-11-03", hour: 22)
+        var stats = KeystrokeStats(defaults: defaults, now: late)
+        stats.record(now: late)
+        stats.record(now: late.addingTimeInterval(3599))
+        stats.record(now: late.addingTimeInterval(3600))
+        XCTAssertEqual(stats.todayByHour[22], 2)
+        XCTAssertEqual(stats.todayByHour[23], 1)
+        stats.record(now: late.addingTimeInterval(7199))
+        stats.record(now: late.addingTimeInterval(7200))   // midnight
+        XCTAssertEqual(stats.today, 1, "a new day")
+        XCTAssertEqual(stats.todayByHour[0], 1)
+        XCTAssertEqual(stats.todayByHour[23], 0)
+        XCTAssertEqual(stats.total, 5)
     }
 
     func testCountsTodayAndTotal() {

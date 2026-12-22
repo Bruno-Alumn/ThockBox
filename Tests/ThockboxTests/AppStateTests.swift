@@ -208,6 +208,7 @@ final class AppStateTests: XCTestCase {
     func testTurnOffForAnHour() {
         let now = Date()
         let state = AppState(defaults: defaults)
+        state.setAccessibilityTrusted(true)
         state.turnOff(for: 3600, now: now)
         XCTAssertFalse(state.enabled)
         XCTAssertEqual(state.offUntil, now.addingTimeInterval(3600))
@@ -332,6 +333,25 @@ final class AppStateTests: XCTestCase {
         state.handle(.keyDown(keycode: 0, isRepeat: true, flags: []))
         XCTAssertEqual(counted(state), 0)
     }
+
+    /// Key presses read copies of the settings; a setting changed between
+    /// two keys still applies to the second.
+    func testASettingChangedBetweenKeysAppliesToTheNextKey() {
+        let state = AppState(defaults: defaults)
+        keyDown(state, 56)          // shift
+        keyDown(state, 122)         // F1
+        XCTAssertEqual(counted(state), 2)
+        state.muteModifiers = true
+        keyDown(state, 56)
+        state.functionKeysAudible = false
+        keyDown(state, 122)
+        XCTAssertEqual(counted(state), 2, "neither is heard now")
+        state.muteModifiers = false
+        keyDown(state, 56)
+        state.functionKeysAudible = true
+        keyDown(state, 122)
+        XCTAssertEqual(counted(state), 4)
+    }
 }
 
 final class AutoMuteTests: XCTestCase {
@@ -390,6 +410,7 @@ final class AutoMuteTests: XCTestCase {
         state.setMicrophoneInUse(true)
         XCTAssertFalse(state.isAutomaticallyMuted, "mute-during-calls is off")
 
+        state.watchesAudioActivity = false
         state.muteDuringCalls = true
         state.setMicrophoneInUse(true)
         XCTAssertTrue(state.isAutomaticallyMuted)
@@ -403,6 +424,7 @@ final class AutoMuteTests: XCTestCase {
     /// then only follows the others.
     func testIgnoredMediaAppsDontMute() {
         let state = AppState(defaults: defaults)
+        state.watchesAudioActivity = false
         state.muteWhileMedia = true
         state.setPlayingApps(["com.example.callapp"])
         XCTAssertEqual(state.automaticMute, .media("com.example.callapp"), "named (by bundle ID when not installed)")
@@ -421,6 +443,7 @@ final class AutoMuteTests: XCTestCase {
         state.setMediaPlaying(true)
         XCTAssertFalse(state.isAutomaticallyMuted, "mute-while-media is off")
 
+        state.watchesAudioActivity = false
         state.muteWhileMedia = true
         state.setMediaPlaying(true)
         XCTAssertEqual(state.automaticMute, .media("com.example.player"))
@@ -583,6 +606,52 @@ final class AutoMuteTests: XCTestCase {
         XCTAssertEqual(state.frontApp, FrontApp(id: "com.example.game", name: "Game"))
     }
 
+    /// The menu's slider has played its sample by the time it saves, on
+    /// closing: saving plays no second one. Any other change still does.
+    func testSavingAHeardVolumePlaysNoSample() {
+        let state = AppState(defaults: defaults)
+        state.saveVolume(0.3)
+        XCTAssertEqual(state.volume, 0.3)
+        XCTAssertFalse(state.volumePreviewIsDue)
+        XCTAssertEqual(AppState(defaults: defaults).volume, 0.3, "saved")
+        state.volume = 0.6
+        XCTAssertTrue(state.volumePreviewIsDue)
+    }
+
+    /// Anything can be in the defaults: a settings file edited by hand, or
+    /// `defaults write`. Values that aren't numbers, or are absurd, fall
+    /// back or are kept in range. They used to crash at launch, at the first
+    /// key press, or when Settings opened, and did so every time after.
+    func testSavedNumbersThatMakeNoSenseAreSetRight() {
+        for key in ["volume", "toneX", "toneY", "pitchVariation"] { defaults.set(Float.nan, forKey: key) }
+        defaults.set(["speakers": Float.nan, "headphones": Float(7)], forKey: "volumeByDevice")
+        defaults.set(Int.max, forKey: "idleTimeoutMinutes")
+        defaults.set(-5, forKey: "quietStart")
+        defaults.set(99_999, forKey: "quietEnd")
+        let state = AppState(defaults: defaults)
+        XCTAssertEqual(state.volume, 0.55)
+        XCTAssertEqual(state.toneX, 0)
+        XCTAssertEqual(state.toneY, 0)
+        XCTAssertEqual(state.pitchVariation, 60)
+        XCTAssertEqual(state.quietStart, 0)
+        XCTAssertEqual(state.quietEnd, 24 * 60 - 1)
+        state.setActiveOutput(uid: "speakers")
+        XCTAssertEqual(state.volume, 0.55, "no volume that isn't a number for this device")
+        state.setActiveOutput(uid: "headphones")
+        XCTAssertEqual(state.volume, 1)
+        // What crashed: the idle check, a key press, and a slider's spoken value.
+        state.updateAutomaticMute()
+        XCTAssertNil(state.automaticMute)
+        state.handle(.keyDown(keycode: 0, isRepeat: false, flags: []))
+        XCTAssertEqual(SpokenValue.direction(state.toneX, up: "brighter", down: "darker"), "Neutral")
+
+        defaults.set(Float.infinity, forKey: "volume")
+        defaults.set(-Float.infinity, forKey: "pitchVariation")
+        let other = AppState(defaults: defaults)
+        XCTAssertEqual(other.volume, 1)
+        XCTAssertEqual(other.pitchVariation, 0)
+    }
+
     func testEachOutputDeviceKeepsItsOwnVolume() {
         let state = AppState(defaults: defaults)
         state.setActiveOutput(uid: "speakers")
@@ -603,6 +672,7 @@ final class AutoMuteTests: XCTestCase {
     func testAutomaticMuteReportsWhy() {
         let state = AppState(defaults: defaults)
         state.muteWhenLocked = true
+        state.watchesAudioActivity = false
         state.muteDuringCalls = true
         state.setScreenLocked(true)
         XCTAssertEqual(state.automaticMute, .screenLocked)
@@ -619,6 +689,7 @@ final class AutoMuteTests: XCTestCase {
     func testMutesWhileTheScreenIsShared() {
         let defaults = UserDefaults(suiteName: "AutoMute.sharing.\(UUID().uuidString)")!
         let state = AppState(defaults: defaults)
+        state.setAccessibilityTrusted(true)
         state.isScreenCaptured = { false }
         state.setScreenShared(true)
         XCTAssertNil(state.automaticMute, "setting off")

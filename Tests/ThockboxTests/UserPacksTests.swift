@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Thockbox
 
@@ -140,6 +141,53 @@ final class UserPacksTests: XCTestCase {
         }
         XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
         XCTAssertNoThrow(try attempt(["a.mp3"]))
+    }
+
+    /// Eleven seconds of a quiet tone: far longer than any key.
+    private func longRecording(at url: URL) throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1)!
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 88_000))
+        buffer.frameLength = 88_000
+        for i in 0..<88_000 { buffer.floatChannelData![0][i] = i % 16 < 8 ? 0.1 : -0.1 }
+        try AVAudioFile(forWriting: url, settings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 8_000, AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
+        ], commonFormat: .pcmFormatFloat32, interleaved: false).write(from: buffer)
+    }
+
+    /// A folder often holds more than key sounds: the hidden "._" copies a
+    /// USB stick keeps beside each file, an empty or damaged recording, the
+    /// whole take the keys were cut from. Only what can play as a key is
+    /// taken; the others used to become keys that stayed silent.
+    func testOnlyWhatCanPlayAsAKeyIsTaken() throws {
+        let folder = try recordings("Stick", ["key.mp3": "press/GENERIC_R1.mp3", "space.mp3": "press/SPACE.mp3"])
+        try Data("Mac OS X        ".utf8).write(to: folder.appendingPathComponent("._key.mp3"))
+        try Data().write(to: folder.appendingPathComponent("empty.wav"))
+        try Data("not audio".utf8).write(to: folder.appendingPathComponent("damaged.wav"))
+        try longRecording(at: folder.appendingPathComponent("whole take.wav"))
+        let id = try UserPacks.importPack(from: [folder], into: library)
+        let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        XCTAssertEqual(added.manifest.keys["default"]?.down, ["key.mp3"])
+        XCTAssertEqual(added.manifest.keys["space"]?.down, ["space.mp3"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: added.url.path).sorted(),
+                       ["key.mp3", "pack.json", "space.mp3"], "and nothing else is copied")
+    }
+
+    /// With nothing usable, the import says why rather than adding a set
+    /// that plays nothing.
+    func testNothingPlayableIsRejectedWithTheReason() throws {
+        let take = work.appendingPathComponent("typing.wav")
+        try longRecording(at: take)
+        XCTAssertThrowsError(try UserPacks.importPack(from: [take], into: library)) { error in
+            XCTAssertEqual(error.localizedDescription,
+                           "typing.wav is longer than 10 seconds. Add recordings of single key presses.")
+        }
+        let damaged = work.appendingPathComponent("damaged.wav")
+        try Data("not audio".utf8).write(to: damaged)
+        XCTAssertThrowsError(try UserPacks.importPack(from: [damaged], into: library)) { error in
+            XCTAssertTrue(error.localizedDescription.hasPrefix("These files couldn't be read as audio."))
+        }
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
     }
 
     /// Files with the same name from different folders all come along.

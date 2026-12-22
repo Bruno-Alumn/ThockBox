@@ -158,19 +158,51 @@ struct UpdateStatusView: View {
     }
 }
 
+/// The names and icons of apps in a list, by bundle ID, kept for a short
+/// while. A list's rows are made again whenever any setting changes, which
+/// is every tick of a slider drag on the same page, and finding an app's
+/// name and icon takes ~0.15 ms: Launch Services, its Info.plist, its icon.
+final class AppLookup {
+    struct App {
+        let name: String
+        let icon: NSImage
+    }
+
+    /// Long enough for a drag; short enough that an app installed, renamed
+    /// or removed meanwhile soon shows as it is.
+    static let keptFor: TimeInterval = 30
+
+    private var found: [String: (app: App, at: TimeInterval)] = [:]
+    /// How many apps were actually looked up, for tests.
+    private(set) var lookups = 0
+
+    /// An app that isn't installed shows its bundle ID and a plain app icon.
+    func app(_ bundleID: String, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> App {
+        if let hit = found[bundleID], now - hit.at < Self.keptFor { return hit.app }
+        lookups += 1
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        let app = App(name: url.map(MutedAppsList.appName) ?? bundleID,
+                      icon: url.map { NSWorkspace.shared.icon(forFile: $0.path) }
+                          ?? NSWorkspace.shared.icon(for: .applicationBundle))
+        found[bundleID] = (app, now)
+        return app
+    }
+}
+
 /// The apps ThockBox stays quiet in: a standard list with + and − below.
 struct MutedAppsList: View {
     @ObservedObject var state: AppState
     @State private var selection: Set<String> = []
+    @State private var lookup = AppLookup()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             List(state.mutedApps, id: \.self, selection: $selection) { id in
-                let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+                let app = lookup.app(id)
                 Label {
-                    Text(url.map(Self.appName) ?? id)
+                    Text(app.name)
                 } icon: {
-                    Image(nsImage: url.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSWorkspace.shared.icon(for: .applicationBundle))
+                    Image(nsImage: app.icon)
                         .resizable()
                         .frame(width: 16, height: 16)
                 }

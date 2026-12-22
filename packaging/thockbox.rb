@@ -26,10 +26,6 @@ cask "thockbox" do
   ]
 
   caveats <<~EOS
-    ThockBox isn't notarized by Apple. The first time you open it, macOS
-    asks whether to open it: choose Open, or allow it in System Settings →
-    Privacy & Security → Open Anyway.
-
     ThockBox needs Accessibility access to hear key presses. It asks on
     first launch.
   EOS

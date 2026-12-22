@@ -101,6 +101,6 @@ final class MenuVolumeItem: NSObject {
         isFresh = false
         guard let value = unsaved else { return }
         unsaved = nil
-        state?.volume = value
+        state?.saveVolume(value)
     }
 }

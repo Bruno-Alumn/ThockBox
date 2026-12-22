@@ -17,6 +17,10 @@ struct KeystrokeStats {
     /// Finished days, "yyyy-MM-dd" → count. Kept for 30 days.
     private var history: [String: Int]
     private let defaults: UserDefaults
+    /// The hour of the last key press, and its place in `todayByHour`.
+    /// Presses within it are on the same day and in the same hour, so they
+    /// skip the date formatting and calendar lookup, which took ~1.4 µs a key.
+    private var knownHour: (span: Range<Date>, index: Int)?
 
     init(defaults: UserDefaults, now: Date = Date()) {
         self.defaults = defaults
@@ -30,33 +34,42 @@ struct KeystrokeStats {
         rollOver(now: now)
     }
 
-    /// Zero "today" once the date has moved past the saved stamp, so a count
-    /// from yesterday isn't shown as today's.
+    /// Starts the day's count once the date is no longer the saved stamp's,
+    /// so a count from yesterday isn't shown as today's.
     mutating func rollOver(now: Date = Date()) {
+        // Also called when the clock or time zone changes: look the hour up again.
+        knownHour = nil
         let day = Self.dayStamp(now)
         guard day != stamp else { return }
+        var historyChanged = false
         if !stamp.isEmpty, today > 0 {
             history[stamp] = today
             let cutoff = Self.dayStamp(now.addingTimeInterval(-30 * 86_400))
             history = history.filter { $0.key >= cutoff }
-            defaults.set(history, forKey: "statsHistory")
+            historyChanged = true
         }
         stamp = day
-        today = 0
+        // A new day starts at zero. But the date can also go back to a day
+        // that was counted already (flying west, the clock set back): carry
+        // on from its count, which the next midnight would otherwise replace
+        // with only what was typed since.
+        let before = history.removeValue(forKey: day)
+        today = before ?? 0
+        if historyChanged || before != nil { defaults.set(history, forKey: "statsHistory") }
         typingSeconds = 0
         lastPress = nil
         todayByHour = Array(repeating: 0, count: 24)
         defaults.set(0.0, forKey: "statsTypingSeconds")
         defaults.removeObject(forKey: "statsTodayByHour")
         defaults.set(day, forKey: "statsTodayStamp")
-        defaults.set(0, forKey: "statsToday")
+        defaults.set(today, forKey: "statsToday")
     }
 
     mutating func record(now: Date = Date()) {
-        rollOver(now: now)
+        let hour = hourIndex(at: now)
         today += 1
         total += 1
-        todayByHour[Calendar.current.component(.hour, from: now)] += 1
+        todayByHour[hour] += 1
         if let lastPress {
             let gap = now.timeIntervalSince(lastPress)
             if gap > 0, gap <= Self.pauseSeconds { typingSeconds += gap }
@@ -67,6 +80,17 @@ struct KeystrokeStats {
         if today % Self.saveEvery == 0 {
             flush()
         }
+    }
+
+    /// The hour of the day at `now`, after rolling over to a new day if it
+    /// has started. Only the first press in each hour looks either up.
+    private mutating func hourIndex(at now: Date) -> Int {
+        if let knownHour, knownHour.span.contains(now) { return knownHour.index }
+        rollOver(now: now)
+        let calendar = Calendar.current
+        let index = calendar.component(.hour, from: now)
+        knownHour = calendar.dateInterval(of: .hour, for: now).map { ($0.start..<$0.end, index) }
+        return index
     }
 
     /// Today's typing speed at five keystrokes a word, once there's been

@@ -74,6 +74,39 @@ final class SettingsTransferTests: XCTestCase {
         XCTAssertNil(stored(defaults, "volumeDownShortcut"), "the same keys twice: only the first is kept")
     }
 
+    /// A number that isn't one can't be any setting's value, and would crash
+    /// where it's used at every launch from then on.
+    func testNumbersThatArentNumbersAreSkipped() throws {
+        let (defaults, clean) = suite()
+        defer { clean() }
+        let file = try PropertyListSerialization.data(fromPropertyList: [
+            "ThockBoxSettings": 1, "pitchVariation": Double.nan, "toneX": Double.infinity,
+            "toneY": 0.25, "muteModifiers": true,
+        ], format: .xml, options: 0)
+        XCTAssertEqual(try SettingsTransfer.importSettings(file, into: defaults), 2)
+        XCTAssertNil(stored(defaults, "pitchVariation"))
+        XCTAssertNil(stored(defaults, "toneX"))
+        XCTAssertEqual(defaults.double(forKey: "toneY"), 0.25)
+        XCTAssertTrue(defaults.bool(forKey: "muteModifiers"))
+    }
+
+    /// The imported volume is the one that plays. Each output device keeps
+    /// its own, and the current device's used to be put back over it at the
+    /// next launch.
+    func testAnImportedVolumeApplies() throws {
+        let (defaults, clean) = suite()
+        defer { clean() }
+        var state = AppState(defaults: defaults)
+        state.setActiveOutput(uid: "speakers")
+        state.volume = 0.4
+        let file = try PropertyListSerialization.data(fromPropertyList: ["ThockBoxSettings": 1, "volume": 0.8],
+                                                      format: .xml, options: 0)
+        try SettingsTransfer.importSettings(file, into: defaults)
+        state = AppState(defaults: defaults)   // the relaunch after an import
+        state.setActiveOutput(uid: "speakers")
+        XCTAssertEqual(state.volume, 0.8)
+    }
+
     func testImportingASetEachDayKeepsTheImportedSet() throws {
         let (defaults, clean) = suite()
         defer { clean() }

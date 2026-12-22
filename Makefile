@@ -95,8 +95,12 @@ dmg: bundle
 # Publish the disk image as GitHub release v<version>. GitHub adds the
 # source archives itself. The app's updater installs from the newest
 # release's ThockBox-<version>.dmg.
-release: dmg cask
-	@if [ "$(CODESIGN_ID)" = "-" ]; then echo "refusing to release an ad-hoc build; the Developer ID isn't in this Mac's keychain (docs/RELEASING.md)"; exit 1; fi
+# The check runs before anything is built or changed (scripts/release_check.sh
+# says what it wants); the rest are steps rather than prerequisites so that
+# holds under `make -j` too.
+release:
+	scripts/release_check.sh $(VERSION) "$(CODESIGN_ID)" "$(DEVELOPER_ID)"
+	$(MAKE) cask
 	scripts/release_notes.sh $(VERSION) > dist/notes.md
 	gh release create v$(VERSION) $(DMG) --title "ThockBox $(VERSION)" --notes-file dist/notes.md
 	@echo "Now copy packaging/thockbox.rb to Casks/thockbox.rb in Bruno-Alumn/homebrew-thockbox."

@@ -170,8 +170,14 @@ enum MechvibesPack {
     static func slice(_ source: AVAudioPCMBuffer, _ span: ClosedRange<Double>?) -> AVAudioPCMBuffer? {
         let rate = source.format.sampleRate
         let total = Int(source.frameLength)
-        let start = span.map { min(total, Int($0.lowerBound / 1000 * rate)) } ?? 0
-        let end = span.map { min(total, Int($0.upperBound / 1000 * rate)) } ?? total
+        // A config.json can say anything: a time before the start, past the
+        // end, or too large to be a frame number at all. Each is kept within
+        // the recording; they used to read outside it or crash the import.
+        func frame(_ milliseconds: Double) -> Int {
+            Int(min(max(milliseconds / 1000 * rate, 0), Double(total)))
+        }
+        let start = span.map { frame($0.lowerBound) } ?? 0
+        let end = span.map { frame($0.upperBound) } ?? total
         let frames = end - start
         guard frames >= Int(rate * 0.005),
               let out = AVAudioPCMBuffer(pcmFormat: source.format, frameCapacity: AVAudioFrameCount(frames)),

@@ -119,7 +119,7 @@ final class AppState: ObservableObject {
                 volumeByDevice[device] = volume
                 defaults.set(volumeByDevice, forKey: "volumeByDevice")
             }
-            if !restoringVolume { scheduleVolumePreview() }
+            if !quietVolumeChange { scheduleVolumePreview() }
         }
     }
     @Published var selectedPackID: String {
@@ -200,9 +200,6 @@ final class AppState: ObservableObject {
     @Published var hapticFeedback: Bool {
         didSet { defaults.set(hapticFeedback, forKey: "hapticFeedback") }
     }
-    /// Hidden, ThockBox keeps running; opening it again from Finder or
-    /// Spotlight shows the settings window. macOS also turns this off when
-    /// the icon is ⌘-dragged out of the menu bar.
     /// Keys placed around you in 3D, on headphones only.
     @Published var spatialAudio: Bool {
         didSet {
@@ -218,6 +215,9 @@ final class AppState: ObservableObject {
             updateSpatial()
         }
     }
+    /// Hidden, ThockBox keeps running; opening it again from Finder or
+    /// Spotlight shows the settings window. macOS also turns this off when
+    /// the icon is ⌘-dragged out of the menu bar.
     @Published var showMenuBarIcon: Bool {
         didSet { defaults.set(showMenuBarIcon, forKey: "showMenuBarIcon") }
     }
@@ -471,7 +471,9 @@ final class AppState: ObservableObject {
 
     /// The offered timeout closest to `minutes`, for values from scripts.
     static func nearestIdleTimeout(_ minutes: Int) -> Int {
-        idleTimeoutChoices.min { abs($0 - minutes) < abs($1 - minutes) } ?? 0
+        // Within a day first: the distance to a number near Int.min overflows.
+        let minutes = min(max(minutes, 0), 24 * 60)
+        return idleTimeoutChoices.min { abs($0 - minutes) < abs($1 - minutes) } ?? 0
     }
 
     /// Quiet every day between two times, in minutes after midnight; the
@@ -612,11 +614,15 @@ final class AppState: ObservableObject {
     var watchesPlaces = true
     /// Tests turn this off: reading calendars asks the user for access.
     var readsCalendars = true
+    /// Tests turn this off and say themselves when another app records or
+    /// plays; a call or music on the Mac running them would count otherwise.
+    var watchesAudioActivity = true
     /// Each output device keeps its own volume, as macOS does for system
     /// volume: headphones usually want less than speakers.
     private var volumeByDevice: [String: Float]
     private(set) var activeOutputUID: String?
-    private var restoringVolume = false
+    /// Set around a volume change that shouldn't play a sample.
+    private var quietVolumeChange = false
     private var outputListeners: [SystemAudioListener] = []
     private var dataSourceListener: SystemAudioListener?
     /// The active output plays out loud (see AudioDevices.isSpeaker).
@@ -624,6 +630,14 @@ final class AppState: ObservableObject {
     /// The app in front, not counting ThockBox itself: opening the menu bar
     /// panel or settings window leaves it pointing at the app you came from.
     @Published private(set) var frontApp: FrontApp?
+
+    /// A saved number, kept within what its control allows. The defaults can
+    /// hold anything (a settings file edited by hand, `defaults write`), and
+    /// a value that isn't a number passes every comparison, then crashes
+    /// where it's used: at the next key press, or when Settings opens.
+    private static func saved(_ value: Float, within range: ClosedRange<Float>, or fallback: Float) -> Float {
+        value.isNaN ? fallback : min(max(value, range.lowerBound), range.upperBound)
+    }
 
     /// The app uses `shared` (standard defaults); tests pass their own store.
     init(defaults: UserDefaults = .standard) {
@@ -643,13 +657,13 @@ final class AppState: ObservableObject {
             "idleTimeoutMinutes": 0, "notifySetChanges": false,
         ])
         enabled = defaults.bool(forKey: "enabled")
-        volume = min(max(defaults.float(forKey: "volume"), 0), 1)
+        volume = Self.saved(defaults.float(forKey: "volume"), within: 0...1, or: 0.55)
         selectedPackID = defaults.string(forKey: "pack") ?? "cream"
         appPacks = defaults.dictionary(forKey: "appPacks") as? [String: String] ?? [:]
         notifySetChanges = defaults.bool(forKey: "notifySetChanges")
-        toneX = min(max(defaults.float(forKey: "toneX"), -1), 1)
-        toneY = min(max(defaults.float(forKey: "toneY"), -1), 1)
-        pitchVariation = min(max(defaults.float(forKey: "pitchVariation"), 0), 150)
+        toneX = Self.saved(defaults.float(forKey: "toneX"), within: -1...1, or: 0)
+        toneY = Self.saved(defaults.float(forKey: "toneY"), within: -1...1, or: 0)
+        pitchVariation = Self.saved(defaults.float(forKey: "pitchVariation"), within: 0...150, or: 60)
         muteModifiers = defaults.bool(forKey: "muteModifiers")
         functionKeysAudible = defaults.bool(forKey: "functionKeysAudible")
         returnDing = defaults.bool(forKey: "returnDing")
@@ -689,10 +703,11 @@ final class AppState: ObservableObject {
             .flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .standard
         idleTimeoutMinutes = max(0, defaults.integer(forKey: "idleTimeoutMinutes"))
         quietHours = defaults.bool(forKey: "quietHours")
-        quietStart = defaults.object(forKey: "quietStart") as? Int ?? 22 * 60
-        quietEnd = defaults.object(forKey: "quietEnd") as? Int ?? 8 * 60
+        quietStart = min(max(defaults.object(forKey: "quietStart") as? Int ?? 22 * 60, 0), 24 * 60 - 1)
+        quietEnd = min(max(defaults.object(forKey: "quietEnd") as? Int ?? 8 * 60, 0), 24 * 60 - 1)
         outputDeviceUID = defaults.string(forKey: "outputDeviceUID")
-        volumeByDevice = defaults.dictionary(forKey: "volumeByDevice") as? [String: Float] ?? [:]
+        volumeByDevice = (defaults.dictionary(forKey: "volumeByDevice") as? [String: Float] ?? [:])
+            .filter { !$0.value.isNaN }.mapValues { min(max($0, 0), 1) }
         stats = StatsStore(defaults: defaults)
         // A timed off still running from before a relaunch: keep its timer,
         // or turn sounds back on if it ran out while ThockBox was closed.
@@ -700,6 +715,7 @@ final class AppState: ObservableObject {
             setOffUntil(until)
             resumeIfDue()
         }
+        keysWatch = objectWillChange.sink { [weak self] _ in self?.keysAreStale = true }
     }
 
     // MARK: - Lifecycle
@@ -773,10 +789,12 @@ final class AppState: ObservableObject {
             self?.stats.rollOver()
             self?.rotateSetIfNewDay()
         }
-        // Quiet hours are wall-clock times: follow time zone and clock changes.
+        // Quiet hours and the day's counts go by the wall clock: follow time
+        // zone and clock changes.
         for name in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.updateQuietTimer()
+                self?.stats.rollOver()
             }
         }
         for (name, active) in [(NSApplication.didBecomeActiveNotification, true),
@@ -838,11 +856,17 @@ final class AppState: ObservableObject {
         accessibilityTimer = timer
     }
 
-    private func checkAccessibility() {
-        let trusted = Permissions.isTrusted
+    /// Called with what macOS says (and by tests: the status reads "Needs
+    /// Accessibility access" first, and whatever runs them may not have it).
+    func setAccessibilityTrusted(_ trusted: Bool) {
         // Only assign on a change: every @Published write re-renders the
         // menu bar label and menu (~5 ms), even for an unchanged value.
         if accessibilityTrusted != trusted { accessibilityTrusted = trusted }
+    }
+
+    private func checkAccessibility() {
+        let trusted = Permissions.isTrusted
+        setAccessibilityTrusted(trusted)
         guard trusted != wasTrusted else { return }
         wasTrusted = trusted
         if trusted {
@@ -974,6 +998,8 @@ final class AppState: ObservableObject {
     // MARK: - Preference previews (audible feedback for settings changes)
 
     private var volumePreview: DispatchWorkItem?
+    /// Whether a sample is about to play for a new volume (for tests).
+    var volumePreviewIsDue: Bool { volumePreview != nil }
 
     /// The app icon in ThockBox's windows plays like a space bar.
     func pressAppIcon(down: Bool) {
@@ -992,7 +1018,10 @@ final class AppState: ObservableObject {
     /// Debounced so slider drags produce one preview, not a machine-gun burst.
     private func scheduleVolumePreview() {
         volumePreview?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.playSwitchPreview() }
+        let work = DispatchWorkItem { [weak self] in
+            self?.volumePreview = nil
+            self?.playSwitchPreview()
+        }
         volumePreview = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
     }
@@ -1011,19 +1040,50 @@ final class AppState: ObservableObject {
 
     private var loggedFirstEvent = false
 
+    /// Plain copies of what every key press reads. Reading a @Published
+    /// value takes ~0.4 µs, and a press with its release read ten of them:
+    /// more than the rest of `handle` apart from playing the sound.
+    private struct KeySettings {
+        var enabled = true
+        var muteModifiers = false
+        var functionKeysAudible = true
+        var returnDing = false
+        var keyReleaseSounds = true
+        var hapticFeedback = false
+        var mouseClicks = false
+        var scrollSounds = false
+        /// An app holds secure input, as far as the menu shows.
+        var secureInput = false
+    }
+    private var keys = KeySettings()
+    /// Set whenever anything published is about to change, so no setting
+    /// has to remember its copy; the next event copies them all again.
+    private var keysAreStale = true
+    private var keysWatch: AnyCancellable?
+
+    private func copyKeySettings() {
+        keysAreStale = false
+        keys = KeySettings(enabled: enabled, muteModifiers: muteModifiers,
+                           functionKeysAudible: functionKeysAudible, returnDing: returnDing,
+                           keyReleaseSounds: keyReleaseSounds, hapticFeedback: hapticFeedback,
+                           mouseClicks: mouseClicks, scrollSounds: scrollSounds,
+                           secureInput: secureInputApp != nil)
+    }
+
     /// Internal (not private) so the benchmark can feed it events.
     func handle(_ event: KeyListener.Event) {
         if !loggedFirstEvent {
             loggedFirstEvent = true
             klog.notice("first input event received — monitors are live")
         }
+        if keysAreStale { copyKeySettings() }
         switch event {
         case let .keyDown(keycode, isRepeat, flags):
             idleMode.recordActivity()
             if isAutomaticallyMuted { updateAutomaticMute() }
             // A key arriving means secure input (a password field) is over:
             // don't leave "Paused by Safari" and the off icon up.
-            if secureInputApp != nil { refreshAccessibilityStatus() }
+            if keys.secureInput { refreshAccessibilityStatus() }
             // The shortcut (⌃⌘K by default) toggles, even while disabled.
             // Swallow the key-ups that follow too, or enabling would emit
             // orphan releases.
@@ -1034,38 +1094,38 @@ final class AppState: ObservableObject {
                 return
             }
             if !isRepeat { suppressedKeyUps.removeAll() }
-            guard enabled, !isAutomaticallyMuted, !isRepeat, audible(keycode) else { return }
+            guard keys.enabled, !isAutomaticallyMuted, !isRepeat, audible(keycode) else { return }
             // Sound first; stats and haptics can trail it.
             let info = KeyMap.info(for: keycode)
             let velocity = dynamics.press(keycode, at: ProcessInfo.processInfo.systemUptime)
-            if returnDing, KeyMap.returnKeycodes.contains(keycode) {
+            if keys.returnDing, KeyMap.returnKeycodes.contains(keycode) {
                 engine.playKey(keyClass: .enter, up: false, x: info.x, velocity: velocity)
                 playDing()
             } else {
                 engine.playKey(keyClass: info.keyClass, up: false, x: info.x, velocity: velocity)
             }
-            if hapticFeedback {
+            if keys.hapticFeedback {
                 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
             }
             stats.record()
         case let .keyUp(keycode):
             if suppressedKeyUps.remove(keycode) != nil { return }
-            guard enabled, !isAutomaticallyMuted, audible(keycode) else { return }
-            guard let velocity = dynamics.release(keycode), keyReleaseSounds else { return }
+            guard keys.enabled, !isAutomaticallyMuted, audible(keycode) else { return }
+            guard let velocity = dynamics.release(keycode), keys.keyReleaseSounds else { return }
             let info = KeyMap.info(for: keycode)
             engine.playKey(keyClass: info.keyClass, up: true, x: info.x, velocity: velocity)
         case .mouseDown:
-            guard enabled, !isAutomaticallyMuted, mouseClicks else { return }
+            guard keys.enabled, !isAutomaticallyMuted, keys.mouseClicks else { return }
             engine.playExtra(named: "click_down", gain: 0.9)
         case .mouseUp:
-            guard enabled, !isAutomaticallyMuted, mouseClicks else { return }
+            guard keys.enabled, !isAutomaticallyMuted, keys.mouseClicks else { return }
             engine.playExtra(named: "click_up", gain: 0.7)
         case let .scroll(delta, precise):
-            guard enabled, !isAutomaticallyMuted, scrollSounds,
+            guard keys.enabled, !isAutomaticallyMuted, keys.scrollSounds,
                   scrollTicker.scroll(delta: delta, precise: precise,
                                       at: ProcessInfo.processInfo.systemUptime) else { return }
             engine.playExtra(named: "click_up", gain: 0.3)
-            if hapticFeedback {
+            if keys.hapticFeedback {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             }
         case .optionStatusItemClick:
@@ -1073,9 +1133,10 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Only for `handle`, which has copied the settings first.
     private func audible(_ keycode: UInt16) -> Bool {
-        if muteModifiers && KeyMap.modifierKeycodes.contains(keycode) { return false }
-        if !functionKeysAudible && KeyMap.functionKeycodes.contains(keycode) { return false }
+        if keys.muteModifiers && KeyMap.modifierKeycodes.contains(keycode) { return false }
+        if !keys.functionKeysAudible && KeyMap.functionKeycodes.contains(keycode) { return false }
         return true
     }
 
@@ -1103,8 +1164,7 @@ final class AppState: ObservableObject {
     }
 
     func refreshAccessibilityStatus() {
-        let trusted = Permissions.isTrusted
-        if accessibilityTrusted != trusted { accessibilityTrusted = trusted }
+        setAccessibilityTrusted(Permissions.isTrusted)
         let holder = SecureInput.holder()
         if secureInputApp != holder { secureInputApp = holder }
     }
@@ -1224,7 +1284,7 @@ final class AppState: ObservableObject {
             microphoneInUse = false
             return
         }
-        guard microphoneMonitor == nil else { return }
+        guard microphoneMonitor == nil, watchesAudioActivity else { return }
         let monitor = AudioActivityMonitor(.recording) { [weak self] apps in self?.setMicrophoneInUse(!apps.isEmpty) }
         microphoneMonitor = monitor
         microphoneInUse = monitor.inUse
@@ -1236,7 +1296,7 @@ final class AppState: ObservableObject {
             setPlayingApps([])
             return
         }
-        guard mediaMonitor == nil else { return }
+        guard mediaMonitor == nil, watchesAudioActivity else { return }
         let monitor = AudioActivityMonitor(.playing) { [weak self] apps in self?.setPlayingApps(apps) }
         mediaMonitor = monitor
         setPlayingApps(monitor.apps)
@@ -1471,9 +1531,18 @@ final class AppState: ObservableObject {
     func setActiveOutput(uid: String?) {
         guard let uid, uid != activeOutputUID else { return }
         activeOutputUID = uid
-        restoringVolume = true
+        quietVolumeChange = true
         volume = volumeByDevice[uid] ?? volume
-        restoringVolume = false
+        quietVolumeChange = false
+    }
+
+    /// Saves a volume that has been heard already. The menu's slider plays
+    /// its sample when the knob is let go and saves when the menu closes;
+    /// a second sample then came out of nowhere.
+    func saveVolume(_ value: Float) {
+        quietVolumeChange = true
+        volume = value
+        quietVolumeChange = false
     }
 
     private func applyOutputDevice() {

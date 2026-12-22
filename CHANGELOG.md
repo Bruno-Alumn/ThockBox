@@ -3,6 +3,50 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## Unreleased
+
+- Muting while other apps play sound now notices sound that starts in an
+  app that already had its audio open, like pressing Play in a paused
+  music player. It used to see only apps opening or closing their audio.
+
+- With muting during calls or while other apps play sound on, ThockBox no
+  longer does a little more work each time another app starts or stops a
+  sound.
+
+- Command-line players such as afplay are listed by name under Playing
+  now, instead of as a blank row.
+
+- Updates are checked more strictly. A download far too large to be
+  ThockBox is given up on, and a copy notarized by Apple only installs an
+  update that is notarized too.
+
+- An update whose download fails says so, and to check your connection,
+  instead of "The update couldn't be installed."
+
+- The Location prompt says what Settings already did: adding a place asks
+  Apple for its address, to name it.
+
+- Adding your own recordings takes only files that can play as a key. The
+  hidden copies a USB stick keeps beside each file, empty or damaged
+  files, and recordings over 10 seconds are left out; they used to become
+  keys that stayed silent, or that started a whole recording.
+
+- A Mechvibes pack whose config.json has timings outside its recording
+  imports with them kept in range. It used to quit ThockBox.
+
+- Importing settings brings the volume across. The current output
+  device's own volume used to replace it at the next launch.
+
+- A settings file with a value that isn't a number is no longer a reason
+  for ThockBox to quit at every launch.
+
+- The day's keystroke count is kept when the date goes back to a day
+  that was already counted, as it does flying west over midnight. That
+  day used to start again at zero and lose what it had.
+
+- The menu's volume slider plays its sample once. A second one used to
+  play as the menu closed.
+
 ## 2.0.1
 
 - ThockBox no longer freezes when headphones connect while it's running.

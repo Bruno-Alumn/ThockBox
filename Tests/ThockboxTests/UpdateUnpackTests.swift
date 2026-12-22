@@ -40,6 +40,14 @@ final class UpdateUnpackTests: XCTestCase {
         return archive
     }
 
+    /// A disk image holding `app`, like the one a release ships.
+    private func diskImage(of app: URL) throws -> URL {
+        let dmg = work.appendingPathComponent("update.dmg")
+        try Updater.run("/usr/bin/hdiutil", ["create", "-volname", "ThockBox", "-srcfolder", app.deletingLastPathComponent().path,
+                                            "-fs", "HFS+", "-format", "UDZO", "-ov", "-quiet", dmg.path])
+        return dmg
+    }
+
     private func unpack(_ download: URL, expecting version: String = "1.2.0") throws -> URL {
         let into = work.appendingPathComponent("into-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: into, withIntermediateDirectories: true)
@@ -65,10 +73,7 @@ final class UpdateUnpackTests: XCTestCase {
 
     func testAcceptsOurSignedAppFromADiskImage() throws {
         let app = try makeApp(id: ownID, version: "1.2.0", in: try stage())
-        let dmg = work.appendingPathComponent("update.dmg")
-        try Updater.run("/usr/bin/hdiutil", ["create", "-volname", "ThockBox", "-srcfolder", app.deletingLastPathComponent().path,
-                                            "-fs", "HFS+", "-format", "UDZO", "-ov", "-quiet", dmg.path])
-        XCTAssertEqual(try unpack(dmg).lastPathComponent, "ThockBox.app")
+        XCTAssertEqual(try unpack(diskImage(of: app)).lastPathComponent, "ThockBox.app")
     }
 
     /// If hdiutil can't mount it (macOS 27 deprecates `hdiutil attach`),
@@ -77,13 +82,20 @@ final class UpdateUnpackTests: XCTestCase {
         try XCTSkipUnless((try? Updater.output("/usr/sbin/diskutil", ["image", "attach", "--help"])) != nil,
                           "diskutil image needs a newer macOS")
         let app = try makeApp(id: ownID, version: "1.2.0", in: try stage())
-        let dmg = work.appendingPathComponent("update.dmg")
-        try Updater.run("/usr/bin/hdiutil", ["create", "-volname", "ThockBox", "-srcfolder", app.deletingLastPathComponent().path,
-                                            "-fs", "HFS+", "-format", "UDZO", "-ov", "-quiet", dmg.path])
         let failing = (tool: "/usr/bin/false", arguments: [String]())
-        let mount = try Updater.attach(dmg, using: [failing, Updater.attachCommands[1]])
-        defer { try? Updater.run("/usr/bin/hdiutil", ["detach", mount.path, "-force"]) }
+        let mount = try Updater.attach(diskImage(of: app), using: [failing, Updater.attachCommands[1]])
+        defer { Updater.detach(mount) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: mount.appendingPathComponent("ThockBox.app").path))
+    }
+
+    /// The same for unmounting: macOS 27 deprecates `hdiutil detach` too,
+    /// and a disk image left mounted would show up as a second ThockBox.
+    func testUnmountsWithDiskutilWhenHdiutilFails() throws {
+        let app = try makeApp(id: ownID, version: "1.2.0", in: try stage())
+        let mount = try Updater.attach(diskImage(of: app))
+        let failing = (tool: "/usr/bin/false", arguments: [String]())
+        Updater.detach(mount, using: [failing, Updater.detachCommands[1]])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mount.appendingPathComponent("ThockBox.app").path))
     }
 
     func testRefusesAnotherVersion() throws {
@@ -114,9 +126,25 @@ final class UpdateUnpackTests: XCTestCase {
     /// A release build only installs an update signed with its own
     /// certificate; an ad-hoc local build accepts any valid signature.
     func testOnlyOurSignatureIsAccepted() {
-        XCTAssertTrue(Updater.accepts(signedByUs: true, runningAdHoc: false))
-        XCTAssertFalse(Updater.accepts(signedByUs: false, runningAdHoc: false))
-        XCTAssertTrue(Updater.accepts(signedByUs: false, runningAdHoc: true))
+        XCTAssertNil(Updater.refusal(signedByUs: true, notarized: false, runningAdHoc: false, runningNotarized: false))
+        XCTAssertEqual(Updater.refusal(signedByUs: false, notarized: true, runningAdHoc: false, runningNotarized: false),
+                       "The download isn't signed by ThockBox's release certificate.")
+        XCTAssertNil(Updater.refusal(signedByUs: false, notarized: false, runningAdHoc: true, runningNotarized: false))
+    }
+
+    /// A notarized copy only takes a notarized update, so the certificate
+    /// alone isn't enough to ship one. Copies that aren't notarized
+    /// (releases before 1.11.5, local builds) keep updating as they did.
+    func testANotarizedCopyOnlyTakesANotarizedUpdate() {
+        XCTAssertNil(Updater.refusal(signedByUs: true, notarized: true, runningAdHoc: false, runningNotarized: true))
+        XCTAssertEqual(Updater.refusal(signedByUs: true, notarized: false, runningAdHoc: false, runningNotarized: true),
+                       "The download isn't notarized by Apple.")
+        XCTAssertNil(Updater.refusal(signedByUs: true, notarized: false, runningAdHoc: false, runningNotarized: false))
+    }
+
+    /// Apple has no ticket for an app signed ad hoc a moment ago.
+    func testAnAdHocAppIsntNotarized() throws {
+        XCTAssertFalse(Updater.isNotarized(try makeApp(id: ownID, version: "1.2.0", in: try stage())))
     }
 
     /// The forged-update case: an ad-hoc signed app with the right bundle
@@ -128,7 +156,8 @@ final class UpdateUnpackTests: XCTestCase {
         let app = try makeApp(id: ownID, version: "1.2.0", in: folder)
         let unpacked = try unpack(zip(app))
         XCTAssertFalse(Updater.satisfiesOwnRequirement(unpacked))
-        XCTAssertFalse(Updater.accepts(signedByUs: Updater.satisfiesOwnRequirement(unpacked), runningAdHoc: false))
+        XCTAssertNotNil(Updater.refusal(signedByUs: Updater.satisfiesOwnRequirement(unpacked), notarized: false,
+                                        runningAdHoc: false, runningNotarized: false))
     }
 
     /// An ad-hoc signature has no certificate, so it never counts as signed

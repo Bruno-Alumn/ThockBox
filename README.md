@@ -239,14 +239,23 @@ type. The code that receives key events is in
 [`KeyListener.swift`](Sources/Thockbox/KeyListener.swift), short enough to
 read in a few minutes.
 
-Its only network request is a daily update check with GitHub, which sends
-nothing but the app version. Turn it off in Settings › General.
+It makes two kinds of network request. One is a daily update check with
+GitHub, which sends nothing but the app version; turn it off in Settings ›
+General. The other happens only if you mute by place: adding a place asks
+Apple for its address, to name it. Your location goes nowhere else.
 
 ### Permissions
+
+Only Accessibility is needed. The others are asked for when you turn on the
+feature that uses them, and not before.
 
 | Permission | Why it’s needed |
 |:--|:--|
 | **Accessibility** | Lets ThockBox hear key presses in other apps so it can play a sound for each one. |
+| **Location** (optional) | Muting at places you save: macOS tells ThockBox when the Mac arrives or leaves. |
+| **Calendars** (optional) | Muting during calendar events: ThockBox looks at which events are on now. |
+| **Motion & Fitness** (optional) | Spatial audio that follows your head: the head movement AirPods report. |
+| **Notifications** (optional) | Telling you when an automation changes the switch set. |
 
 ## Contribute
 
@@ -295,7 +304,9 @@ How releases are signed, notarized and published: [docs/RELEASING.md](docs/RELEA
 <summary><strong>Architecture</strong></summary>
 <br>
 
-- `KeyListener` receives key and mouse events from AppKit.
+- `KeyListener` hears keys through a listen-only event tap, so it never
+  changes or holds back what you type, and gets mouse clicks and scrolling
+  from AppKit.
 - `AppState` holds the settings and decides what to play; `StatsStore` keeps
   keystroke counts.
 - `SoundEngine` plays samples through AVAudioEngine: eight voices, each with

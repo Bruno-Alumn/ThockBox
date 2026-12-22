@@ -30,6 +30,7 @@ final class HeadphonesOnlyTests: XCTestCase {
 
     func testMutesOnSpeakersOnlyWhenOn() {
         let state = AppState(defaults: defaults)
+        state.setAccessibilityTrusted(true)
         state.setOutputIsSpeaker(true)
         XCTAssertNil(state.automaticMute, "off by default")
 

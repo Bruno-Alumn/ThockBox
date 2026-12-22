@@ -55,5 +55,7 @@ final class ScriptingTests: XCTestCase {
         XCTAssertEqual(AppState.nearestIdleTimeout(20), 15)
         XCTAssertEqual(AppState.nearestIdleTimeout(500), 60)
         XCTAssertEqual(AppState.nearestIdleTimeout(-3), 0)
+        XCTAssertEqual(AppState.nearestIdleTimeout(.min), 0, "no number a script sends may crash")
+        XCTAssertEqual(AppState.nearestIdleTimeout(.max), 60)
     }
 }

@@ -33,6 +33,73 @@ final class KeyListenerTests: XCTestCase {
         XCTAssertFalse(KeyListener.isGenerated(posted), "no process: from a keyboard")
         XCTAssertFalse(KeyListener.isGenerated(nil))
     }
+
+    private func keyEvent(_ key: CGKeyCode, down: Bool, flags: CGEventFlags) throws -> CGEvent {
+        let event = try XCTUnwrap(CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
+                                          virtualKey: key, keyDown: down))
+        // Every real key event carries the "not coalesced" marker too.
+        event.flags = flags.union(.maskNonCoalesced)
+        return event
+    }
+
+    /// The tap reads keys from the CGEvent itself; they come out as an
+    /// NSEvent made from it would report them.
+    func testTappedKeysReportWhatNSEventWould() throws {
+        let listener = KeyListener()
+        var heard: [KeyListener.Event] = []
+        listener.handler = { heard.append($0) }
+
+        let press = try keyEvent(CGKeyCode(Shortcut.standard.keyCode), down: true, flags: [.maskCommand, .maskControl])
+        listener.tapped(press.type, press)
+        guard case let .keyDown(code, isRepeat, flags)? = heard.last else { return XCTFail("no key down") }
+        XCTAssertEqual(code, Shortcut.standard.keyCode)
+        XCTAssertFalse(isRepeat)
+        XCTAssertEqual(flags, NSEvent(cgEvent: press)?.modifierFlags)
+        XCTAssertTrue(Shortcut.standard.matches(keyCode: code, flags: flags))
+
+        press.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        listener.tapped(press.type, press)
+        guard case .keyDown(_, true, _)? = heard.last else { return XCTFail("a held key repeats") }
+
+        let release = try keyEvent(CGKeyCode(Shortcut.standard.keyCode), down: false, flags: [])
+        listener.tapped(release.type, release)
+        guard case .keyUp(Shortcut.standard.keyCode)? = heard.last else { return XCTFail("no key up") }
+        XCTAssertEqual(heard.count, 3)
+    }
+
+    /// A modifier's event doesn't say which way it went; the tap reads it
+    /// from the flags, as the NSEvent monitors do.
+    func testTappedModifiersPressAndRelease() throws {
+        let listener = KeyListener()
+        var heard: [KeyListener.Event] = []
+        listener.handler = { heard.append($0) }
+        let leftShift: CGKeyCode = 56, leftShiftBit = CGEventFlags(rawValue: 0x0002)
+
+        let down = try keyEvent(leftShift, down: true, flags: [.maskShift, leftShiftBit])
+        XCTAssertEqual(down.type, .flagsChanged)
+        listener.tapped(down.type, down)
+        guard case let .keyDown(56, false, flags)? = heard.last else { return XCTFail("shift went down") }
+        XCTAssertEqual(flags, NSEvent(cgEvent: down)?.modifierFlags)
+
+        let up = try keyEvent(leftShift, down: false, flags: [])
+        listener.tapped(up.type, up)
+        guard case .keyUp(56)? = heard.last else { return XCTFail("shift came up") }
+        XCTAssertEqual(heard.count, 2)
+    }
+
+    func testTapDropsGeneratedKeysWhenAsked() throws {
+        let listener = KeyListener()
+        var heard = 0
+        listener.handler = { _ in heard += 1 }
+        listener.ignoresGeneratedKeys = true
+
+        let posted = try keyEvent(0, down: true, flags: [])
+        listener.tapped(posted.type, posted)
+        XCTAssertEqual(heard, 0, "posted by this process, not typed")
+        posted.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+        listener.tapped(posted.type, posted)
+        XCTAssertEqual(heard, 1, "from a keyboard")
+    }
 }
 
 final class ModifierDirectionTests: XCTestCase {

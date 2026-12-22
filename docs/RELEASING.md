@@ -11,6 +11,14 @@
    the app, makes the disk image, updates `packaging/thockbox.rb`, and
    publishes `v<version>` on GitHub with that version's changelog section as
    the release notes.
+
+   Before it builds or changes anything, it checks
+   (`scripts/release_check.sh`) and stops with a list if any of these isn't
+   so: the Developer ID is in the keychain; `CHANGELOG.md` has the version's
+   section; the checkout is `main`, with nothing uncommitted or untracked
+   (the cask aside), at the same commit as `main` on GitHub, which is where
+   GitHub puts the tag; `v<version>` isn't published yet; `gh` is signed in;
+   and notarytool can sign in with its keychain profile.
 3. Land the cask's new version and checksum through a PR.
 4. Copy `packaging/thockbox.rb` to `Casks/thockbox.rb` in
    `Bruno-Alumn/homebrew-thockbox`, then commit and push.

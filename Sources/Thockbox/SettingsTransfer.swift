@@ -38,7 +38,9 @@ enum SettingsTransfer {
     static func importSettings(_ data: Data, into defaults: UserDefaults) throws -> Int {
         guard let values = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               values[marker] != nil else { throw NotSettings() }
-        var applied = values.filter { keys.contains($0.key) }
+        // No setting is "not a number" or infinite, and one that is would
+        // crash wherever it's used, at every launch from then on.
+        var applied = values.filter { keys.contains($0.key) && ($0.value as? Double)?.isFinite != false }
         // Shortcuts become system hotkeys: only take ones the recorder would
         // accept (a modifier rule, so a plain letter can't be taken from every
         // app), each used once.
@@ -53,6 +55,9 @@ enum SettingsTransfer {
             }
         }
         applied.forEach { defaults.set($0.value, forKey: $0.key) }
+        // Each output device keeps a volume of its own, which would be put
+        // back over the imported one the moment the app starts.
+        if applied["volume"] != nil { defaults.removeObject(forKey: "volumeByDevice") }
         // Turning on a set each day starts with the imported set, not the next.
         if applied["newSetEachDay"] as? Bool == true {
             defaults.set(KeystrokeStats.dayStamp(Date()), forKey: "setDay")

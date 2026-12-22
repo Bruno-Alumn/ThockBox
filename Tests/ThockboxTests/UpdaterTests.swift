@@ -19,13 +19,15 @@ final class UpdaterTests: XCTestCase {
           "body": "Notes",
           "assets": [
             {"name": "checksums.txt", "browser_download_url": "https://example.com/checksums.txt"},
-            {"name": "ThockBox-1.2.0.zip", "browser_download_url": "https://example.com/ThockBox-1.2.0.zip"}
+            {"name": "ThockBox-1.2.0.zip", "browser_download_url": "https://example.com/ThockBox-1.2.0.zip", "size": 4137525}
           ]
         }
         """
         let release = try JSONDecoder().decode(Release.self, from: Data(json.utf8))
         XCTAssertEqual(release.version, "1.2.0")
         XCTAssertEqual(release.appArchive?.name, "ThockBox-1.2.0.zip")
+        XCTAssertEqual(release.appArchive?.size, 4_137_525)
+        XCTAssertNil(release.assets.first?.size, "not every feed states one")
     }
 
     func testPrefersTheDiskImageAndFallsBackToAZip() throws {

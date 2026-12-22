@@ -156,6 +156,35 @@ final class MechvibesPackTests: XCTestCase {
                        "the file outside the pack isn't read")
     }
 
+    /// A config.json's timings can be anything. Ones outside the recording
+    /// are kept within it; they used to read outside it or crash the import.
+    func testTimingsOutsideTheRecordingAreKeptWithinIt() throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        let second = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000))
+        second.frameLength = 48_000
+        for i in 0..<48_000 { second.floatChannelData![0][i] = 0.5 }
+        func frames(_ span: ClosedRange<Double>) -> AVAudioFrameCount? {
+            MechvibesPack.slice(second, span)?.frameLength
+        }
+        XCTAssertEqual(frames(100...300), 9_600, "an ordinary 200 ms key")
+        XCTAssertEqual(frames(-50...200), 9_600, "starts before the recording")
+        XCTAssertEqual(frames(-1e12...100), 4_800)
+        XCTAssertEqual(frames(900...5_000), 4_800, "runs past the end")
+        XCTAssertEqual(frames(0...1e30), 48_000, "too large to be a frame number")
+        XCTAssertNil(frames(5_000...6_000), "all of it past the end")
+        XCTAssertNil(frames(-300...(-100)), "all of it before the start")
+    }
+
+    /// The same through a whole import: the pack is added, not a crash.
+    func testAPackWithWildTimingsStillImports() throws {
+        let folder = try pack("Wild", config: ["name": "Wild", "sound": "sound.wav",
+                                               "defines": ["30": [-1e12, 100], "31": [0, 1e30]]])
+        _ = try sprite(at: folder.appendingPathComponent("sound.wav"), ["press/GENERIC_R1.mp3"])
+        let id = try MechvibesPack.importPack(from: folder, into: library)
+        let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        XCTAssertFalse(added.manifest.keys["default"]?.down.isEmpty ?? true)
+    }
+
     func testKeyNamesMapToRows() {
         XCTAssertEqual(MechvibesPack.keyClass(forCode: "KeyQ"), .row1)
         XCTAssertEqual(MechvibesPack.keyClass(forCode: "KeyA"), .row2)

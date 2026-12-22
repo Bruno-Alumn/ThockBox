@@ -7,10 +7,13 @@ struct Release: Decodable, Equatable {
     struct Asset: Decodable, Equatable {
         let name: String
         let downloadURL: URL
+        /// In bytes, as GitHub states it.
+        let size: Int64?
 
         enum CodingKeys: String, CodingKey {
             case name
             case downloadURL = "browser_download_url"
+            case size
         }
     }
 
@@ -86,8 +89,9 @@ enum AppVersion {
 }
 
 /// Checks GitHub for a newer release and installs it in place: download the
-/// zip, check it's a signed ThockBox of the expected version, swap it in for
-/// the running app and relaunch.
+/// disk image, check it holds a ThockBox of the expected version that is
+/// signed and notarized like this one, swap it in for the running app and
+/// relaunch.
 @MainActor
 final class Updater: ObservableObject {
     static let shared = Updater()
@@ -236,25 +240,28 @@ final class Updater: ObservableObject {
         }
         status = .downloading
         do {
-            let (download, response) = try await session.download(from: archive.downloadURL)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                throw UpdateError("The download failed.")
-            }
+            guard archive.size ?? 0 <= Self.maxDownloadBytes else { throw UpdateError.tooLarge }
             // A scratch folder on the same volume as the app, so the final
             // swap is a rename rather than a copy.
             let work = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                    appropriateFor: target, create: true)
             defer { try? FileManager.default.removeItem(at: work) }
             let file = work.appendingPathComponent("update." + (archive.name as NSString).pathExtension)
-            try FileManager.default.moveItem(at: download, to: file)
+            try await Self.download(archive.downloadURL, to: file, limit: Self.maxDownloadBytes, session: session)
             status = .installing
             // hdiutil, ditto and codesign take seconds: off the main thread,
             // so typing keeps its sound and the menu stays responsive.
             let version = release.version
-            let (newApp, signedByUs, sameCertificate) = try await Task.detached {
+            let runningAdHoc = Self.isAdHocSigned
+            let (newApp, signedByUs, sameCertificate, refusal) = try await Task.detached {
                 let app = try Self.unpack(file, in: work, expecting: version)
-                return (app, Self.satisfiesOwnRequirement(app), Self.hasOwnCertificate(app))
+                let signedByUs = Self.satisfiesOwnRequirement(app)
+                return (app, signedByUs, Self.hasOwnCertificate(app),
+                        Self.refusal(signedByUs: signedByUs, notarized: Self.isNotarized(app),
+                                     runningAdHoc: runningAdHoc,
+                                     runningNotarized: Self.isNotarized(Bundle.main.bundleURL)))
             }.value
+            if let refusal { throw UpdateError(refusal) }
             // macOS keeps a grant only for builds that meet the requirement
             // recorded when it was granted. Builds up to 1.11.3 recorded one
             // naming only the "ThockBox Signing" certificate, so the first
@@ -262,9 +269,6 @@ final class Updater: ObservableObject {
             // it meets today's requirement. Only an update signed by the same
             // certificate is sure to keep it.
             let keepsGrant = signedByUs && sameCertificate
-            guard Self.accepts(signedByUs: signedByUs, runningAdHoc: Self.isAdHocSigned) else {
-                throw UpdateError("The download isn't signed by ThockBox's release certificate.")
-            }
 
             do {
                 _ = try FileManager.default.replaceItemAt(target, withItemAt: newApp)
@@ -282,14 +286,54 @@ final class Updater: ObservableObject {
             }
             relaunch(target)
         } catch {
-            klog.error("update failed: \(error.localizedDescription, privacy: .public)")
-            status = .installFailed(release, (error as? UpdateError)?.message ?? "The update couldn't be installed.")
+            let reason = (error as? UpdateError)?.message
+            klog.error("update failed: \(reason ?? error.localizedDescription, privacy: .public)")
+            status = .installFailed(release, reason ?? "The update couldn't be installed.")
         }
     }
 
-    /// Takes the app out of the download (a disk image or a zip) and checks
-    /// it's a signed ThockBox of the version the release says, before
-    /// anything touches the installed app.
+    /// The most a download may weigh. The disk image is about 4 MB, so no
+    /// release comes near this; it's there so that a wrong file, or one
+    /// from someone who got at the release, can't fill the disk.
+    nonisolated static let maxDownloadBytes: Int64 = 200 * 1024 * 1024
+
+    /// Downloads `url` into `file`, and gives up as soon as it's more than
+    /// `limit` bytes: by the size the server states, or without one, once
+    /// that much has arrived.
+    nonisolated static func download(_ url: URL, to file: URL, limit: Int64, session: URLSession) async throws {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            let watch = DownloadWatch()
+            let task = session.downloadTask(with: url) { location, response, error in
+                watch.observation?.invalidate()
+                done.resume(with: Result {
+                    // Nothing else cancels it, so cancelled means over the limit.
+                    if (error as? URLError)?.code == .cancelled { throw UpdateError.tooLarge }
+                    if let error {
+                        klog.error("update download failed: \(error.localizedDescription, privacy: .public)")
+                        throw UpdateError("The download didn't finish. Check your connection, then try again.")
+                    }
+                    guard let location, (response as? HTTPURLResponse)?.statusCode == 200 else {
+                        throw UpdateError("The download failed.")
+                    }
+                    // All of it can arrive before the cancel takes hold.
+                    let size = try location.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    guard Int64(size) <= limit else { throw UpdateError.tooLarge }
+                    // The system deletes its copy when this returns.
+                    try FileManager.default.moveItem(at: location, to: file)
+                })
+            }
+            watch.observation = task.observe(\.countOfBytesReceived) { task, _ in
+                if max(task.countOfBytesReceived, task.countOfBytesExpectedToReceive) > limit { task.cancel() }
+            }
+            task.resume()
+        }
+    }
+
+    /// Keeps the size watch alive for as long as its download runs.
+    private final class DownloadWatch: @unchecked Sendable {
+        var observation: NSKeyValueObservation?
+    }
+
     /// Ways to mount a disk image, tried in order. hdiutil works on every
     /// supported macOS; macOS 27 marks `hdiutil attach` deprecated in favor
     /// of `diskutil image attach` (which older versions lack), so that's the
@@ -315,12 +359,29 @@ final class Updater: ObservableObject {
         throw UpdateError("The download couldn't be opened.")
     }
 
+    /// Ways to unmount it again, tried in order: macOS 27 marks
+    /// `hdiutil detach` deprecated too, in favor of `diskutil eject`.
+    nonisolated static let detachCommands: [(tool: String, arguments: [String])] = [
+        ("/usr/bin/hdiutil", ["detach", "-force"]),
+        ("/usr/sbin/diskutil", ["eject"]),
+    ]
+
+    nonisolated static func detach(_ mount: URL, using commands: [(tool: String, arguments: [String])] = detachCommands) {
+        for (tool, arguments) in commands where FileManager.default.isExecutableFile(atPath: tool) {
+            if (try? run(tool, arguments + [mount.path])) != nil { return }
+        }
+        klog.error("couldn't unmount the update's disk image")
+    }
+
+    /// Takes the app out of the download (a disk image or a zip) and checks
+    /// it's a signed ThockBox of the version the release says, before
+    /// anything touches the installed app.
     nonisolated static func unpack(_ download: URL, in work: URL, expecting version: String) throws -> URL {
         let out = work.appendingPathComponent("unpacked")
         if download.pathExtension == "dmg" {
             // Mounted just long enough to copy the app out.
             let mount = try attach(download)
-            defer { try? run("/usr/bin/hdiutil", ["detach", mount.path, "-force"]) }
+            defer { detach(mount) }
             let apps = try FileManager.default.contentsOfDirectory(at: mount, includingPropertiesForKeys: nil)
                 .filter { $0.pathExtension == "app" }
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -362,18 +423,39 @@ final class Updater: ObservableObject {
         }
     }
 
-    /// Whether to install a download. A valid signature isn't enough: it has
-    /// to be ThockBox's own (the running app's designated requirement, which
-    /// names the release certificate), or anyone able to publish a release
-    /// asset could ship code. Ad-hoc builds (made locally without the
-    /// certificate) have no identity to compare against, so they accept any
-    /// valid signature and the update asks for Accessibility access again.
+    /// Why a download can't be installed, or nil when it can. A valid
+    /// signature isn't enough: it has to be ThockBox's own (the running
+    /// app's designated requirement, which names the release certificate),
+    /// or anyone able to publish a release asset could ship code. Ad-hoc
+    /// builds (made locally without the certificate) have no identity to
+    /// compare against, so they accept any valid signature and the update
+    /// asks for Accessibility access again.
     /// Releases carry one requirement that accepts both the old "ThockBox
     /// Signing" certificate and the maintainer's Developer ID
     /// (packaging/designated_requirement.txt), so updates move between the
     /// two without a manual download.
-    nonisolated static func accepts(signedByUs: Bool, runningAdHoc: Bool) -> Bool {
-        signedByUs || runningAdHoc
+    /// A notarized copy also only takes a notarized update. Nothing else
+    /// would check: a download the app makes itself never passes Gatekeeper,
+    /// so the signing certificate alone would be enough to ship an update.
+    /// Copies that aren't notarized themselves (releases before 1.11.5,
+    /// local Developer ID builds) take updates as before.
+    nonisolated static func refusal(signedByUs: Bool, notarized: Bool,
+                                    runningAdHoc: Bool, runningNotarized: Bool) -> String? {
+        if runningAdHoc { return nil }
+        guard signedByUs else { return "The download isn't signed by ThockBox's release certificate." }
+        guard notarized || !runningNotarized else { return "The download isn't notarized by Apple." }
+        return nil
+    }
+
+    /// Whether Apple notarized `app`, going by the ticket stapled to it (as
+    /// releases have) or one macOS already knows of.
+    nonisolated static func isNotarized(_ app: URL) -> Bool {
+        var code: SecStaticCode?
+        var requirement: SecRequirement?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString("notarized" as CFString, [], &requirement) == errSecSuccess,
+              let requirement else { return false }
+        return SecStaticCodeCheckValidity(code, [], requirement) == errSecSuccess
     }
 
     /// Whether `app` meets the running app's designated requirement, the
@@ -423,7 +505,9 @@ final class Updater: ObservableObject {
     /// Accessibility grant again. If the signature can't be read it answers
     /// no, so the updater insists on the release certificate (fails closed)
     /// rather than accepting any signature.
-    static var isAdHocSigned: Bool {
+    /// Read once: a running app's signature doesn't change, and Settings
+    /// asks each time it draws the Updates section.
+    static let isAdHocSigned: Bool = {
         var me: SecCode?
         var staticMe: SecStaticCode?
         var info: CFDictionary?
@@ -435,7 +519,7 @@ final class Updater: ObservableObject {
             return false
         }
         return flags & SecCodeSignatureFlags.adhoc.rawValue != 0
-    }
+    }()
 
     /// Runs a tool and returns what it printed.
     nonisolated static func output(_ tool: String, _ arguments: [String]) throws -> Data {
@@ -471,6 +555,8 @@ final class Updater: ObservableObject {
 struct UpdateError: Error {
     let message: String
     init(_ message: String) { self.message = message }
+
+    static let tooLarge = UpdateError("The download is too large to be ThockBox.")
 }
 
 struct HTTPStatusError: LocalizedError {

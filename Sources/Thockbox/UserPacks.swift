@@ -12,6 +12,17 @@ enum UserPacks {
 
     static let audioExtensions: Set<String> = ["wav", "mp3", "caf", "aif", "aiff", "m4a"]
 
+    /// The longest recording taken as one key's sound, in seconds. A key is
+    /// over in well under one; a whole take of typing, or a song, would be
+    /// held in memory decoded and start again on every key.
+    static let longestSound: TimeInterval = 10
+
+    /// How long `file` plays, or nil if it's empty or can't be opened as audio.
+    static func duration(of file: URL) -> TimeInterval? {
+        guard let audio = try? AVAudioFile(forReading: file), audio.length > 0 else { return nil }
+        return Double(audio.length) / audio.fileFormat.sampleRate
+    }
+
     static func isUserPack(_ pack: SoundPack, in directory: URL = directory) -> Bool {
         pack.url.deletingLastPathComponent().standardizedFileURL.path
             == directory.standardizedFileURL.path
@@ -33,16 +44,32 @@ enum UserPacks {
             if isThockBoxPack(source) { return try importThockBoxPack(from: source, into: directory) }
             if MechvibesPack.isPack(source) { return try MechvibesPack.importPack(from: source, into: directory) }
         }
-        let files = sources.flatMap { source -> [URL] in
+        let found = sources.flatMap { source -> [URL] in
             var isFolder: ObjCBool = false
             fm.fileExists(atPath: source.path, isDirectory: &isFolder)
             guard isFolder.boolValue else { return [source] }
-            return (try? fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)) ?? []
+            // Not the hidden "._" copies a USB stick keeps beside each file:
+            // they have the same extension and aren't audio.
+            return (try? fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil,
+                                                options: .skipsHiddenFiles)) ?? []
         }
         .filter { audioExtensions.contains($0.pathExtension.lowercased()) }
         .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        guard !files.isEmpty else {
+        guard !found.isEmpty else {
             throw ImportError(errorDescription: "No audio files found. Use WAV, MP3, CAF, AIFF or M4A files, or a Mechvibes pack folder.")
+        }
+        // Only what can be one key's sound. A file that doesn't open would
+        // be a key that sometimes stays silent, and a long one isn't a key.
+        var tooLong: URL?
+        let files = found.filter { file in
+            guard let seconds = duration(of: file) else { return false }
+            if seconds > longestSound { tooLong = tooLong ?? file }
+            return seconds <= longestSound
+        }
+        guard !files.isEmpty else {
+            throw ImportError(errorDescription: tooLong.map {
+                "\($0.lastPathComponent) is longer than \(Int(longestSound)) seconds. Add recordings of single key presses."
+            } ?? "These files couldn't be read as audio. This version of macOS may not support their format.")
         }
 
         // Named after the chosen folder, or the folder the files are in.
@@ -114,7 +141,7 @@ enum UserPacks {
         return listed.sorted().filter { name in
             let url = folder.appendingPathComponent(name).standardizedFileURL
             guard url.path.hasPrefix(root) else { return true }
-            return (try? AVAudioFile(forReading: url)) == nil
+            return duration(of: url) == nil
         }
     }
 
