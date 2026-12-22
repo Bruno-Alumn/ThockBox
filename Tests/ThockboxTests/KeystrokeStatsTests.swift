@@ -368,10 +368,15 @@ final class StatsStoreTests: XCTestCase {
         for _ in 0..<7 { store.record() }
         XCTAssertEqual(defaults.integer(forKey: "statsToday"), 0, "not on every key")
 
-        // However long a busy Mac takes to get to it.
-        let giveUp = Date().addingTimeInterval(10)
-        while defaults.integer(forKey: "statsToday") == 0, Date() < giveUp {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        // However long a busy Mac takes to get to it. The store is kept
+        // until then: nothing below names it, the save holds it weakly,
+        // and a store let go after its last use (as on the Intel runner)
+        // never saves.
+        withExtendedLifetime(store) {
+            let giveUp = Date().addingTimeInterval(10)
+            while defaults.integer(forKey: "statsToday") == 0, Date() < giveUp {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
         }
         XCTAssertEqual(defaults.integer(forKey: "statsToday"), 7)
         XCTAssertEqual(defaults.integer(forKey: "statsTotal"), 7)
