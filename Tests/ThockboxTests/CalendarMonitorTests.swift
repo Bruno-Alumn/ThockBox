@@ -1,3 +1,4 @@
+import EventKit
 import XCTest
 @testable import Thockbox
 
@@ -21,6 +22,19 @@ final class CalendarMonitorTests: XCTestCase {
     func testAllDayAndFreeEventsDont() {
         XCTAssertFalse(CalendarMonitor.isBusy([event(from: -600, to: 800, allDay: true)], at: now))
         XCTAssertFalse(CalendarMonitor.isBusy([event(from: -10, to: 20, free: true)], at: now))
+    }
+
+    /// A meeting that was canceled and is still in the calendar, crossed
+    /// out, isn't happening: it used to mute like any other. Free and
+    /// declined ones don't count either; busy, tentative and events whose
+    /// calendar doesn't say (availability "not supported") do.
+    func testCanceledFreeAndDeclinedEventsLeaveTheTimeFree() {
+        XCTAssertTrue(CalendarMonitor.isFree(availability: .busy, declined: false, status: .canceled))
+        XCTAssertTrue(CalendarMonitor.isFree(availability: .free, declined: false, status: .confirmed))
+        XCTAssertTrue(CalendarMonitor.isFree(availability: .busy, declined: true, status: .confirmed))
+        XCTAssertFalse(CalendarMonitor.isFree(availability: .busy, declined: false, status: .confirmed))
+        XCTAssertFalse(CalendarMonitor.isFree(availability: .tentative, declined: false, status: .tentative))
+        XCTAssertFalse(CalendarMonitor.isFree(availability: .notSupported, declined: false, status: .none))
     }
 
     func testNextCheckIsTheNextEdgeOrFifteenMinutes() {

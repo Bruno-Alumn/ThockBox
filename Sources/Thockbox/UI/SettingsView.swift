@@ -404,7 +404,7 @@ private struct MutingPage: View {
     /// One line for each Mute During option that's on, where it isn't obvious.
     private var muteDuringNote: String? {
         let notes = [
-            state.muteDuringMeetings ? "All-day, free and declined events don't count." : nil,
+            state.muteDuringMeetings ? "All-day, free, declined and canceled events don't count." : nil,
             ScreenCapture.isAvailable && state.muteWhileSharing ? "Screen sharing includes mirroring and apps that watch the screen." : nil,
             AudioActivityMonitor.isSupported && state.muteWhileMedia ? "If an app keeps its sound open while silent, uncheck it under Playing now." : nil,
             state.muteWhileGaming ? "Games are apps filed under Games or installed by Steam." : nil,

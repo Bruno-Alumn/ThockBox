@@ -13,7 +13,7 @@ final class CalendarMonitor {
         let start: Date
         let end: Date
         let isAllDay: Bool
-        /// Marked free, or declined: the time isn't really taken.
+        /// Marked free, declined, or canceled: the time isn't really taken.
         let isFree: Bool
     }
 
@@ -143,7 +143,15 @@ final class CalendarMonitor {
     private static func event(_ event: EKEvent) -> Event {
         let declined = event.attendees?.contains { $0.isCurrentUser && $0.participantStatus == .declined } ?? false
         return Event(start: event.startDate, end: event.endDate, isAllDay: event.isAllDay,
-                     isFree: event.availability == .free || declined)
+                     isFree: isFree(availability: event.availability, declined: declined, status: event.status))
+    }
+
+    /// Whether an event leaves its time free: marked free, declined, or
+    /// canceled by whoever called it. A canceled meeting stays in the
+    /// calendar, crossed out, until it's removed there (Exchange and Google
+    /// keep them), and used to mute for a meeting that wasn't happening.
+    static func isFree(availability: EKEventAvailability, declined: Bool, status: EKEventStatus) -> Bool {
+        availability == .free || declined || status == .canceled
     }
 
     /// An event mutes while it's on, unless it lasts all day (a holiday, a
