@@ -115,13 +115,24 @@ Tested in a VM (2026-11-07): Accessibility granted under 1.11.3 was lost on
 the Developer ID build, and Calendars granted under the bridge build was
 kept.
 
-The updater handles this. It compares the download's signing certificate
-with the running app's, and when they differ (the first Developer ID update)
-it resets the stale Accessibility grant and opens Settings after relaunch,
-so ThockBox asks for access cleanly rather than looking broken. This logic
-has to ship in the bridge release, since the bridge's updater is the one that
-installs the first Developer ID build. Location and Calendars simply ask
-again the next time they're needed.
+The updater handles this (`Updater.keepsGrant`). When an update is signed
+with another certificate, and not one of the same Apple developer team (the
+first Developer ID update, coming from ThockBox Signing), it resets the stale
+Accessibility grant and opens Settings after relaunch, so ThockBox asks for
+access cleanly rather than looking broken. This logic had to ship in the
+bridge release, since the bridge's updater is the one that installs the first
+Developer ID build. Location and Calendars simply ask again the next time
+they're needed.
+
+### Renewing the Developer ID
+
+A Developer ID certificate lasts five years. The renewed one is another
+certificate of the same team, which the requirement above goes by, so macOS
+keeps every permission and the updater leaves the Accessibility grant alone.
+Copies up to 2.0.1 compared certificates only: a copy that old asks for
+Accessibility again when it installs the first build signed with a renewed
+certificate, though macOS would have kept the grant. Builds already released
+stay valid after their certificate expires, since they carry a timestamp.
 
 Keep a backup of the ThockBox Signing certificate (Keychain Access → export).
 Until every release is signed with the Developer ID, losing it would mean one

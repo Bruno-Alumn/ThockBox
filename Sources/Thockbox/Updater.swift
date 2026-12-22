@@ -263,22 +263,16 @@ final class Updater: ObservableObject {
             // so typing keeps its sound and the menu stays responsive.
             let version = release.version
             let runningAdHoc = Self.isAdHocSigned
-            let (newApp, signedByUs, sameCertificate, refusal) = try await Task.detached {
+            let (newApp, keepsGrant, refusal) = try await Task.detached {
                 let app = try Self.unpack(file, in: work, expecting: version)
                 let signedByUs = Self.satisfiesOwnRequirement(app)
-                return (app, signedByUs, Self.hasOwnCertificate(app),
+                return (app,
+                        Self.keepsGrant(signedByUs: signedByUs, running: Self.ownSigner, download: Self.signer(of: app)),
                         Self.refusal(signedByUs: signedByUs, notarized: Self.isNotarized(app),
                                      runningAdHoc: runningAdHoc,
                                      runningNotarized: Self.isNotarized(Bundle.main.bundleURL)))
             }.value
             if let refusal { throw UpdateError(refusal) }
-            // macOS keeps a grant only for builds that meet the requirement
-            // recorded when it was granted. Builds up to 1.11.3 recorded one
-            // naming only the "ThockBox Signing" certificate, so the first
-            // update to a Developer ID build loses Accessibility even though
-            // it meets today's requirement. Only an update signed by the same
-            // certificate is sure to keep it.
-            let keepsGrant = signedByUs && sameCertificate
 
             do {
                 _ = try FileManager.default.replaceItemAt(target, withItemAt: newApp)
@@ -286,10 +280,10 @@ final class Updater: ObservableObject {
                 throw UpdateError("ThockBox doesn't have permission to replace itself in \(target.deletingLastPathComponent().lastPathComponent).")
             }
             klog.notice("updated to \(release.version, privacy: .public), keeps grant: \(keepsGrant, privacy: .public)")
-            // If the new build isn't signed by the same certificate (an ad-hoc
-            // build, or the first update to a Developer ID release), the old
-            // grant would quietly do nothing, so clear it and let the new
-            // build ask, with Settings open to explain why.
+            // If the grant doesn't carry over (an ad-hoc build, or the first
+            // update to a Developer ID release; see keepsGrant), it would
+            // quietly do nothing, so clear it and let the new build ask, with
+            // Settings open to explain why.
             if !keepsGrant, let id = Bundle.main.bundleIdentifier {
                 try? Self.run("/usr/bin/tccutil", ["reset", "Accessibility", id])
                 defaults.set(true, forKey: "showSettingsAfterUpdate")
@@ -506,29 +500,65 @@ final class Updater: ObservableObject {
         return SecStaticCodeCheckValidity(other, [], requirement) == errSecSuccess
     }
 
-    /// Whether `app` is signed with the same leaf certificate as the
-    /// running app. False if either can't be read, or for ad-hoc signatures,
-    /// which have no certificate.
-    nonisolated static func hasOwnCertificate(_ app: URL) -> Bool {
-        var me: SecCode?
-        var staticMe: SecStaticCode?
-        var other: SecStaticCode?
-        guard SecCodeCopySelf([], &me) == errSecSuccess, let me,
-              SecCodeCopyStaticCode(me, [], &staticMe) == errSecSuccess, let staticMe,
-              SecStaticCodeCreateWithPath(app as CFURL, [], &other) == errSecSuccess, let other,
-              let mine = leafCertificate(staticMe), let theirs = leafCertificate(other) else {
-            return false
-        }
-        return mine == theirs
+    /// Who signed a build, as far as a permission goes.
+    struct Signer: Equatable {
+        /// The certificate it was signed with.
+        let certificate: Data
+        /// The Apple developer team that certificate was issued to. Nil for
+        /// a self-signed one, like "ThockBox Signing".
+        let team: String?
     }
 
-    private nonisolated static func leafCertificate(_ code: SecStaticCode) -> Data? {
+    /// Whether an Accessibility grant made to the running app still counts
+    /// for an update signed by `download`.
+    ///
+    /// macOS keeps a grant for builds that meet the requirement recorded
+    /// when it was granted, which may be an older one than the running app
+    /// carries now. A requirement names its signer in one of two ways: one
+    /// self-signed certificate, exactly, or any Developer ID certificate
+    /// Apple issued to one team. So the grant carries over when the update
+    /// is signed with the same certificate, or with another certificate of
+    /// the same team, as it is after a Developer ID is renewed (they last
+    /// five years). It doesn't from the self-signed certificate to a
+    /// Developer ID: builds up to 1.11.3 recorded a requirement naming only
+    /// "ThockBox Signing", so a grant from then is lost on the first
+    /// Developer ID build even though that build meets today's requirement.
+    /// Nor to another team's certificate, should the requirement ever come
+    /// to accept two.
+    nonisolated static func keepsGrant(signedByUs: Bool, running: Signer?, download: Signer?) -> Bool {
+        // Ad-hoc signatures have no signer, and no grant outlasts them.
+        guard signedByUs, let running, let download else { return false }
+        if running.certificate == download.certificate { return true }
+        return running.team != nil && running.team == download.team
+    }
+
+    /// Who signed `app`. Nil if that can't be read, or for an ad-hoc
+    /// signature, which has no certificate.
+    nonisolated static func signer(of app: URL) -> Signer? {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return nil }
+        return signer(of: code)
+    }
+
+    /// Who signed the running app.
+    nonisolated static var ownSigner: Signer? {
+        var me: SecCode?
+        var staticMe: SecStaticCode?
+        guard SecCodeCopySelf([], &me) == errSecSuccess, let me,
+              SecCodeCopyStaticCode(me, [], &staticMe) == errSecSuccess, let staticMe else { return nil }
+        return signer(of: staticMe)
+    }
+
+    private nonisolated static func signer(of code: SecStaticCode) -> Signer? {
         var info: CFDictionary?
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation),
-                                            &info) == errSecSuccess,
-              let certificates = (info as? [String: Any])?[kSecCodeInfoCertificates as String] as? [SecCertificate],
+                                            &info) == errSecSuccess, let info = info as? [String: Any],
+              let certificates = info[kSecCodeInfoCertificates as String] as? [SecCertificate],
               let leaf = certificates.first else { return nil }
-        return SecCertificateCopyData(leaf) as Data
+        // Signing puts the team in the signature only for a certificate
+        // Apple issued; a self-signed one leaves it out.
+        return Signer(certificate: SecCertificateCopyData(leaf) as Data,
+                      team: info[kSecCodeInfoTeamIdentifier as String] as? String)
     }
 
     /// Whether this build is ad-hoc signed, so an update will need the

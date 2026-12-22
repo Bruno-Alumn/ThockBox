@@ -203,11 +203,55 @@ final class UpdateUnpackTests: XCTestCase {
                                         runningAdHoc: false, runningNotarized: false))
     }
 
-    /// An ad-hoc signature has no certificate, so it never counts as signed
-    /// by the running app's certificate (and the grant is reset).
-    func testAnAdHocDownloadHasADifferentCertificate() throws {
+    /// An ad-hoc signature has no certificate, so nobody signed it as far
+    /// as a grant goes (and the grant is reset).
+    func testAnAdHocDownloadHasNoSigner() throws {
         let folder = work.appendingPathComponent("src")
         let app = try makeApp(id: ownID, version: "1.2.0", in: folder)
-        XCTAssertFalse(Updater.hasOwnCertificate(try unpack(zip(app))))
+        let unpacked = try unpack(zip(app))
+        XCTAssertNil(Updater.signer(of: unpacked))
+        XCTAssertFalse(Updater.keepsGrant(signedByUs: true, running: Updater.ownSigner, download: Updater.signer(of: unpacked)))
+    }
+
+    /// A certificate is read from a signature that has one, here a tool
+    /// that comes with macOS. Apple signs those itself and not as a
+    /// developer team, so like a self-signed build it has none.
+    func testASignersCertificateIsRead() throws {
+        let signer = try XCTUnwrap(Updater.signer(of: URL(fileURLWithPath: "/usr/bin/codesign")))
+        XCTAssertFalse(signer.certificate.isEmpty)
+        XCTAssertNil(signer.team)
+        XCTAssertEqual(Updater.signer(of: URL(fileURLWithPath: "/usr/bin/ditto"))?.certificate, signer.certificate)
+        XCTAssertTrue(Updater.keepsGrant(signedByUs: true, running: signer, download: signer))
+    }
+
+    /// When an update keeps the Accessibility grant. It was "only with the
+    /// very same certificate", written for the one move from the
+    /// self-signed certificate to the Developer ID; but a Developer ID is
+    /// renewed every five years, the renewed one is another certificate of
+    /// the same team, and macOS goes by the team. Everyone would have been
+    /// sent to grant access again for nothing.
+    func testWhichUpdatesKeepTheGrant() {
+        let selfSigned = Updater.Signer(certificate: Data([1]), team: nil)
+        let developerID = Updater.Signer(certificate: Data([2]), team: "22R95V8NA5")
+        let renewed = Updater.Signer(certificate: Data([3]), team: "22R95V8NA5")
+        let anotherTeam = Updater.Signer(certificate: Data([4]), team: "OTHERTEAM1")
+        let anotherSelfSigned = Updater.Signer(certificate: Data([5]), team: nil)
+
+        // The same certificate, whichever kind.
+        XCTAssertTrue(Updater.keepsGrant(signedByUs: true, running: selfSigned, download: selfSigned))
+        XCTAssertTrue(Updater.keepsGrant(signedByUs: true, running: developerID, download: developerID))
+        // A renewed Developer ID of the same team.
+        XCTAssertTrue(Updater.keepsGrant(signedByUs: true, running: developerID, download: renewed))
+        // From the self-signed certificate to the Developer ID (1.11.4 to
+        // 1.11.5): a grant from 1.11.3 or earlier names only the first.
+        XCTAssertFalse(Updater.keepsGrant(signedByUs: true, running: selfSigned, download: developerID))
+        // Another team, or another self-signed certificate.
+        XCTAssertFalse(Updater.keepsGrant(signedByUs: true, running: developerID, download: anotherTeam))
+        XCTAssertFalse(Updater.keepsGrant(signedByUs: true, running: selfSigned, download: anotherSelfSigned))
+        // Nothing that doesn't meet the running app's requirement, and
+        // nothing to or from an ad-hoc build.
+        XCTAssertFalse(Updater.keepsGrant(signedByUs: false, running: developerID, download: developerID))
+        XCTAssertFalse(Updater.keepsGrant(signedByUs: true, running: nil, download: developerID))
+        XCTAssertFalse(Updater.keepsGrant(signedByUs: true, running: developerID, download: nil))
     }
 }
