@@ -475,6 +475,43 @@ final class AppStateTests: XCTestCase {
         XCTAssertTrue(state.heldKeys.isEmpty)
     }
 
+    /// Tab into a password field is heard going down and never coming up:
+    /// the field takes the keyboard while the key is down. The press used
+    /// to stay on record until Tab was heard again, and if that was Tab
+    /// leaving the field, with its press hidden, the release clicked alone.
+    /// A moment after Tab or Return goes down, what's still on record under
+    /// secure input is forgotten.
+    func testAPressLeftDownWhenAPasswordFieldTakesTheKeyboardIsForgotten() {
+        let state = AppState(defaults: defaults)
+        var passwordField = false
+        state.isSecureInputOn = { passwordField }
+        keyDown(state, 0)
+        XCTAssertFalse(state.secureInputCheckIsDue, "a letter doesn't move between fields")
+        state.handle(.keyUp(keycode: 0))
+
+        keyDown(state, 48)
+        XCTAssertTrue(state.secureInputCheckIsDue)
+        state.forgetPressesUnderSecureInput()
+        XCTAssertEqual(state.heldKeys, [48], "no password field: Tab is only held")
+        passwordField = true
+        state.forgetPressesUnderSecureInput()
+        XCTAssertTrue(state.heldKeys.isEmpty, "its release won't come")
+
+        // The check runs by itself after Return and keypad Enter too.
+        for key: UInt16 in [36, 76] {
+            passwordField = false
+            keyDown(state, key)
+            XCTAssertEqual(state.heldKeys, [key])
+            passwordField = true
+            let deadline = Date().addingTimeInterval(10)
+            while !state.heldKeys.isEmpty, Date() < deadline {
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            }
+            XCTAssertTrue(state.heldKeys.isEmpty, "forgotten \(AppState.secureInputCheckDelay) s after key \(key) went down")
+            XCTAssertFalse(state.secureInputCheckIsDue)
+        }
+    }
+
     /// Turning sounds on with ⌃⌘K mustn't play releases for K, ⌃ and ⌘
     /// that had no press; the next key press ends that.
     func testShortcutReleasesDontClick() {

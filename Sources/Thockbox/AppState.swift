@@ -1180,6 +1180,40 @@ final class AppState: ObservableObject {
     /// Keys whose press was heard and whose release is still to come (for tests).
     var heldKeys: Set<UInt16> { dynamics.heldKeys }
 
+    /// Whether an app holds secure input right now; tests replace it.
+    var isSecureInputOn: () -> Bool = { SecureInput.isOn }
+    private var secureInputCheck: DispatchWorkItem?
+    /// Whether that check is about to run (for tests).
+    var secureInputCheckIsDue: Bool { secureInputCheck != nil }
+    /// Long enough for the field a key moved to to have taken the keyboard.
+    static let secureInputCheckDelay: TimeInterval = 0.3
+
+    /// Tab or Return into a password field is heard going down but not
+    /// coming up: secure input begins while the key is down, and macOS
+    /// sends other apps no key events under it. The press stayed on
+    /// record, and the same key's next release to be heard clicked alone:
+    /// Tab again to leave the field, whose own press was hidden. So a
+    /// moment after one of these keys goes down, presses still on record
+    /// under secure input are forgotten. Only these keys, which move
+    /// between fields, and one check for a run of them: every other press
+    /// costs three comparisons.
+    private func checkSecureInputSoon() {
+        secureInputCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.secureInputCheck = nil
+            self?.forgetPressesUnderSecureInput()
+        }
+        secureInputCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.secureInputCheckDelay, execute: work)
+    }
+
+    /// Internal so tests can run it without waiting.
+    func forgetPressesUnderSecureInput() {
+        guard isSecureInputOn(), !dynamics.heldKeys.isEmpty else { return }
+        dynamics.releaseAll()
+        klog.notice("secure input began with a key down: its release stays silent")
+    }
+
     /// Plain copies of what every key press reads. Reading a @Published
     /// value takes ~0.4 µs, and a press with its release read ten of them:
     /// more than the rest of `handle` apart from playing the sound.
@@ -1254,6 +1288,8 @@ final class AppState: ObservableObject {
                 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
             }
             stats.record()
+            // Tab, Return and Enter can move into a password field.
+            if keycode == 48 || keycode == 36 || keycode == 76 { checkSecureInputSoon() }
         case let .keyUp(keycode):
             // The press is over whether or not its release plays. Left on
             // record when sounds went off or muted with the key down, it
