@@ -331,6 +331,25 @@ final class StatsStoreTests: XCTestCase {
     }
 
 
+    /// Counts are saved soon after typing, not only every 100 keys and at
+    /// quit: a crash, a force quit or a power cut lost up to 99 of them.
+    func testCountsAreSavedSoonAfterTyping() {
+        let suite = TestStore.name()
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = StatsStore(defaults: defaults, saveDelay: 0.1)
+        for _ in 0..<7 { store.record() }
+        XCTAssertEqual(defaults.integer(forKey: "statsToday"), 0, "not on every key")
+
+        // However long a busy Mac takes to get to it.
+        let giveUp = Date().addingTimeInterval(10)
+        while defaults.integer(forKey: "statsToday") == 0, Date() < giveUp {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(defaults.integer(forKey: "statsToday"), 7)
+        XCTAssertEqual(defaults.integer(forKey: "statsTotal"), 7)
+    }
+
     func testChartBarsReadAsKeystrokes() {
         // In the Mac's own digits, like the last line: "٠" where the region is set to Arabic.
         XCTAssertEqual(KeystrokeChart.spoken(0), 0.formatted() + " keystrokes")

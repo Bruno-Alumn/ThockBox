@@ -217,10 +217,18 @@ final class StatsStore: ObservableObject {
     private var stats: KeystrokeStats
     private var refreshPending = false
     private let refreshDelay = 0.5
+    /// Counts are saved this long after typing starts or goes on, at the
+    /// latest. Every `saveEvery` keys alone left up to 99 for the next quit
+    /// to save, and a crash, a force quit or a power cut isn't a quit. A
+    /// save is a few round trips to the defaults service: one for each ten
+    /// seconds of typing, and none per key.
+    private let saveDelay: TimeInterval
+    private var savePending = false
 
-    init(defaults: UserDefaults) {
+    init(defaults: UserDefaults, saveDelay: TimeInterval = 10) {
         stats = KeystrokeStats(defaults: defaults)
         shown = stats
+        self.saveDelay = saveDelay
     }
 
     func record() {
@@ -231,6 +239,19 @@ final class StatsStore: ObservableObject {
             guard let self else { return }
             refreshPending = false
             shown = stats
+            saveSoon()
+        }
+    }
+
+    /// Started from the refresh, which runs twice a second at most, so a
+    /// key press does no more than it did.
+    private func saveSoon() {
+        guard !savePending else { return }
+        savePending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + saveDelay) { [weak self] in
+            guard let self else { return }
+            savePending = false
+            stats.flush()
         }
     }
 
