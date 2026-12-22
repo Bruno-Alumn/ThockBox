@@ -15,10 +15,15 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private var titleUpdates: AnyCancellable?
     let navigation = SettingsNavigation()
 
+    /// Whether Settings has been opened and not closed since. Minimized
+    /// counts as open.
+    private(set) var isOpen = false
+
     /// Brings up the window, on `page` if given.
     func show(_ page: SettingsPage? = nil) {
         let window = self.window ?? makeWindow()
         self.window = window
+        isOpen = true
         if let page { navigation.page = page }
         NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
@@ -56,6 +61,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        isOpen = false
         Self.backToMenuBar(closing: notification.object as? NSWindow)
     }
 
@@ -74,14 +80,34 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     /// Hides the Dock icon and app menu again, unless another ThockBox
-    /// window (Settings or the welcome window) is still open. A minimized
-    /// window is still open, though it doesn't count as visible: without
-    /// the Dock icon there'd be nowhere to bring it back from.
+    /// window (Settings or the welcome window) is still open.
     static func backToMenuBar(closing: NSWindow?) {
-        let othersOpen = NSApp.windows.contains {
-            $0 !== closing && ($0.isVisible || $0.isMiniaturized) && $0.styleMask.contains(.titled)
+        if !keepsDockIcon(shared.windows(except: closing)) { NSApp.setActivationPolicy(.accessory) }
+    }
+
+    /// One of the app's windows, as far as its Dock icon goes.
+    struct Shown: Equatable {
+        var visible: Bool
+        var minimized = false
+        /// Has a title bar: Settings, Welcome, What's New, an alert, a file
+        /// panel. The menu bar item sits in a window of its own without one.
+        var titled = true
+    }
+
+    private func windows(except closing: NSWindow?) -> [Shown] {
+        NSApp.windows.filter { $0 !== closing }.map {
+            // Settings closed while it was minimized (from its Dock tile)
+            // is closed, whatever the window still says of itself.
+            Shown(visible: $0.isVisible, minimized: $0.isMiniaturized && ($0 !== window || isOpen),
+                  titled: $0.styleMask.contains(.titled))
         }
-        if !othersOpen { NSApp.setActivationPolicy(.accessory) }
+    }
+
+    /// Whether ThockBox stays in the Dock with these windows left. A
+    /// minimized window is still open, though it doesn't count as visible:
+    /// without the Dock icon there'd be nowhere to bring it back from.
+    nonisolated static func keepsDockIcon(_ others: [Shown]) -> Bool {
+        others.contains { $0.titled && ($0.visible || $0.minimized) }
     }
 }
 
