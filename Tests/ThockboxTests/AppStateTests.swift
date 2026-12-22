@@ -344,6 +344,34 @@ final class AppStateTests: XCTestCase {
         XCTAssertTrue(state.enabled, "back on when the Focus ends")
     }
 
+    /// Sounds turned back on in the middle of a Focus that turns them off
+    /// aren't kept off by it any more, so a Turn Off For chosen after that
+    /// brings them back at the time the menu shows. It waited for the Focus
+    /// to end instead, which can be hours later.
+    func testATimedOffAfterSoundsWereTurnedBackOnDuringAFocusEndsOnTime() {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.enabled = true    // by hand, in the menu
+        state.turnOff(for: 900, now: now)
+        let relaunched = AppState(defaults: defaults)
+        state.resumeIfDue(now: now.addingTimeInterval(900))
+        XCTAssertTrue(state.enabled, "at the time the menu showed")
+        XCTAssertNil(state.offUntil)
+
+        relaunched.resumeIfDue(now: now.addingTimeInterval(900))
+        XCTAssertTrue(relaunched.enabled, "also after a relaunch in between")
+
+        // Once the Focus turns sounds off again (macOS applies it again, or
+        // another Focus takes over), a timed off waits for it as before.
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.turnOff(for: 900, now: now)
+        state.resumeIfDue(now: now.addingTimeInterval(900))
+        XCTAssertFalse(state.enabled, "the Focus keeps sounds off again")
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertTrue(state.enabled)
+    }
+
     /// The other way round is unchanged: the Focus ends first, and the timed
     /// off runs on to its time.
     func testAFocusEndingDuringATimedOffLeavesItRunning() {
@@ -479,6 +507,9 @@ final class AppStateTests: XCTestCase {
         let state = AppState(defaults: defaults)
         state.turnOff(for: 3600, now: now)
         state.applyFocusFilter(soundsOn: false, packID: nil, now: now.addingTimeInterval(600))
+        // Held, not left running to be waited out: the menu would go on
+        // showing a time at which, with the Focus still on, nothing happens.
+        XCTAssertNil(state.offUntil, "held by the Focus")
         state.resumeIfDue(now: now.addingTimeInterval(3600))
         XCTAssertFalse(state.enabled, "the Focus still says off")
         XCTAssertNil(AppState(defaults: defaults).offUntil, "also after a relaunch during the Focus")
@@ -500,6 +531,79 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(relaunched.offUntil?.timeIntervalSince(now) ?? 0, 3600, accuracy: 0.001)
         relaunched.resumeIfDue(now: now.addingTimeInterval(3601))
         XCTAssertTrue(relaunched.enabled)
+    }
+
+    /// A timed off started while a Focus holds an earlier one takes its
+    /// place, as it does with no Focus on. The Focus ending used to bring
+    /// the earlier one's time back: 15 minutes chosen in the menu became
+    /// what was left of the hour chosen before the Focus.
+    func testATimedOffStartedDuringAFocusReplacesTheOneItHolds() {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600, now: now)
+        state.applyFocusFilter(soundsOn: false, packID: nil, now: now.addingTimeInterval(60))
+        state.enabled = true   // the menu's Turn Off For needs sounds on
+        state.turnOff(for: 900, now: now.addingTimeInterval(120))
+        state.applyFocusFilter(soundsOn: true, packID: nil, now: now.addingTimeInterval(300))
+        XCTAssertFalse(state.enabled)
+        XCTAssertEqual(state.offUntil, now.addingTimeInterval(1020), "the time the menu showed")
+        state.resumeIfDue(now: now.addingTimeInterval(1020))
+        XCTAssertTrue(state.enabled)
+
+        // A longer one, from Shortcuts or a script, isn't cut short either.
+        state.turnOff(for: 900, now: now)
+        state.applyFocusFilter(soundsOn: false, packID: nil, now: now.addingTimeInterval(60))
+        state.turnOff(for: 7200, now: now.addingTimeInterval(120))
+        state.applyFocusFilter(soundsOn: true, packID: nil, now: now.addingTimeInterval(300))
+        XCTAssertEqual(state.offUntil, now.addingTimeInterval(7320))
+        state.resumeIfDue(now: now.addingTimeInterval(900))
+        XCTAssertFalse(state.enabled, "the first one's time means nothing now")
+    }
+
+    /// "Off" from a script or a shortcut ends a timed off that a Focus is
+    /// holding, as it ends one that's running. The held one used to start
+    /// again when the Focus ended and turn sounds back on at its time.
+    func testTurningSoundsOffEndsATimedOffAFocusHolds() {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        for focusEnds in [300.0, 7200] {
+            state.enabled = true
+            state.turnOff(for: 3600, now: now)
+            state.applyFocusFilter(soundsOn: false, packID: nil, now: now.addingTimeInterval(60))
+            state.turnOff()
+            state.applyFocusFilter(soundsOn: true, packID: nil, now: now.addingTimeInterval(focusEnds))
+            XCTAssertFalse(state.enabled, "the Focus ended after \(focusEnds) s")
+            XCTAssertNil(state.offUntil, "nothing is left to turn them back on")
+        }
+    }
+
+    /// A Focus that turns sounds off, applied while one already does (one
+    /// Focus taking over from another, or macOS applying the same one
+    /// again), leaves a timed off started during the first running. It was
+    /// dropped: sounds that were off before the Focus then stayed off for
+    /// good, though the timed off had said when they would come back.
+    func testASecondFocusKeepsATimedOffStartedDuringTheFirst() {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.enabled = false
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.turnOff(for: 900, now: now)   // from Shortcuts or a script
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        XCTAssertEqual(state.offUntil, now.addingTimeInterval(900), "still running")
+        state.resumeIfDue(now: now.addingTimeInterval(900))
+        XCTAssertFalse(state.enabled, "the Focus keeps sounds off")
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertTrue(state.enabled, "back on, as the timed off said")
+
+        // And when the second Focus ends first, it runs on to its time.
+        state.enabled = false
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.turnOff(for: 900, now: now)
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertFalse(state.enabled)
+        state.resumeIfDue(now: now.addingTimeInterval(900))
+        XCTAssertTrue(state.enabled)
     }
 
     /// Sounds turned off by hand during a Focus that only picks a set stay

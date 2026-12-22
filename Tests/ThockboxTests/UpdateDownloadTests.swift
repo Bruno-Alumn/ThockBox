@@ -24,6 +24,33 @@ private final class StubDownload: URLProtocol {
     }
 }
 
+/// A download that never finishes: it states `statedSize` bytes if given,
+/// sends the first `firstBytes`, and then nothing more until it's stopped.
+private final class EndlessDownload: URLProtocol {
+    static var statedSize: Int?
+    static var firstBytes = 0
+    static var stopped: XCTestExpectation?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func stopLoading() {
+        Self.stopped?.fulfill()
+        Self.stopped = nil
+    }
+
+    override func startLoading() {
+        // With its type, as GitHub sends it: without one the response is
+        // held back until enough has come to guess the type from.
+        var headers = ["Content-Type": "application/octet-stream"]
+        headers["Content-Length"] = Self.statedSize.map { "\($0)" }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200,
+                                       httpVersion: "HTTP/1.1", headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(count: Self.firstBytes))
+    }
+}
+
 /// The update's download: kept when it's a plausible size, and given up on
 /// when it's larger than any release could be.
 final class UpdateDownloadTests: XCTestCase {
@@ -65,6 +92,37 @@ final class UpdateDownloadTests: XCTestCase {
             StubDownload.reply = .success((200, Data(count: 5001), statesSize))
             let refusal = await download(limit: 5000)
             XCTAssertEqual(refusal, "The download is too large to be ThockBox.", "states its size: \(statesSize)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "nothing is kept")
+        }
+    }
+
+    /// It's given up on while it's still arriving, not once all of it is
+    /// here: that is what keeps a wrong file from filling the disk. By the
+    /// size it states, or without one, by what has come so far.
+    func testADownloadOverTheLimitIsGivenUpOnBeforeItHasArrived() async {
+        for (statedSize, firstBytes) in [(1_000_000_000, 1000), (nil, 6000)] as [(Int?, Int)] {
+            EndlessDownload.statedSize = statedSize
+            EndlessDownload.firstBytes = firstBytes
+            let stopped = expectation(description: "the download is stopped")
+            EndlessDownload.stopped = stopped
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [EndlessDownload.self]
+            let session = URLSession(configuration: config)
+            let file = self.file
+            let download = Task { () -> String? in
+                do {
+                    try await Updater.download(URL(string: "https://example.com/ThockBox-1.2.0.dmg")!, to: file,
+                                               limit: 5000, session: session)
+                    return nil
+                } catch {
+                    return (error as? UpdateError)?.message ?? "\(error)"
+                }
+            }
+            await fulfillment(of: [stopped], timeout: 5)
+            // Ends the download in a run where nothing gave up on it.
+            session.invalidateAndCancel()
+            let refusal = await download.value
+            XCTAssertEqual(refusal, "The download is too large to be ThockBox.", "states its size: \(statedSize != nil)")
             XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "nothing is kept")
         }
     }

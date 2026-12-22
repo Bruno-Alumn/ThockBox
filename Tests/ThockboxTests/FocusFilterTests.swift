@@ -102,6 +102,44 @@ final class FocusFilterTests: XCTestCase {
         XCTAssertEqual(state.selectedPackID, "cream")
     }
 
+    /// A Turn Off For started during a Focus that turns sounds off runs to
+    /// its own time when the Focus ends first, as the menu says. With
+    /// sounds on before the Focus, they used to come on as it ended and
+    /// the time was dropped. One the Focus was holding already carried on.
+    func testATimedOffStartedDuringAFocusRunsToItsOwnTime() {
+        let now = Date()
+        let state = makeState()
+        state.enabled = true
+        state.applyFocusFilter(soundsOn: false, packID: nil, now: now)
+        state.turnOff(for: 3600, now: now)
+        state.applyFocusFilter(soundsOn: true, packID: nil, now: now.addingTimeInterval(600))
+        XCTAssertFalse(state.enabled, "started from Shortcuts or a script")
+        XCTAssertEqual(state.offUntil, now.addingTimeInterval(3600))
+        state.resumeIfDue(now: now.addingTimeInterval(3601))
+        XCTAssertTrue(state.enabled)
+        XCTAssertNil(state.offUntil)
+
+        // From the menu, after turning sounds back on during the Focus.
+        state.applyFocusFilter(soundsOn: false, packID: nil, now: now)
+        state.enabled = true
+        state.turnOff(for: 900, now: now)
+        state.applyFocusFilter(soundsOn: true, packID: nil, now: now.addingTimeInterval(300))
+        XCTAssertFalse(state.enabled, "started from the menu")
+        XCTAssertEqual(state.offUntil, now.addingTimeInterval(900))
+
+        // Going on to a Focus that only picks a set is the same.
+        state.enabled = true
+        state.applyFocusFilter(soundsOn: false, packID: nil, now: now)
+        state.turnOff(for: 3600, now: now)
+        state.applyFocusFilter(soundsOn: true, packID: "holy-panda", now: now.addingTimeInterval(600))
+        XCTAssertFalse(state.enabled, "a Focus that only picks a set took over")
+        XCTAssertEqual(state.offUntil, now.addingTimeInterval(3600))
+        state.applyFocusFilter(soundsOn: true, packID: nil, now: now.addingTimeInterval(1200))
+        XCTAssertFalse(state.enabled)
+        state.resumeIfDue(now: now.addingTimeInterval(3601))
+        XCTAssertTrue(state.enabled)
+    }
+
     /// Sounds turned on during a Focus that turns them off stay on when it
     /// ends, also when they were off before it began. The Focus ending
     /// used to turn them off again: for good, or until the time of a timed
