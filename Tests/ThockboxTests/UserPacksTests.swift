@@ -100,7 +100,8 @@ final class UserPacksTests: XCTestCase {
         let exported = shared.appendingPathComponent("Desk Board")
         try UserPacks.export(original, as: exported)
         try Data().write(to: exported.appendingPathComponent("stale.txt"))
-        try UserPacks.export(original, as: exported) // replacing, as confirmed in the save panel
+        // Replacing, as confirmed in the save panel.
+        try UserPacks.export(original, as: exported, moveToTrash: moveToTestTrash)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: shared.path), ["Desk Board"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: exported.appendingPathComponent("stale.txt").path))
 
@@ -143,6 +144,32 @@ final class UserPacksTests: XCTestCase {
         try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
         try UserPacks.export(added, as: shared.appendingPathComponent(UserPacks.exportName(for: added)))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: shared.path), ["Cream-Lubed"])
+    }
+
+    /// Exporting over a folder that's already there moves that folder to
+    /// the Trash. It used to be deleted for good, and the name offered is
+    /// the set's: often the name of the folder the recordings came from,
+    /// which can hold more than the set took.
+    func testExportingOverAFolderMovesItToTheTrash() throws {
+        let folder = try recordings("Desk Board", ["a.mp3": "press/GENERIC_R1.mp3", "notes.txt": "LICENSE"])
+        try longRecording(at: folder.appendingPathComponent("whole take.wav"))
+        _ = try UserPacks.importPack(from: [folder], into: library)
+        let added = try XCTUnwrap(SoundPack.discover(in: library).first)
+
+        // Exported beside the recordings, under the set's name: theirs.
+        try UserPacks.export(added, as: folder, moveToTrash: moveToTestTrash)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["a.mp3", "pack.json"])
+        let trashed = testTrash.appendingPathComponent("Desk Board")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: trashed.path).sorted(),
+                       ["a.mp3", "notes.txt", "whole take.wav"], "what the set didn't take is still there")
+
+        // On a disk without a Trash the folder is replaced, as the panel said.
+        struct NoTrash: Error {}
+        try Data().write(to: folder.appendingPathComponent("stale.txt"))
+        try UserPacks.export(added, as: folder) { _ in throw NoTrash() }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["a.mp3", "pack.json"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: work.path).sorted(),
+                       ["Desk Board", "Library", "Trash"], "nothing else left behind")
     }
 
     /// A hand-made or bundled set (a folder with pack.json and subfolders).
@@ -393,10 +420,15 @@ final class UserPacksTests: XCTestCase {
     }
 
     /// Stands in for the Trash: a folder beside the test's sets.
+    private var testTrash: URL { work.appendingPathComponent("Trash") }
+
+    private func moveToTestTrash(_ item: URL) throws {
+        try FileManager.default.createDirectory(at: testTrash, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: item, to: testTrash.appendingPathComponent(item.lastPathComponent))
+    }
+
     private func moveToTestTrash(_ pack: SoundPack) throws {
-        let trash = work.appendingPathComponent("Trash")
-        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
-        try FileManager.default.moveItem(at: pack.url, to: trash.appendingPathComponent(pack.url.lastPathComponent))
+        try moveToTestTrash(pack.url)
     }
 
     /// Adding a set switches to it, and the choice is saved, so it's still

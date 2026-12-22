@@ -232,19 +232,33 @@ enum UserPacks {
 
     /// Copies a set to `target`, a folder ready to share and to add again
     /// with Add Your Own. Something already there was confirmed for
-    /// replacing in the save panel, and is swapped out in one step.
-    static func export(_ pack: SoundPack, as target: URL) throws {
+    /// replacing in the save panel. It goes to the Trash, not away for
+    /// good: the name offered is the set's, which is often the name of the
+    /// folder its recordings came from, and that folder can hold more than
+    /// the set took (the takes that were too long, a project file).
+    static func export(_ pack: SoundPack, as target: URL,
+                       moveToTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
         let fm = FileManager.default
         guard fm.fileExists(atPath: target.path) else {
             try fm.copyItem(at: pack.url, to: target)
             return
         }
+        // The new copy is made first, so what's there only moves once
+        // there's something to put in its place.
         let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                  appropriateFor: target, create: true)
         defer { try? fm.removeItem(at: staging) }
         let copy = staging.appendingPathComponent(target.lastPathComponent)
         try fm.copyItem(at: pack.url, to: copy)
-        _ = try fm.replaceItemAt(target, withItemAt: copy)
+        do {
+            try moveToTrash(target)
+        } catch {
+            // A disk without a Trash (some network volumes): swapped out in
+            // one step, as the save panel said it would be.
+            _ = try fm.replaceItemAt(target, withItemAt: copy)
+            return
+        }
+        try fm.moveItem(at: copy, to: target)
     }
 
     /// A new, empty pack folder with an id made from `name` ("My Board" →
