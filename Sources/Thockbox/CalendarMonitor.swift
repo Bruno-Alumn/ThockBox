@@ -82,15 +82,31 @@ final class CalendarMonitor {
         return status == .authorized
     }
 
+    /// What a look at System Settings changes: access is `allowed` there
+    /// now, and `access` is what was known before.
+    enum AccessChange { case unchanged, allowed, withdrawn }
+
+    /// The deciding part of `refreshAccess`, apart from asking macOS.
+    /// Nothing changes before the first answer has come, and macOS isn't
+    /// asked: the request made at the start reports that one itself.
+    static func accessChange(from access: Access, allowed: @autoclosure () -> Bool) -> AccessChange {
+        switch access {
+        case .unknown: .unchanged
+        case .denied: allowed() ? .allowed : .unchanged
+        case .granted: allowed() ? .unchanged : .withdrawn
+        }
+    }
+
     /// Picks up Calendars access switched on or off in System Settings
     /// since it was first decided; nothing announces that change.
     func refreshAccess() {
-        guard access != .unknown else { return }
-        let allowed = Self.isAuthorized
-        if allowed, access != .granted {
+        switch Self.accessChange(from: access, allowed: Self.isAuthorized) {
+        case .unchanged:
+            break
+        case .allowed:
             store.reset()
             accessDecided(true)
-        } else if !allowed, access == .granted {
+        case .withdrawn:
             access = .denied
             onAccess(.denied)
             timer?.invalidate()
