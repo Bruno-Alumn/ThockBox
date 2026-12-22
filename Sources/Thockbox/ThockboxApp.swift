@@ -93,9 +93,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let notes = WhatsNew.afterLaunch(usedBefore: !isNew)
         if isNew {
             WelcomeWindow.shared.show(askingForAccess: true)
-        } else if defaults.bool(forKey: "showSettingsAfterUpdate") {
-            defaults.set(false, forKey: "showSettingsAfterUpdate")
-            MainWindow.shared.show()
+        } else if defaults.bool(forKey: MainWindow.needsAccessAgainKey) {
+            defaults.set(false, forKey: MainWindow.needsAccessAgainKey)
+            MainWindow.shared.show(askingForAccess: true)
         } else if let notes {
             WhatsNewWindow.shared.show(notes)
         }

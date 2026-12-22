@@ -19,8 +19,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
     /// counts as open.
     private(set) var isOpen = false
 
-    /// Brings up the window, on `page` if given.
-    func show(_ page: SettingsPage? = nil) {
+    /// Brings up the window, on `page` if given. `askingForAccess` when it
+    /// opens because this build needs Accessibility access again: macOS's
+    /// prompt follows the window.
+    func show(_ page: SettingsPage? = nil, askingForAccess: Bool = false) {
         let window = self.window ?? makeWindow()
         self.window = window
         isOpen = true
@@ -28,6 +30,29 @@ final class MainWindow: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if askingForAccess { Self.askForAccessOverWindow() }
+    }
+
+    /// Set by the updater when the new build can't keep its Accessibility
+    /// grant: the next launch opens Settings, which says why.
+    nonisolated static let needsAccessAgainKey = "showSettingsAfterUpdate"
+
+    /// Whether a window that opens at launch asks for Accessibility access
+    /// once it's up, so startup mustn't ask before it: the welcome window
+    /// on a new install, Settings after an update that lost the grant.
+    nonisolated static func launchWindowAsksForAccess(defaults: UserDefaults) -> Bool {
+        WelcomeWindow.isNeeded(defaults: defaults) || defaults.bool(forKey: needsAccessAgainKey)
+    }
+
+    /// macOS's Accessibility prompt, after a window of ours is up: asked
+    /// any earlier, the window opens over it and hides its buttons. The
+    /// prompt only comes forward once ThockBox steps back from the front.
+    static func askForAccessOverWindow() {
+        guard !Permissions.isTrusted else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            _ = Permissions.requestIfNeeded()
+            NSApp.deactivate()
+        }
     }
 
     private func makeWindow() -> NSWindow {
