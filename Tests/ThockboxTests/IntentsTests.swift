@@ -7,6 +7,10 @@ final class IntentsTests: XCTestCase {
     private var saved: (enabled: Bool, volume: Float, pack: String)!
 
     override func setUp() async throws {
+        // Not the test runner's own defaults, which every test run on the
+        // Mac shares: with "holy-panda" left there as the set, the test of
+        // the set action passed without the action doing anything.
+        SharedAppState.isolate()
         let state = AppState.shared
         saved = (state.enabled, state.volume, state.selectedPackID)
     }

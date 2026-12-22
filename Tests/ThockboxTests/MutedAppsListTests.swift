@@ -4,9 +4,11 @@ import XCTest
 final class MutedAppsListTests: XCTestCase {
     /// The app's name, not its file name, whatever Finder shows.
     func testAppNameComesFromTheBundle() throws {
-        let safari = URL(fileURLWithPath: "/Applications/Safari.app")
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: safari.path))
-        XCTAssertEqual(MutedAppsList.appName(safari), "Safari")
+        // An app with one name in every language: Safari's is translated
+        // (Arabic, for one), and the name comes back in the Mac's language.
+        let player = URL(fileURLWithPath: "/System/Applications/QuickTime Player.app")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: player.path))
+        XCTAssertEqual(MutedAppsList.appName(player), "QuickTime Player")
         let missing = URL(fileURLWithPath: "/nonexistent/Some Tool.app")
         XCTAssertEqual(MutedAppsList.appName(missing), "Some Tool")
     }
@@ -27,7 +29,8 @@ final class MutedAppsListTests: XCTestCase {
     }
 
     func testAnInstalledAppIsFoundByItsBundleID() throws {
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: "/Applications/Safari.app"))
-        XCTAssertEqual(AppLookup().app("com.apple.Safari").name, "Safari")
+        // QuickTime Player, as above: the same name in every language.
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: "/System/Applications/QuickTime Player.app"))
+        XCTAssertEqual(AppLookup().app("com.apple.QuickTimePlayerX").name, "QuickTime Player")
     }
 }

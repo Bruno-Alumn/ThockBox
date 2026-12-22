@@ -7,7 +7,11 @@ import ServiceManagement
 /// Central app state: user settings (persisted to UserDefaults), the audio
 /// engine, the key listener, and keystroke stats.
 final class AppState: ObservableObject {
-    static let shared = AppState()
+    /// Where `shared` keeps its settings. Tests set this before they first
+    /// use `shared`: under XCTest the standard defaults are the test
+    /// runner's own, read and written by every test run on the Mac.
+    static var sharedDefaults = UserDefaults.standard
+    static let shared = AppState(defaults: sharedDefaults)
 
     let engine = SoundEngine()
     let listener = KeyListener()

@@ -15,7 +15,9 @@ final class MediaAppsTests: XCTestCase {
     }
 
     func testNamesComeFromTheApp() {
-        XCTAssertEqual(MediaApps.name("com.apple.Music"), "Music")
+        // QuickTime Player is on every Mac and has that name in every
+        // language. Music is "Musik" on a Mac set to German, "Música" in Spanish.
+        XCTAssertEqual(MediaApps.name("com.apple.QuickTimePlayerX"), "QuickTime Player")
         XCTAssertEqual(MediaApps.name("process:afplay"), "afplay")
         XCTAssertEqual(MediaApps.name("process:"), "Other audio")
         XCTAssertEqual(MediaApps.name("com.example.not-installed"), "com.example.not-installed")

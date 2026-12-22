@@ -24,6 +24,8 @@ final class ScriptingTests: XCTestCase {
 
     /// AppleScript can start a timed off by setting `off until`, and end it.
     func testSettingOffUntilTurnsSoundsOffAndOn() {
+        // A store of its own, not the test runner's defaults.
+        SharedAppState.isolate()
         let state = AppState.shared
         let wasEnabled = state.enabled
         defer { state.enabled = wasEnabled }
@@ -140,6 +142,7 @@ final class ScriptingTests: XCTestCase {
     }
 
     func testExtraSoundsCanBeScripted() {
+        SharedAppState.isolate()
         let state = AppState.shared
         let was = state.returnDing
         defer { state.returnDing = was }
