@@ -49,6 +49,12 @@ enum KeyMap {
         for (i, code) in fRow.enumerated() {
             t[code] = KeyInfo(keyClass: .row0, x: Float(i) / Float(fRow.count - 1))
         }
+        // F13–F20, right of F12 on a keyboard with a number pad: the same
+        // sound, from the right. Left out, they played the set's default
+        // sound from the middle, unlike the rest of their row.
+        for code: UInt16 in [105, 107, 113, 106, 64, 79, 80, 90] {
+            t[code] = KeyInfo(keyClass: .row0, x: 1.0)
+        }
         t[49] = KeyInfo(keyClass: .space, x: 0.5)          // space
         t[36] = KeyInfo(keyClass: .enter, x: 0.95)         // return
         t[76] = KeyInfo(keyClass: .enter, x: 1.0)          // keypad enter
