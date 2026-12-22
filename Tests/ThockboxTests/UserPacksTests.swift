@@ -282,6 +282,44 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
     }
 
+    /// A set takes up to 500 recordings, over twice a full keyboard with a
+    /// press and a release for every key. A folder of thousands used to be
+    /// added whole: every file opened then, and decoded at each launch.
+    /// It's refused before any is opened, with how many there are.
+    func testMoreRecordingsThanASetTakesAreRefused() throws {
+        let folder = work.appendingPathComponent("Everything")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Not audio, and never opened to find out.
+        for i in 0...UserPacks.mostSounds { try Data().write(to: folder.appendingPathComponent("\(i).wav")) }
+        XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library)) { error in
+            XCTAssertEqual(error.localizedDescription,
+                           "There are \(501.formatted()) audio files here. A switch set takes up to 500.")
+        }
+        // One fewer is within the limit, and judged as any folder is.
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("0.wav"))
+        XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library)) { error in
+            XCTAssertTrue(error.localizedDescription.hasPrefix("These files couldn't be read as audio."),
+                          error.localizedDescription)
+        }
+
+        // The same for a set that lists them in its pack.json.
+        let listed = try recordings("Listed", ["a.mp3": "press/GENERIC_R1.mp3"])
+        func attempt(_ count: Int) throws -> String {
+            let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: (1..<count).map { "\($0).wav" })]
+            try UserPacks.write(SoundPackManifest(id: "listed", name: "Listed", keys: keys), to: listed)
+            return try UserPacks.importPack(from: [listed], into: library)
+        }
+        XCTAssertThrowsError(try attempt(501)) { error in
+            XCTAssertEqual(error.localizedDescription,
+                           "This set lists \(501.formatted()) sounds. A switch set takes up to 500.")
+        }
+        XCTAssertThrowsError(try attempt(500)) { error in
+            XCTAssertTrue(error.localizedDescription.hasPrefix("This set lists sounds that are missing"),
+                          error.localizedDescription)
+        }
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
+    }
+
     /// The name is the set's row in every list of sets. One left empty used
     /// to be a blank row; the folder's name stands in.
     func testASetWithoutANameIsNamedAfterItsFolder() throws {

@@ -233,6 +233,34 @@ final class MechvibesPackTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.path), [], "nothing left behind")
     }
 
+    /// Each sound a pack defines is written out as a file of the new set.
+    /// A config.json with thousands isn't a keyboard, which has a press and
+    /// a release for each key at most: it's refused like any set with more
+    /// recordings than one takes. It used to be written out whole, and
+    /// decoded at every launch from then on.
+    func testAPackDefiningThousandsOfSoundsIsRefused() throws {
+        func attempt(_ count: Int) throws -> String {
+            let defines = Dictionary(uniqueKeysWithValues: (0..<count).map { ("\($0)", [Double($0) * 20, 20]) })
+            let folder = try pack("Thousands", config: ["name": "Thousands", "sound": "sound.wav", "defines": defines])
+            return try UserPacks.importPack(from: [folder], into: library)
+        }
+        XCTAssertThrowsError(try attempt(501)) { error in
+            XCTAssertEqual(error.localizedDescription,
+                           "This pack defines \(501.formatted()) sounds. A switch set takes up to 500.")
+        }
+        // Within the limit it's read as any pack is. This one has no recording.
+        XCTAssertThrowsError(try attempt(500)) { error in
+            XCTAssertEqual(error.localizedDescription, "The pack's sound file sound.wav is missing.")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.path), [], "nothing left behind")
+        // The keys of one slice are one sound, however many share it.
+        let shared = Dictionary(uniqueKeysWithValues: (0..<600).map { ("\($0)", [0.0, 20.0]) })
+        let folder = try pack("Shared", config: ["name": "Shared", "sound": "sound.wav", "defines": shared])
+        XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library)) { error in
+            XCTAssertEqual(error.localizedDescription, "The pack's sound file sound.wav is missing.")
+        }
+    }
+
     func testKeyNamesMapToRows() {
         XCTAssertEqual(MechvibesPack.keyClass(forCode: "KeyQ"), .row1)
         XCTAssertEqual(MechvibesPack.keyClass(forCode: "KeyA"), .row2)

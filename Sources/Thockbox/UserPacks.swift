@@ -17,6 +17,14 @@ enum UserPacks {
     /// held in memory decoded and start again on every key.
     static let longestSound: TimeInterval = 10
 
+    /// The most recordings one set takes. A full keyboard with a press and
+    /// a release recorded for every key, which is as much as a Mechvibes
+    /// pack defines, comes to about 220; the largest bundled set has 23.
+    /// Each one is opened as the set is added, and decoded when it's chosen
+    /// and at every launch after: a folder of thousands made all three take
+    /// that long, and held them all in memory.
+    static let mostSounds = 500
+
     /// How long `file` plays, or nil if it's empty or can't be opened as audio.
     static func duration(of file: URL) -> TimeInterval? {
         guard let audio = try? AVAudioFile(forReading: file), audio.length > 0 else { return nil }
@@ -33,6 +41,11 @@ enum UserPacks {
 
         static func tooLong(_ name: String) -> ImportError {
             ImportError(errorDescription: "\(name) is longer than \(Int(longestSound)) seconds. Add recordings of single key presses.")
+        }
+
+        /// `found` says how many there are: "This set lists 3,214 sounds."
+        static func tooMany(_ found: String) -> ImportError {
+            ImportError(errorDescription: "\(found) A switch set takes up to \(mostSounds).")
         }
     }
 
@@ -61,6 +74,11 @@ enum UserPacks {
         .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         guard !found.isEmpty else {
             throw ImportError(errorDescription: "No audio files found. Use WAV, MP3, CAF, AIFF or M4A files, or a Mechvibes pack folder.")
+        }
+        // Before any is opened: a music folder dropped here by mistake had
+        // every song in it opened to find out how long it is.
+        guard found.count <= mostSounds else {
+            throw ImportError.tooMany("There are \(found.count.formatted()) audio files here.")
         }
         // Only what can be one key's sound. A file that doesn't open would
         // be a key that sometimes stays silent, and a long one isn't a key.
@@ -117,6 +135,10 @@ enum UserPacks {
               manifest.keys[KeyClass.default.rawValue]?.down.isEmpty == false else {
             throw ImportError(errorDescription: "This folder's pack.json isn't a valid ThockBox switch set.")
         }
+        let sounds = listedFiles(in: manifest)
+        guard sounds.count <= mostSounds else {
+            throw ImportError.tooMany("This set lists \(sounds.count.formatted()) sounds.")
+        }
         let unusable = unusableFiles(in: manifest, at: source)
         guard unusable.isEmpty else {
             let more = unusable.count > 1 ? " and \(unusable.count - 1) more" : ""
@@ -125,7 +147,6 @@ enum UserPacks {
         // The limit loose recordings have. A set is loaded whole when it's
         // chosen and again at every launch, so one long file made each of
         // those slow, or with a length only its header claims, crashed them.
-        let sounds = listedFiles(in: manifest)
         if let long = sounds.first(where: { (duration(of: source.appendingPathComponent($0)) ?? 0) > longestSound }) {
             throw ImportError.tooLong(long)
         }
