@@ -229,6 +229,67 @@ final class AppStateTests: XCTestCase {
         XCTAssertNil(AppState(defaults: defaults).offUntil)
     }
 
+    /// The timer behind Turn Off For counts time awake, not the clock, so it
+    /// can fire before the time has come (the clock set back). It has to
+    /// wait again then. It never did: a timer still counts as running while
+    /// its own block runs, so sounds stayed off until the menu was opened.
+    func testATimedOffThatFiresEarlyWaitsAgain() throws {
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600)
+        let timer = try XCTUnwrap(state.resumeTimer)
+        timer.fire()    // as the run loop fires it, only too soon
+        XCTAssertFalse(state.enabled, "not yet")
+        XCTAssertNotNil(state.offUntil)
+        XCTAssertFalse(timer.isValid, "that one is spent")
+        XCTAssertEqual(state.resumeTimer?.isValid, true, "waiting again")
+    }
+
+    /// A sleep pushes the timer back by as long as it lasted, so the check
+    /// on wake starts the wait again from the clock, even though the timer
+    /// is still running. Left alone, sounds came back that much late.
+    func testATimedOffIsTimedAgainFromTheClock() throws {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600, now: now)
+        let before = try XCTUnwrap(state.resumeTimer)
+        state.resumeIfDue(now: now.addingTimeInterval(1800))
+        let after = try XCTUnwrap(state.resumeTimer)
+        XCTAssertFalse(after === before, "a new wait")
+        XCTAssertFalse(before.isValid)
+        XCTAssertTrue(after.isValid)
+        XCTAssertEqual(after.fireDate.timeIntervalSince(now), 3600, accuracy: 0.001, "for the same time")
+    }
+
+    /// A timed off that runs out while a Focus keeps sounds off waits for
+    /// the Focus. Sounds used to come on in the middle of it, then go off
+    /// when it ended and stay off, because off is how the Focus found them.
+    func testATimedOffEndingDuringAFocusWaitsForIt() {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600, now: now)
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.resumeIfDue(now: now.addingTimeInterval(3600))
+        XCTAssertFalse(state.enabled, "the Focus still keeps sounds off")
+        XCTAssertNil(state.offUntil, "the timed off itself is over")
+        XCTAssertNil(AppState(defaults: defaults).offUntil)
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertTrue(state.enabled, "back on when the Focus ends")
+    }
+
+    /// The other way round is unchanged: the Focus ends first, and the timed
+    /// off runs on to its time.
+    func testAFocusEndingDuringATimedOffLeavesItRunning() {
+        let now = Date()
+        let state = AppState(defaults: defaults)
+        state.turnOff(for: 3600, now: now)
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertFalse(state.enabled)
+        XCTAssertNotNil(state.offUntil)
+        state.resumeIfDue(now: now.addingTimeInterval(3600))
+        XCTAssertTrue(state.enabled)
+    }
+
     /// A key release only sounds if its press did. Sounds going off with a
     /// key down leave its release silent, and the press has to be forgotten
     /// with it: kept, it gave that key's next release a click of its own.

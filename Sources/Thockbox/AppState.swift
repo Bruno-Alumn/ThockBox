@@ -27,7 +27,8 @@ final class AppState: ObservableObject {
     }
     /// When sounds come back after Turn Off For; nil otherwise.
     @Published private(set) var offUntil: Date?
-    private var resumeTimer: Timer?
+    /// Brings sounds back at `offUntil`. Readable so tests can fire it.
+    private(set) var resumeTimer: Timer?
 
     /// What the Focus filter changed from, to put back when the Focus ends.
     /// Saved, so a relaunch during a Focus still restores it afterwards.
@@ -88,27 +89,42 @@ final class AppState: ObservableObject {
     }
 
     private func setOffUntil(_ date: Date?) {
-        resumeTimer?.invalidate()
-        resumeTimer = nil
         if offUntil != date { offUntil = date }
         defaults.set(date, forKey: "offUntil")
-        guard let date else { return }
-        let timer = Timer(fire: date, interval: 0, repeats: false) { [weak self] _ in
+        startResumeTimer()
+    }
+
+    /// Waits for `offUntil`, counted from where the clock is now.
+    private func startResumeTimer() {
+        resumeTimer?.invalidate()
+        resumeTimer = nil
+        guard let offUntil else { return }
+        let timer = Timer(fire: offUntil, interval: 0, repeats: false) { [weak self] _ in
             self?.resumeIfDue()
         }
         RunLoop.main.add(timer, forMode: .common)
         resumeTimer = timer
     }
 
-    /// Internal so tests can pass a time. Also run on wake and whenever the
-    /// menu or Settings opens: the timer runs on elapsed time, so after the
-    /// clock is set back or a sleep it can fire early or be missed.
+    /// Internal so tests can pass a time. Run by the timer, on wake and
+    /// whenever the menu or Settings opens. The timer counts time awake, not
+    /// the clock: a sleep pushes it back by as long as it lasted, and once
+    /// the clock is set back it fires early. So while the time hasn't come,
+    /// the wait starts again from the clock. Asking the timer whether it's
+    /// still running doesn't work here: it is, while its own block runs, so
+    /// one that fired early was never started again.
     func resumeIfDue(now: Date = Date()) {
         guard let offUntil else { return }
-        if now >= offUntil {
+        guard now >= offUntil else { return startResumeTimer() }
+        if var before = beforeFocus, before.turnedOff {
+            // A Focus is keeping sounds off. They come back when it ends,
+            // not in the middle of it, and not off for good because that's
+            // how the Focus found them.
+            before.enabled = true
+            beforeFocus = before
+            setOffUntil(nil)
+        } else {
             enabled = true
-        } else if resumeTimer?.isValid != true {
-            setOffUntil(offUntil) // fired early: wait again
         }
     }
     @Published var volume: Float {
