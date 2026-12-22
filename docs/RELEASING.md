@@ -2,12 +2,18 @@
 
 ## Steps
 
-1. In one PR, bump `CFBundleShortVersionString` and `CFBundleVersion` in
-   `Resources/Info.plist` and rename `## Unreleased` in `CHANGELOG.md` to
+1. Run `make bump TO=<version>` (`scripts/bump_version.sh`). It raises
+   `CFBundleShortVersionString` and `CFBundleVersion` in
+   `Resources/Info.plist` and renames `## Unreleased` in `CHANGELOG.md` to
    `## <version>`. The What's New window shows the section whose heading
-   matches the version. Merge it.
-2. On an up-to-date `main`, run `make release` (Developer ID signing and
-   notarization; see below). This builds and signs
+   matches the version. It changes nothing, and says why, if the version
+   isn't three numbers and higher than the current one, or the changelog
+   has no Unreleased section with entries in it. Commit the two files in
+   one PR and merge it. No new `## Unreleased` heading is left behind: the
+   next change brings it.
+2. Wait for the checks on that commit of `main` to pass on GitHub (a few
+   minutes), then on an up-to-date `main` run `make release` (Developer ID
+   signing and notarization; see below). This builds and signs
    the app, makes the disk image, updates `packaging/thockbox.rb`, and
    publishes `v<version>` on GitHub with that version's changelog section as
    the release notes.
@@ -15,10 +21,14 @@
    Before it builds or changes anything, it checks
    (`scripts/release_check.sh`) and stops with a list if any of these isn't
    so: the Developer ID is in the keychain; `CHANGELOG.md` has the version's
-   section; the checkout is `main`, with nothing uncommitted or untracked
+   section, and nothing is left under `## Unreleased`, which would ship
+   without being listed; `Resources/Info.plist` has the version being
+   released, and a build number higher than the last release's; the
+   checkout is `main`, with nothing uncommitted or untracked
    (the cask aside), at the same commit as `main` on GitHub, so the commit
    the tag goes on is there (the tag is put on the commit that was built,
-   even if `main` moves on while Apple notarizes); `v<version>` isn't
+   even if `main` moves on while Apple notarizes); the checks on GitHub have
+   passed for that commit; `v<version>` isn't
    published yet, and isn't a tag
    only this checkout has (GitHub makes the tag; don't tag by hand); Xcode
    is selected, not just the command line tools, which build an app without

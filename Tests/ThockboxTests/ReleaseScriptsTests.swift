@@ -273,6 +273,198 @@ final class ReleaseScriptsTests: XCTestCase {
         XCTAssertFalse(check.output.contains("thockbox.rb"), check.output)
     }
 
+    /// The version was raised and the build number left as it was, which
+    /// by hand is easily done: nothing stopped that release. Here GitHub's
+    /// newest release, 9.9.8, had build 11.
+    func testTheBuildNumberHasToBeRaisedSinceTheLastRelease() throws {
+        try makeCheckout()
+        try Self.infoPlist(version: "9.9.9", build: "11")
+            .write(to: checkout.appendingPathComponent("Resources/Info.plist"), atomically: true, encoding: .utf8)
+        try sh("git commit -q -a -m 'Build number back' && git push -q origin main", in: checkout)
+        let check = try releaseCheck()
+        XCTAssertEqual(check.status, 1, check.output)
+        XCTAssertTrue(check.output.contains("the build number (CFBundleVersion in Resources/Info.plist) is 11, and v9.9.8 had 11: raise it"),
+                      check.output)
+    }
+
+    /// Entries added to the changelog after its section was named, or a
+    /// section named by hand with some left behind: they'd be in the app
+    /// without being in its release notes or in What's New.
+    func testEntriesLeftUnderUnreleasedStopTheRelease() throws {
+        try makeCheckout()
+        let changelog = checkout.appendingPathComponent("CHANGELOG.md")
+        let rest = try read(changelog).replacingOccurrences(of: "# Changelog\n\n", with: "")
+        try ("# Changelog\n\n## Unreleased\n\n- Left behind.\n\n" + rest).write(to: changelog, atomically: true, encoding: .utf8)
+        try sh("git commit -q -a -m 'One more' && git push -q origin main", in: checkout)
+        var check = try releaseCheck()
+        XCTAssertEqual(check.status, 1, check.output)
+        XCTAssertTrue(check.output.contains("CHANGELOG.md still has entries under \"## Unreleased\""), check.output)
+
+        // The heading alone, with nothing under it, leaves nothing out.
+        try ("# Changelog\n\n## Unreleased\n\n" + rest).write(to: changelog, atomically: true, encoding: .utf8)
+        try sh("git commit -q -a -m 'Moved' && git push -q origin main", in: checkout)
+        check = try releaseCheck()
+        XCTAssertEqual(check.status, 0, check.output)
+    }
+
+    /// What's released is the commit that is built, so its checks on GitHub
+    /// have to have passed: main can be ahead of the last pull request that
+    /// was checked, and a failure there used to stop nothing.
+    func testTheChecksOnGitHubHaveToHavePassed() throws {
+        try makeCheckout()
+        let commit = try sh("git rev-parse --short HEAD", in: checkout).output.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // As GitHub answered for main on 2026-11-17, when the unit tests hung.
+        try standInGitHub(checks: """
+            completed failure test
+            completed skipped No AI credits
+            completed success App bundle and launch check
+            completed cancelled Unit tests
+            """)
+        var check = try releaseCheck()
+        XCTAssertEqual(check.status, 1, check.output)
+        XCTAssertTrue(check.output.contains("the checks on GitHub didn't pass for \(commit): test (failure), Unit tests (cancelled)"),
+                      check.output)
+
+        try standInGitHub(checks: """
+            completed success App bundle and launch check
+            in_progress null Unit tests
+            queued null test
+            """)
+        check = try releaseCheck()
+        XCTAssertEqual(check.status, 1, check.output)
+        XCTAssertTrue(check.output.contains("the checks on GitHub haven't finished for \(commit): Unit tests, test"), check.output)
+
+        try standIn("gh", #"[ "$1" != api ]"#)
+        check = try releaseCheck()
+        XCTAssertEqual(check.status, 1, check.output)
+        XCTAssertTrue(check.output.contains("GitHub didn't say whether the checks passed for \(commit)"), check.output)
+
+        try standIn("gh")
+        check = try releaseCheck()
+        XCTAssertEqual(check.status, 1, check.output)
+        XCTAssertTrue(check.output.contains("no checks have run on GitHub for \(commit)"), check.output)
+    }
+
+    /// `make release VERSION=…` would tag and name the disk image by that
+    /// version, while the app is built from Info.plist with another: the
+    /// updater refuses such a download as not matching its release.
+    func testTheVersionReleasedIsTheOneTheAppIsBuiltWith() throws {
+        try makeCheckout()
+        let check = try releaseCheck("9.9.10")
+        XCTAssertEqual(check.status, 1, check.output)
+        XCTAssertTrue(check.output.contains("Resources/Info.plist says version \"9.9.9\", not 9.9.10"), check.output)
+    }
+
+    // MARK: - bump_version.sh
+
+    private var infoPlist: URL { work.appendingPathComponent("Resources/Info.plist") }
+    private var changelog: URL { work.appendingPathComponent("CHANGELOG.md") }
+
+    /// A folder with the two files the script changes: version 2.0.1,
+    /// build 27, and a changelog with something unreleased.
+    private func makeVersionFiles(plist: String? = nil, changelog text: String? = nil) throws {
+        try FileManager.default.createDirectory(at: infoPlist.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try (plist ?? Self.infoPlist(version: "2.0.1", build: "27")).write(to: infoPlist, atomically: true, encoding: .utf8)
+        try (text ?? "# Changelog\n\nWhat changed.\n\n## Unreleased\n\n- One change that\n  wraps.\n\n- Another.\n\n## 2.0.1\n\n- An older one.\n")
+            .write(to: changelog, atomically: true, encoding: .utf8)
+    }
+
+    private func bump(_ version: String) throws -> (status: Int32, output: String) {
+        try sh("\"$SCRIPTS/bump_version.sh\" '\(version)'")
+    }
+
+    /// Step 1 of a release, done by hand until now: the version and the
+    /// build number go up, the Unreleased section takes the version's name,
+    /// and nothing else in either file changes.
+    func testBumpRaisesTheVersionAndTheBuildAndNamesTheSection() throws {
+        try makeVersionFiles()
+        let plistBefore = try read(infoPlist), changelogBefore = try read(changelog)
+        let bumped = try bump("2.1.0")
+        XCTAssertEqual(bumped.status, 0, bumped.output)
+        XCTAssertTrue(bumped.output.contains("version 2.0.1 → 2.1.0, build 27 → 28"), bumped.output)
+
+        XCTAssertEqual(try read(infoPlist), plistBefore
+            .replacingOccurrences(of: "<string>2.0.1</string>", with: "<string>2.1.0</string>")
+            .replacingOccurrences(of: "<string>27</string>", with: "<string>28</string>"))
+        // No fresh "## Unreleased" is left: no release has left one, and
+        // the next change brings the heading with it.
+        XCTAssertEqual(try read(changelog), changelogBefore.replacingOccurrences(of: "## Unreleased", with: "## 2.1.0"))
+        // Info.plist goes into the app as it is: one only its owner can
+        // read would make an app other users of the Mac can't open.
+        XCTAssertEqual(try mode(of: infoPlist), 0o644)
+        XCTAssertEqual(try mode(of: changelog), 0o644)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: work.appendingPathComponent("tmp").path), [])
+
+        // And release_notes.sh finds the section the release is published with.
+        let notes = try sh("\"$SCRIPTS/release_notes.sh\" 2.1.0")
+        XCTAssertEqual(notes.output, "- One change that\n  wraps.\n\n- Another.\n")
+    }
+
+    /// The app's own Info.plist is laid out the way the script expects.
+    func testBumpReadsTheAppsOwnInfoPlist() throws {
+        try makeVersionFiles(plist: try read(Self.repository.appendingPathComponent("Resources/Info.plist")))
+        let before = try sh("/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist").output
+        let build = try XCTUnwrap(Int(before.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let bumped = try bump("999.0.0")
+        XCTAssertEqual(bumped.status, 0, bumped.output)
+        let after = try sh("""
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' Resources/Info.plist
+            plutil -lint Resources/Info.plist
+            """)
+        XCTAssertTrue(after.output.hasPrefix("999.0.0\n\(build + 1)\n"), after.output)
+        XCTAssertEqual(after.status, 0, after.output)
+    }
+
+    /// Whatever is off, it says so and changes neither file.
+    func testBumpChangesNothingWhenAnythingIsOff() throws {
+        func assertRefused(_ version: String, _ reason: String, plist: String? = nil, changelog text: String? = nil,
+                           line: UInt = #line) throws {
+            try makeVersionFiles(plist: plist, changelog: text)
+            let plistBefore = try read(infoPlist), changelogBefore = try read(changelog)
+            let bumped = try bump(version)
+            XCTAssertEqual(bumped.status, 1, bumped.output, line: line)
+            XCTAssertTrue(bumped.output.hasPrefix("Nothing was changed:"), bumped.output, line: line)
+            XCTAssertTrue(bumped.output.contains(reason), bumped.output, line: line)
+            XCTAssertEqual(try read(infoPlist), plistBefore, line: line)
+            XCTAssertEqual(try read(changelog), changelogBefore, line: line)
+        }
+        // A version that isn't higher: nobody would be offered the update.
+        try assertRefused("2.0.1", "2.0.1 isn't higher than the current version, 2.0.1")
+        try assertRefused("2.0.0", "2.0.0 isn't higher than the current version, 2.0.1")
+        try assertRefused("1.99.99", "1.99.99 isn't higher than the current version, 2.0.1")
+        // 2.0.10 is higher than 2.0.9, which comparing as text gets wrong.
+        try assertRefused("2.0.9", "2.0.9 isn't higher than the current version, 2.0.10",
+                          plist: Self.infoPlist(version: "2.0.10", build: "27"))
+        for notAVersion in ["2.1", "v2.1.0", "2.01.0", ""] {
+            try assertRefused(notAVersion, "\"\(notAVersion)\" isn't a version like 2.1.0")
+        }
+        try assertRefused("2.1.0", "the build number (CFBundleVersion) is \"27a\", not a whole number",
+                          plist: Self.infoPlist(version: "2.0.1", build: "27a"))
+        try assertRefused("2.1.0", "isn't laid out as expected",
+                          plist: Self.infoPlist(version: "2.0.1", build: "27")
+                              .replacingOccurrences(of: "</key>\n\t<string>27", with: "</key><string>27"))
+        // Nothing to name, nothing in it, or the name already taken.
+        try assertRefused("2.1.0", "CHANGELOG.md has no \"## Unreleased\" section to name 2.1.0",
+                          changelog: "# Changelog\n\n## 2.0.1\n\n- An older one.\n")
+        try assertRefused("2.1.0", "CHANGELOG.md has nothing under \"## Unreleased\"",
+                          changelog: "# Changelog\n\n## Unreleased\n\n## 2.0.1\n\n- An older one.\n")
+        try assertRefused("2.1.0", "CHANGELOG.md already has a \"## 2.1.0\" section",
+                          changelog: "# Changelog\n\n## Unreleased\n\n- New.\n\n## 2.1.0\n\n- Named by hand.\n")
+        try assertRefused("2.1.0", "CHANGELOG.md has more than one \"## Unreleased\" section",
+                          changelog: "# Changelog\n\n## Unreleased\n\n- New.\n\n## Unreleased\n\n- Merged twice.\n")
+    }
+
+    /// 2.0.9 to 2.0.10, and on to the next first number.
+    func testBumpComparesVersionsByNumber() throws {
+        try makeVersionFiles(plist: Self.infoPlist(version: "2.0.9", build: "27"))
+        var bumped = try bump("2.0.10")
+        XCTAssertEqual(bumped.status, 0, bumped.output)
+        try makeVersionFiles(plist: Self.infoPlist(version: "2.11.6", build: "27"))
+        bumped = try bump("3.0.0")
+        XCTAssertEqual(bumped.status, 0, bumped.output)
+    }
+
     // MARK: - make_dmg.sh
 
     /// A minimal ThockBox.app, ad-hoc signed, that the updater would take

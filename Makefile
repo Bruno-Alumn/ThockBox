@@ -23,7 +23,7 @@ else
 CODESIGN_ID ?= $(or $(shell security find-identity -p codesigning 2>/dev/null | awk -F'"' '/"ThockBox Signing"/ {split($$1, a, " "); print a[2]; exit}'),-)
 endif
 
-.PHONY: all build bundle zip dmg release cask signing-cert test bench sounds icon clean run
+.PHONY: all build bundle zip dmg release cask bump signing-cert test bench sounds icon clean run
 
 all: bundle
 
@@ -91,6 +91,11 @@ dmg: bundle
 	@if [ "$(CODESIGN_ID)" = "$(DEVELOPER_ID)" ]; then scripts/notarize.sh $(BUNDLE); fi
 	scripts/make_dmg.sh $(BUNDLE) $(DMG) "$(CODESIGN_ID)"
 	@if [ "$(CODESIGN_ID)" = "$(DEVELOPER_ID)" ]; then scripts/notarize.sh $(DMG); fi
+
+# Step 1 of a release: raise the version and the build number, and name the
+# changelog's Unreleased section after the version (make bump TO=2.1.0).
+bump:
+	scripts/bump_version.sh "$(TO)"
 
 # Publish the disk image as GitHub release v<version>. GitHub adds the
 # source archives itself. The app's updater installs from the newest
