@@ -234,15 +234,16 @@ ThockBox and macOS versions filled in.
 ## Privacy
 
 ThockBox has no accounts, analytics or keystroke logging. It uses each key
-press only to choose a sound, and never records, stores or sends what you
-type. The code that receives key events is in
+press only to choose a sound and add to your keystroke count, and never
+records, stores or sends what you type. The code that receives key events is in
 [`KeyListener.swift`](Sources/Thockbox/KeyListener.swift), short enough to
 read in a few minutes.
 
-It makes two kinds of network request. One is a daily update check with
-GitHub, which sends nothing but the app version; turn it off in Settings ›
-General. The other happens only if you mute by place: adding a place asks
-Apple for its address, to name it. Your location goes nowhere else.
+It makes two kinds of network request. One is to GitHub: a daily update
+check, which sends nothing but the app version (turn it off in Settings ›
+General), and the download of an update when you choose to install it. The
+other happens only if you mute by place: adding a place asks Apple for its
+address, to name it. Your location goes nowhere else.
 
 ### Permissions
 
@@ -252,7 +253,7 @@ feature that uses them, and not before.
 | Permission | Why it’s needed |
 |:--|:--|
 | **Accessibility** | Lets ThockBox hear key presses in other apps so it can play a sound for each one. |
-| **Location** (optional) | Muting at places you save: macOS tells ThockBox when the Mac arrives or leaves. |
+| **Location** (optional) | Muting at places you save: macOS tells ThockBox when the Mac arrives or leaves, and ThockBox checks where the Mac is when it starts, when the Mac wakes and when you add a place. |
 | **Calendars** (optional) | Muting during calendar events: ThockBox looks at which events are on now. |
 | **Motion & Fitness** (optional) | Spatial audio that follows your head: the head movement AirPods report. |
 | **Notifications** (optional) | Telling you when an automation changes the switch set. |
