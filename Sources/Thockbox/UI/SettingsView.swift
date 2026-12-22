@@ -705,7 +705,9 @@ private struct GeneralPage: View {
         panel.allowedContentTypes = [.propertyList]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try SettingsTransfer.export(from: .standard).write(to: url)
+            // With what the sets in use are called, for a Mac that lacks one.
+            let names = Dictionary(state.packs.map { ($0.id, $0.name) }) { first, _ in first }
+            try SettingsTransfer.export(from: .standard, setNames: names).write(to: url)
         } catch {
             showError("Couldn't Export Settings", error)
         }
@@ -720,7 +722,19 @@ private struct GeneralPage: View {
         panel.message = "Choose a settings file exported from ThockBox. Its settings replace the ones on this Mac, and ThockBox restarts."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try SettingsTransfer.importSettings(Data(contentsOf: url), into: .standard)
+            let data = try Data(contentsOf: url)
+            // Sets added on the other Mac don't come with its settings. Said
+            // before anything changes, while it can still be called off.
+            let missing = SettingsTransfer.missingSets(in: data, known: state.packs.map(\.id))
+            if !missing.isEmpty {
+                let alert = NSAlert()
+                alert.messageText = missing.count == 1 ? "A Switch Set Isn't on This Mac" : "Some Switch Sets Aren't on This Mac"
+                alert.informativeText = SettingsTransfer.missingSetsNote(missing)
+                alert.addButton(withTitle: "Import")
+                alert.addButton(withTitle: "Cancel")
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+            }
+            try SettingsTransfer.importSettings(data, into: .standard)
             Relaunch.now { _ in
                 // Still running on the old settings, and nothing said so.
                 // The words the updater uses when it can't reopen ThockBox.

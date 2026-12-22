@@ -272,6 +272,44 @@ final class SettingsTransferTests: XCTestCase {
         XCTAssertFalse(Updater(defaults: other).checksAutomatically)
     }
 
+    /// Sets added on the other Mac don't travel with its settings. The file
+    /// says what the sets it uses are called, so the Mac importing it can
+    /// name the ones it doesn't have before going ahead. Nothing used to:
+    /// another set played in their place, with no reason given.
+    func testAFileNamesTheSetsThisMacDoesntHave() throws {
+        let (mac, cleanMac) = suite()
+        defer { cleanMac() }
+        mac.set("user-desk-board", forKey: "pack")
+        mac.set(["com.apple.Terminal": "user-topre", "com.apple.TextEdit": "oreo",
+                 "com.apple.Safari": "user-desk-board"], forKey: "appPacks")
+        let names = ["user-desk-board": "Desk Board", "user-topre": "Topre", "oreo": "Oreo", "cream": "Cream"]
+        let file = try SettingsTransfer.export(from: mac, setNames: names)
+        XCTAssertEqual(SettingsTransfer.missingSets(in: file, known: ["cream", "oreo"]), ["Desk Board", "Topre"])
+        XCTAssertEqual(SettingsTransfer.missingSets(in: file, known: ["cream", "oreo", "user-topre"]), ["Desk Board"])
+        XCTAssertEqual(SettingsTransfer.missingSets(in: file, known: ["oreo", "user-topre", "user-desk-board"]), [])
+
+        // A file from a version that didn't write the names: by id.
+        let older = try PropertyListSerialization.data(fromPropertyList: [
+            "ThockBoxSettings": 1, "pack": "user-desk-board"], format: .xml, options: 0)
+        XCTAssertEqual(SettingsTransfer.missingSets(in: older, known: ["cream"]), ["user-desk-board"])
+        // Not a settings file: importing it says so itself.
+        XCTAssertEqual(SettingsTransfer.missingSets(in: Data("hello".utf8), known: []), [])
+
+        // The names are no setting: nothing of them is saved on import.
+        let (other, cleanOther) = suite()
+        defer { cleanOther() }
+        try SettingsTransfer.importSettings(file, into: other)
+        XCTAssertNil(stored(other, "setNames"))
+        XCTAssertEqual(other.string(forKey: "pack"), "user-desk-board")
+
+        XCTAssertEqual(SettingsTransfer.missingSetsNote(["Desk Board"]),
+                       "These settings use a switch set that isn't on this Mac: Desk Board. "
+                       + "Another set plays instead until you add it here. "
+                       + "On the other Mac, export it from Settings › Sound › Your Sets, then use Add Your Own on this one.")
+        XCTAssertTrue(SettingsTransfer.missingSetsNote(["A", "B", "C", "D", "E", "F", "G"])
+            .hasPrefix("These settings use switch sets that aren't on this Mac: A, B, C, D, E and 2 more. "))
+    }
+
     /// A number that isn't one can't be any setting's value, and would crash
     /// where it's used at every launch from then on.
     func testNumbersThatArentNumbersAreSkipped() throws {

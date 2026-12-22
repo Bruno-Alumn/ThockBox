@@ -21,12 +21,48 @@ enum SettingsTransfer {
     /// Marks a file as ThockBox settings, so another plist isn't taken for one.
     private static let marker = "ThockBoxSettings"
 
-    static func export(from defaults: UserDefaults) throws -> Data {
+    /// Not a setting: what the switch sets the settings use are called
+    /// (id to name), for `missingSets` on the Mac that imports them.
+    private static let setNamesKey = "setNames"
+
+    static func export(from defaults: UserDefaults, setNames: [String: String] = [:]) throws -> Data {
         var values: [String: Any] = [marker: 1]
         for key in keys {
             if let value = defaults.object(forKey: key) { values[key] = value }
         }
+        let used = setsUsed(by: values)
+        let names = setNames.filter { used.contains($0.key) }
+        if !names.isEmpty { values[setNamesKey] = names }
         return try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
+    }
+
+    /// The ids of the sets some settings use: the selected one, and the
+    /// ones chosen for apps.
+    private static func setsUsed(by values: [String: Any]) -> Set<String> {
+        var ids = Set((values["appPacks"] as? [String: String] ?? [:]).values)
+        if let selected = values["pack"] as? String { ids.insert(selected) }
+        return ids
+    }
+
+    /// The switch sets a settings file uses that aren't among `known` (ids),
+    /// by name, or by id for a file from a version that didn't write the
+    /// names. Sets added on the other Mac don't travel with its settings:
+    /// another set plays in their place here, and nothing said so.
+    static func missingSets(in data: Data, known: [String]) -> [String] {
+        guard let values = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+              values[marker] != nil else { return [] }
+        let names = values[setNamesKey] as? [String: String] ?? [:]
+        return setsUsed(by: values).subtracting(known).map { names[$0] ?? $0 }.sorted()
+    }
+
+    /// What to tell the person importing a file that uses `sets` (from
+    /// `missingSets`), and how to bring them over.
+    static func missingSetsNote(_ sets: [String]) -> String {
+        let one = sets.count == 1
+        let listed = sets.prefix(5).joined(separator: ", ") + (sets.count > 5 ? " and \(sets.count - 5) more" : "")
+        return "These settings use \(one ? "a switch set that isn't" : "switch sets that aren't") on this Mac: \(listed). "
+            + "Another set plays instead until you add \(one ? "it" : "them") here. "
+            + "On the other Mac, export \(one ? "it" : "each") from Settings › Sound › Your Sets, then use Add Your Own on this one."
     }
 
     struct NotSettings: LocalizedError {
