@@ -348,6 +348,12 @@ struct ShortcutRecorder: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             stop()
         }
+        // Nor while its window is closed: the view outlives the window, so
+        // closing it mid-recording isn't a disappearance, and with another
+        // ThockBox window still open the app doesn't leave the front either.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            if (note.object as? NSWindow)?.styleMask.contains(.titled) == true { stop() }
+        }
         // Another row started recording: this one is done, or it would go
         // on swallowing every key press in the window.
         .onReceive(state.$recordingShortcut) { owner in
