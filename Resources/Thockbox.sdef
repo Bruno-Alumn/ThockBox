@@ -8,7 +8,7 @@
             <property name="sounds enabled" code="Tben" type="boolean" access="rw" description="Whether keyboard sounds are enabled. Setting it to false also ends a timed off.">
                 <cocoa key="soundsEnabled"/>
             </property>
-            <property name="sound pack" code="Tbsp" type="text" access="rw" description="The current switch set's ID. Set it to a switch set's ID or name.">
+            <property name="sound pack" code="Tbsp" type="text" access="rw" description="The current switch set's ID. Set it to a switch set's ID or name; one ThockBox doesn't have is an error.">
                 <cocoa key="soundPack"/>
             </property>
             <property name="sound volume" code="Tbvo" type="real" access="rw" description="Sound volume from 0.0 to 1.0.">

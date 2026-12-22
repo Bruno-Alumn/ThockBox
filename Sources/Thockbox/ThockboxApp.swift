@@ -126,16 +126,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         get { AppState.shared.currentPack?.id ?? AppState.shared.selectedPackID }
         set {
             let state = AppState.shared
-            guard let pack = state.packs.first(where: {
-                $0.id == newValue || $0.name.caseInsensitiveCompare(newValue) == .orderedSame
-            }) else { return }
+            guard let pack = Self.switchSet(called: newValue, in: state.packs) else {
+                // Tell the script: a misspelt name used to look as if it had worked.
+                let command = NSScriptCommand.current()
+                command?.scriptErrorNumber = errAEWriteDenied
+                command?.scriptErrorString = "ThockBox has no switch set called “\(newValue)”."
+                return
+            }
             state.selectPackFromElsewhere(pack.id)
         }
     }
 
+    /// The set a script means by `name`: the one with that ID, otherwise the
+    /// first with that display name, whatever its capitals. IDs come first
+    /// because `sound pack` reads back as an ID, and a set of your own can
+    /// be named like another set's ID (a folder called "cream").
+    static func switchSet(called name: String, in packs: [SoundPack]) -> SoundPack? {
+        packs.first { $0.id == name } ?? packs.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
     @objc var soundVolume: Double {
         get { Double(AppState.shared.volume) }
-        set { AppState.shared.volume = Float(min(max(newValue, 0), 1)) }
+        // A script can send any real number, and "not a number" (NaN, which
+        // JavaScript for Automation passes on) goes through min and max
+        // unchanged. A volume that isn't a number crashes Settings › Sound.
+        set { if !newValue.isNaN { AppState.shared.volume = Float(min(max(newValue, 0), 1)) } }
     }
 
     @objc var muteAfterIdle: Int {
