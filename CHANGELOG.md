@@ -33,7 +33,9 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 **Keys and sound**
 
-- Each key press takes about a fifth less of ThockBox's own work.
+- Handling a key press takes about a fifth less of ThockBox's main
+  thread. Playing the sound, which is most of a key's work, costs what
+  it did.
 
 - Turning sounds off and on again with a key still held no longer plays
   a lone release click when that key comes up. ⌥-clicking the menu bar
