@@ -1027,8 +1027,7 @@ final class AppState: ObservableObject {
     }
 
     private static func discoverPacks(bundled: URL, added: URL) -> [SoundPack] {
-        (SoundPack.discover(in: bundled) + SoundPack.discover(in: added))
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        SoundPack.discover(bundled: bundled, added: added)
     }
 
     /// Picks up sets added or removed outside ThockBox, e.g. one of yours
@@ -1048,17 +1047,22 @@ final class AppState: ObservableObject {
     }
 
     /// Makes a switch set from the user's recordings and switches to it.
-    func importSwitchSet(from sources: [URL]) throws {
-        let id = try UserPacks.importPack(from: sources)
-        reloadPacks()
+    /// The folders are the app's own; tests pass theirs.
+    func importSwitchSet(from sources: [URL], bundled: URL = soundsDirectory(),
+                         added: URL = UserPacks.directory) throws {
+        let id = try UserPacks.importPack(from: sources, into: added)
+        reloadPacks(bundled: bundled, added: added)
         selectedPackID = id
     }
 
-    func removeSwitchSet(_ pack: SoundPack) throws {
-        guard UserPacks.isUserPack(pack) else { return }
+    /// Removes a set the user added. `moveToTrash` is the Trash itself;
+    /// tests pass a folder of their own.
+    func removeSwitchSet(_ pack: SoundPack, bundled: URL = soundsDirectory(), added: URL = UserPacks.directory,
+                         moveToTrash: (SoundPack) throws -> Void = UserPacks.remove) throws {
+        guard UserPacks.isUserPack(pack, in: added) else { return }
         let wasSelected = currentPack?.id == pack.id
-        try UserPacks.remove(pack)
-        reloadPacks()
+        try moveToTrash(pack)
+        reloadPacks(bundled: bundled, added: added)
         // Or a set added later under the same name would take these over.
         appPacks = appPacks.filter { $0.value != pack.id }
         if wasSelected { selectedPackID = "cream" }

@@ -16,6 +16,11 @@ struct KeystrokeStats {
     static let saveEvery = 100
     /// Finished days, "yyyy-MM-dd" → count. Kept for 30 days.
     private var history: [String: Int]
+    /// The days that passed 30 at the last change of day. No figure counts
+    /// them. They go for good at the next change, unless the date is
+    /// within 30 days of them again by then: a clock set months ahead by
+    /// mistake and then put right used to empty the history on the spot.
+    private var leaving: [String: Int]
     private let defaults: UserDefaults
     /// The hour of the last key press, and its place in `todayByHour`.
     /// Presses within it are on the same day and in the same hour, so they
@@ -34,6 +39,7 @@ struct KeystrokeStats {
         // no keys to go with it: start it again rather than show a speed.
         if hours.count != 24 { typingSeconds = 0 }
         history = defaults.dictionary(forKey: "statsHistory") as? [String: Int] ?? [:]
+        leaving = defaults.dictionary(forKey: "statsHistoryLeaving") as? [String: Int] ?? [:]
         rollOver(now: now)
     }
 
@@ -50,7 +56,16 @@ struct KeystrokeStats {
         // after a day with typing: back from weeks away, the best day, the
         // average and the CSV were still from before, until the next midnight.
         let cutoff = Self.dayStamp(now.addingTimeInterval(-30 * 86_400))
-        days = days.filter { $0.key >= cutoff }
+        // Out of every figure now, but kept one change of day longer: see
+        // `leaving`. The ones from last time that are within the 30 days
+        // again (the date went back) return, and the rest are dropped.
+        let returned = leaving.filter { $0.key >= cutoff }
+        let passed = days.filter { $0.key < cutoff }
+        days = days.filter { $0.key >= cutoff }.merging(returned, uniquingKeysWith: +)
+        if passed != leaving {
+            leaving = passed
+            defaults.set(leaving, forKey: "statsHistoryLeaving")
+        }
         stamp = day
         // A new day starts at zero. But the date can also go back to a day
         // that was counted already (flying west, the clock set back): carry
@@ -202,10 +217,18 @@ final class StatsStore: ObservableObject {
     private var stats: KeystrokeStats
     private var refreshPending = false
     private let refreshDelay = 0.5
+    /// Counts are saved this long after typing starts or goes on, at the
+    /// latest. Every `saveEvery` keys alone left up to 99 for the next quit
+    /// to save, and a crash, a force quit or a power cut isn't a quit. A
+    /// save is a few round trips to the defaults service: one for each ten
+    /// seconds of typing, and none per key.
+    private let saveDelay: TimeInterval
+    private var savePending = false
 
-    init(defaults: UserDefaults) {
+    init(defaults: UserDefaults, saveDelay: TimeInterval = 10) {
         stats = KeystrokeStats(defaults: defaults)
         shown = stats
+        self.saveDelay = saveDelay
     }
 
     func record() {
@@ -216,6 +239,19 @@ final class StatsStore: ObservableObject {
             guard let self else { return }
             refreshPending = false
             shown = stats
+            saveSoon()
+        }
+    }
+
+    /// Started from the refresh, which runs twice a second at most, so a
+    /// key press does no more than it did.
+    private func saveSoon() {
+        guard !savePending else { return }
+        savePending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + saveDelay) { [weak self] in
+            guard let self else { return }
+            savePending = false
+            stats.flush()
         }
     }
 

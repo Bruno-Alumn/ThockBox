@@ -15,25 +15,69 @@ enum SettingsTransfer {
         "notifySetChanges", "checkForUpdates",
     ]
 
+    /// On/off first: an import settles it before the others (see importSettings).
     static let shortcutKeys = ["toggleShortcut", "nextSetShortcut", "volumeUpShortcut", "volumeDownShortcut"]
 
     /// Marks a file as ThockBox settings, so another plist isn't taken for one.
     private static let marker = "ThockBoxSettings"
 
-    static func export(from defaults: UserDefaults) throws -> Data {
+    /// Not a setting: what the switch sets the settings use are called
+    /// (id to name), for `missingSets` on the Mac that imports them.
+    private static let setNamesKey = "setNames"
+
+    static func export(from defaults: UserDefaults, setNames: [String: String] = [:]) throws -> Data {
         var values: [String: Any] = [marker: 1]
         for key in keys {
             if let value = defaults.object(forKey: key) { values[key] = value }
         }
+        let used = setsUsed(by: values)
+        let names = setNames.filter { used.contains($0.key) }
+        if !names.isEmpty { values[setNamesKey] = names }
         return try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
+    }
+
+    /// The ids of the sets some settings use: the selected one, and the
+    /// ones chosen for apps.
+    private static func setsUsed(by values: [String: Any]) -> Set<String> {
+        var ids = Set((values["appPacks"] as? [String: String] ?? [:]).values)
+        if let selected = values["pack"] as? String { ids.insert(selected) }
+        return ids
+    }
+
+    /// The switch sets a settings file uses that aren't among `known` (ids),
+    /// by name, or by id for a file from a version that didn't write the
+    /// names. Sets added on the other Mac don't travel with its settings:
+    /// another set plays in their place here, and nothing said so.
+    static func missingSets(in data: Data, known: [String]) -> [String] {
+        guard let values = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+              values[marker] != nil else { return [] }
+        let names = values[setNamesKey] as? [String: String] ?? [:]
+        return setsUsed(by: values).subtracting(known).map { names[$0] ?? $0 }.sorted()
+    }
+
+    /// What to tell the person importing a file that uses `sets` (from
+    /// `missingSets`), and how to bring them over.
+    static func missingSetsNote(_ sets: [String]) -> String {
+        let one = sets.count == 1
+        let listed = sets.prefix(5).joined(separator: ", ") + (sets.count > 5 ? " and \(sets.count - 5) more" : "")
+        return "These settings use \(one ? "a switch set that isn't" : "switch sets that aren't") on this Mac: \(listed). "
+            + "Another set plays instead until you add \(one ? "it" : "them") here. "
+            + "On the other Mac, export \(one ? "it" : "each") from Settings › Sound › Your Sets, then use Add Your Own on this one."
     }
 
     struct NotSettings: LocalizedError {
         var errorDescription: String? { "This file isn't a ThockBox settings file." }
     }
 
-    /// Writes the settings found in `data`; keys it doesn't know are skipped.
-    /// Returns how many were applied.
+    /// Makes the settings that travel the ones in `data`, and returns how
+    /// many it brought. Keys it doesn't know are skipped.
+    ///
+    /// A setting the file doesn't have goes back to how a new install has
+    /// it. Export leaves out what was never changed, so a setting that's
+    /// missing is one the other Mac has at its default (or, in a file from
+    /// an older version, one that Mac didn't have at all). Those used to
+    /// stay as this Mac had them: its quiet hours, its apps that play no
+    /// sound and its shortcuts went on under settings said to replace them.
     @discardableResult
     static func importSettings(_ data: Data, into defaults: UserDefaults) throws -> Int {
         guard let values = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
@@ -43,32 +87,25 @@ enum SettingsTransfer {
         var applied = values.filter { keys.contains($0.key) && ($0.value as? Double)?.isFinite != false }
         // Shortcuts become system hotkeys: only take ones the recorder would
         // accept (a modifier rule, so a plain letter can't be taken from every
-        // app), each used once.
+        // app), each used once: two actions on one hotkey leave one of them
+        // dead. On/off comes first, and is ⌃⌘K when the file has none for
+        // it, which nothing else can take then.
         func shortcut(_ value: Any?) -> Shortcut? {
             (value as? Data).flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
         }
-        for key in shortcutKeys where applied[key] != nil {
-            if shortcut(applied[key]).map({ Shortcut.isAllowed($0.flags) }) != true { applied[key] = nil }
-        }
-        // "Once" counts the shortcuts this Mac keeps because the file has
-        // none for them, and ⌃⌘K while on/off was never changed. The recorder
-        // refuses those too: two actions on one hotkey leave one of them dead.
-        var seen = shortcutKeys.filter { applied[$0] == nil }.compactMap { key in
-            shortcut(defaults.object(forKey: key)) ?? (key == "toggleShortcut" ? Shortcut.standard : nil)
-        }
+        var used: [Shortcut] = []
         for key in shortcutKeys {
-            guard let new = shortcut(applied[key]) else { continue }
+            var new = shortcut(applied[key])
             // By the keys themselves; the name shown can differ between keyboards.
-            if seen.contains(where: { $0.keyCode == new.keyCode && $0.modifiers == new.modifiers }) {
-                applied[key] = nil
-            } else {
-                seen.append(new)
-            }
+            if let candidate = new, !Shortcut.isAllowed(candidate.flags) || used.contains(candidate) { new = nil }
+            if new == nil { applied[key] = nil }
+            if let taken = new ?? (key == "toggleShortcut" ? Shortcut.standard : nil) { used.append(taken) }
         }
         applied.forEach { defaults.set($0.value, forKey: $0.key) }
+        for key in keys where applied[key] == nil { defaults.removeObject(forKey: key) }
         // Each output device keeps a volume of its own, which would be put
         // back over the imported one the moment the app starts.
-        if applied["volume"] != nil { defaults.removeObject(forKey: "volumeByDevice") }
+        defaults.removeObject(forKey: "volumeByDevice")
         // Turning on a set each day starts with the imported set, not the next.
         if applied["newSetEachDay"] as? Bool == true {
             defaults.set(KeystrokeStats.dayStamp(Date()), forKey: "setDay")

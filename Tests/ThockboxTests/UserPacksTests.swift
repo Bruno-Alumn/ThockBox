@@ -29,6 +29,18 @@ final class UserPacksTests: XCTestCase {
         return dir
     }
 
+    /// The installed app's added sets are its own. A copy with another
+    /// bundle ID (the launch check's, one made to try a build) used to
+    /// read and change the same folder, though its settings were its own.
+    func testACopyWithAnotherBundleIDKeepsItsOwnSets() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].path
+        XCTAssertEqual(UserPacks.directory(forBundleID: "io.github.bruno-alumn.thockbox").path,
+                       support + "/ThockBox/Sounds", "where every version has kept them")
+        XCTAssertEqual(UserPacks.directory(forBundleID: nil).path, support + "/ThockBox/Sounds", "a bare build")
+        XCTAssertEqual(UserPacks.directory(forBundleID: "io.github.bruno-alumn.thockbox.healthcheck").path,
+                       support + "/io.github.bruno-alumn.thockbox.healthcheck/Sounds")
+    }
+
     func testFileNamesDecideWhichKeysTheyPlayFor() throws {
         let manifest = try UserPacks.manifest(id: "user-x", name: "X", files: [
             "key1.wav", "key2.wav", "Space Bar.wav", "return.wav", "backspace.wav",
@@ -100,7 +112,8 @@ final class UserPacksTests: XCTestCase {
         let exported = shared.appendingPathComponent("Desk Board")
         try UserPacks.export(original, as: exported)
         try Data().write(to: exported.appendingPathComponent("stale.txt"))
-        try UserPacks.export(original, as: exported) // replacing, as confirmed in the save panel
+        // Replacing, as confirmed in the save panel.
+        try UserPacks.export(original, as: exported, moveToTrash: moveToTestTrash)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: shared.path), ["Desk Board"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: exported.appendingPathComponent("stale.txt").path))
 
@@ -110,6 +123,65 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(copy.name, "Desk Board")
         XCTAssertEqual(copy.manifest.keys.mapValues(\.down), original.manifest.keys.mapValues(\.down))
         XCTAssertEqual(copy.samples(for: .space, up: false), ["space.mp3"])
+    }
+
+    /// The name offered in the save panel when a set is exported is the
+    /// set's name as a file name. A Mechvibes pack or a pack.json can name
+    /// a set anything: "Cream/Lubed" asked for a folder inside another, and
+    /// ".hidden" for a folder Finder doesn't show.
+    func testASetIsExportedUnderANameAFolderCanHave() throws {
+        func offered(_ name: String, id: String = "user-x") -> String {
+            UserPacks.exportName(for: SoundPack(manifest: SoundPackManifest(id: id, name: name, keys: [:]),
+                                                url: URL(fileURLWithPath: "/")))
+        }
+        XCTAssertEqual(offered("Desk Board"), "Desk Board", "an ordinary name is offered as it is")
+        XCTAssertEqual(offered("Cream/Lubed"), "Cream-Lubed")
+        XCTAssertEqual(offered("NK: Cream"), "NK- Cream", "Finder shows a colon as a slash")
+        XCTAssertEqual(offered(".hidden"), "hidden")
+        XCTAssertEqual(offered(" .. My Board\n"), "My Board")
+        XCTAssertEqual(offered("Two\nLines"), "Two Lines")
+        XCTAssertEqual(offered("...", id: "user-switches"), "user-switches", "nothing left of the name: the id")
+        XCTAssertEqual(offered("/", id: "/"), "-")
+        XCTAssertEqual(offered("", id: ""), "Switch Set")
+        XCTAssertLessThanOrEqual(offered(String(repeating: "é", count: 300)).utf8.count, 200)
+
+        // And a set with such a name exports to one folder, where it was put.
+        let folder = try recordings("Board", ["a.mp3": "press/GENERIC_R1.mp3"])
+        let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: nil)]
+        try UserPacks.write(SoundPackManifest(id: "b", name: "Cream/Lubed", keys: keys), to: folder)
+        let id = try UserPacks.importPack(from: [folder], into: library)
+        let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        XCTAssertEqual(added.name, "Cream/Lubed", "the set keeps its name")
+        let shared = work.appendingPathComponent("Shared")
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        try UserPacks.export(added, as: shared.appendingPathComponent(UserPacks.exportName(for: added)))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: shared.path), ["Cream-Lubed"])
+    }
+
+    /// Exporting over a folder that's already there moves that folder to
+    /// the Trash. It used to be deleted for good, and the name offered is
+    /// the set's: often the name of the folder the recordings came from,
+    /// which can hold more than the set took.
+    func testExportingOverAFolderMovesItToTheTrash() throws {
+        let folder = try recordings("Desk Board", ["a.mp3": "press/GENERIC_R1.mp3", "notes.txt": "LICENSE"])
+        try longRecording(at: folder.appendingPathComponent("whole take.wav"))
+        _ = try UserPacks.importPack(from: [folder], into: library)
+        let added = try XCTUnwrap(SoundPack.discover(in: library).first)
+
+        // Exported beside the recordings, under the set's name: theirs.
+        try UserPacks.export(added, as: folder, moveToTrash: moveToTestTrash)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["a.mp3", "pack.json"])
+        let trashed = testTrash.appendingPathComponent("Desk Board")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: trashed.path).sorted(),
+                       ["a.mp3", "notes.txt", "whole take.wav"], "what the set didn't take is still there")
+
+        // On a disk without a Trash the folder is replaced, as the panel said.
+        struct NoTrash: Error {}
+        try Data().write(to: folder.appendingPathComponent("stale.txt"))
+        try UserPacks.export(added, as: folder) { _ in throw NoTrash() }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["a.mp3", "pack.json"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: work.path).sorted(),
+                       ["Desk Board", "Library", "Trash"], "nothing else left behind")
     }
 
     /// A hand-made or bundled set (a folder with pack.json and subfolders).
@@ -141,6 +213,36 @@ final class UserPacksTests: XCTestCase {
         }
         XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
         XCTAssertNoThrow(try attempt(["a.mp3"]))
+    }
+
+    /// A pack.json written by hand that can't be read is refused with what's
+    /// wrong with it. "Isn't a valid ThockBox switch set" was all it said,
+    /// whichever entry was missing or of the wrong kind.
+    func testAnInvalidPackJSONSaysWhatIsWrong() throws {
+        let folder = try recordings("Hand Made", ["a.mp3": "press/GENERIC_R1.mp3"])
+        func refusal(_ json: String) throws -> String {
+            try json.write(to: folder.appendingPathComponent("pack.json"), atomically: true, encoding: .utf8)
+            var said = ""
+            XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library), json) {
+                said = $0.localizedDescription
+            }
+            let start = "This folder's pack.json isn't a valid ThockBox switch set: "
+            XCTAssertTrue(said.hasPrefix(start), said)
+            return String(said.dropFirst(start.count))
+        }
+        let keys = #""keys":{"default":{"down":["a.mp3"]}}"#
+        XCTAssertEqual(try refusal(#"{"id":"x","name":"X",\#(keys),"gainDb":"loud"}"#), #""gainDb" should be a number."#)
+        XCTAssertEqual(try refusal(#"{"id":"x",\#(keys)}"#), #""name" is missing."#)
+        XCTAssertEqual(try refusal(#"{"id":"x","name":7,\#(keys)}"#), #""name" should be text in quotes."#)
+        XCTAssertEqual(try refusal(#"{"id":"x","name":"X","keys":{"default":{"down":"a.mp3"}}}"#),
+                       #""keys › default › down" should be a list in [ ]."#)
+        XCTAssertEqual(try refusal(#"{"id":"x","name":"X","keys":{"default":{"up":["a.mp3"]}}}"#),
+                       #""keys › default › down" is missing."#)
+        XCTAssertEqual(try refusal(#"{"id":"x","name":"X","keys":["a.mp3"]}"#), #""keys" should be a group in { }."#)
+        XCTAssertEqual(try refusal(#"{"id":"x","name":"X","keys":{"space":{"down":["a.mp3"]}}}"#),
+                       #""keys" needs a "default" with at least one "down" sound."#)
+        XCTAssertEqual(try refusal(#"{"id":"x","name":"X",\#(keys)"#), "it isn't valid JSON.")
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
     }
 
     /// Eleven seconds of a quiet tone: far longer than any key.
@@ -282,6 +384,44 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
     }
 
+    /// A set takes up to 500 recordings, over twice a full keyboard with a
+    /// press and a release for every key. A folder of thousands used to be
+    /// added whole: every file opened then, and decoded at each launch.
+    /// It's refused before any is opened, with how many there are.
+    func testMoreRecordingsThanASetTakesAreRefused() throws {
+        let folder = work.appendingPathComponent("Everything")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Not audio, and never opened to find out.
+        for i in 0...UserPacks.mostSounds { try Data().write(to: folder.appendingPathComponent("\(i).wav")) }
+        XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library)) { error in
+            XCTAssertEqual(error.localizedDescription,
+                           "There are \(501.formatted()) audio files here. A switch set takes up to 500.")
+        }
+        // One fewer is within the limit, and judged as any folder is.
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("0.wav"))
+        XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library)) { error in
+            XCTAssertTrue(error.localizedDescription.hasPrefix("These files couldn't be read as audio."),
+                          error.localizedDescription)
+        }
+
+        // The same for a set that lists them in its pack.json.
+        let listed = try recordings("Listed", ["a.mp3": "press/GENERIC_R1.mp3"])
+        func attempt(_ count: Int) throws -> String {
+            let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: (1..<count).map { "\($0).wav" })]
+            try UserPacks.write(SoundPackManifest(id: "listed", name: "Listed", keys: keys), to: listed)
+            return try UserPacks.importPack(from: [listed], into: library)
+        }
+        XCTAssertThrowsError(try attempt(501)) { error in
+            XCTAssertEqual(error.localizedDescription,
+                           "This set lists \(501.formatted()) sounds. A switch set takes up to 500.")
+        }
+        XCTAssertThrowsError(try attempt(500)) { error in
+            XCTAssertTrue(error.localizedDescription.hasPrefix("This set lists sounds that are missing"),
+                          error.localizedDescription)
+        }
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
+    }
+
     /// The name is the set's row in every list of sets. One left empty used
     /// to be a blank row; the folder's name stands in.
     func testASetWithoutANameIsNamedAfterItsFolder() throws {
@@ -306,6 +446,142 @@ final class UserPacksTests: XCTestCase {
         let folder = try recordings("Board", ["b.mp3": "press/GENERIC_R2.mp3"])
         XCTAssertEqual(try UserPacks.importPack(from: [folder], into: library), "user-board-2")
         XCTAssertEqual(Set(SoundPack.discover(in: library).map(\.name)), ["Desk Board", "Board"])
+    }
+
+    /// The app's state with the bundled sets and this test's own folder of
+    /// added ones, on a settings store of its own.
+    private func stateWithSets() throws -> (state: AppState, defaults: UserDefaults, bundled: URL) {
+        let suite = TestStore.name()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        state.postsNotifications = false
+        let bundled = Self.cream.deletingLastPathComponent()
+        state.reloadPacks(bundled: bundled, added: library)
+        return (state, defaults, bundled)
+    }
+
+    /// Stands in for the Trash: a folder beside the test's sets.
+    private var testTrash: URL { work.appendingPathComponent("Trash") }
+
+    private func moveToTestTrash(_ item: URL) throws {
+        try FileManager.default.createDirectory(at: testTrash, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: item, to: testTrash.appendingPathComponent(item.lastPathComponent))
+    }
+
+    private func moveToTestTrash(_ pack: SoundPack) throws {
+        try moveToTestTrash(pack.url)
+    }
+
+    /// Adding a set switches to it, and the choice is saved, so it's still
+    /// the set after the next launch. One that can't be added changes nothing.
+    func testAnAddedSetBecomesTheSelectedOne() throws {
+        let (state, defaults, bundled) = try stateWithSets()
+        XCTAssertEqual(state.currentPack?.id, "cream")
+        let folder = try recordings("Desk Board", ["a.mp3": "press/GENERIC_R1.mp3"])
+        try state.importSwitchSet(from: [folder], bundled: bundled, added: library)
+        XCTAssertEqual(state.selectedPackID, "user-desk-board")
+        XCTAssertEqual(state.currentPack?.name, "Desk Board", "and it's listed")
+        XCTAssertEqual(defaults.string(forKey: "pack"), "user-desk-board", "saved")
+
+        let nothing = try recordings("Empty", ["readme.txt": "LICENSE"])
+        XCTAssertThrowsError(try state.importSwitchSet(from: [nothing], bundled: bundled, added: library))
+        XCTAssertEqual(state.selectedPackID, "user-desk-board")
+    }
+
+    /// Removing the selected set goes back to Cream and drops the apps'
+    /// choices of it: kept, they'd go to whatever set is added next under
+    /// the same name. Other apps keep theirs. If the Trash refuses (a disk
+    /// without one), nothing changes.
+    func testRemovingTheSelectedSetGoesBackToCream() throws {
+        let (state, defaults, bundled) = try stateWithSets()
+        let folder = try recordings("Desk Board", ["a.mp3": "press/GENERIC_R1.mp3"])
+        try state.importSwitchSet(from: [folder], bundled: bundled, added: library)
+        let added = try XCTUnwrap(state.currentPack)
+        state.appPacks = ["com.apple.Terminal": added.id, "com.apple.TextEdit": "oreo"]
+
+        struct NoTrash: Error {}
+        XCTAssertThrowsError(try state.removeSwitchSet(added, bundled: bundled, added: library) { _ in throw NoTrash() })
+        XCTAssertEqual(state.currentPack?.id, added.id)
+        XCTAssertEqual(state.appPacks.count, 2)
+
+        try state.removeSwitchSet(added, bundled: bundled, added: library, moveToTrash: moveToTestTrash)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: added.url.path))
+        XCTAssertFalse(state.packs.contains { $0.id == added.id }, "no longer listed")
+        XCTAssertEqual(state.selectedPackID, "cream")
+        XCTAssertEqual(defaults.string(forKey: "pack"), "cream", "saved")
+        XCTAssertEqual(state.appPacks, ["com.apple.TextEdit": "oreo"])
+        XCTAssertEqual(defaults.dictionary(forKey: "appPacks") as? [String: String], ["com.apple.TextEdit": "oreo"], "saved")
+    }
+
+    /// Removing a set that isn't the selected one leaves the selection
+    /// where it is, and a bundled set is never removed.
+    func testRemovingAnotherSetKeepsTheSelectedOne() throws {
+        let (state, _, bundled) = try stateWithSets()
+        let folder = try recordings("Desk Board", ["a.mp3": "press/GENERIC_R1.mp3"])
+        try state.importSwitchSet(from: [folder], bundled: bundled, added: library)
+        let added = try XCTUnwrap(state.currentPack)
+        state.selectedPackID = "oreo"
+        state.appPacks = ["com.apple.Terminal": added.id]
+
+        let cream = try XCTUnwrap(state.packs.first { $0.id == "cream" })
+        try state.removeSwitchSet(cream, bundled: bundled, added: library) { _ in XCTFail("a bundled set") }
+        XCTAssertTrue(state.packs.contains { $0.id == "cream" })
+
+        try state.removeSwitchSet(added, bundled: bundled, added: library, moveToTrash: moveToTestTrash)
+        XCTAssertEqual(state.selectedPackID, "oreo")
+        XCTAssertEqual(state.appPacks, [:])
+    }
+
+    /// A settings file names the selected set and the apps' sets by id, and
+    /// the sets you added don't travel with it. On a Mac that doesn't have
+    /// them Cream plays and the choices are kept; adding the set there,
+    /// exported from the other Mac, puts them back in use, because a set's
+    /// id is made from its name on both.
+    func testSetsASettingsFileNamesAreUsedOnceTheyAreAdded() throws {
+        // The other Mac: a set of its own, selected, and chosen for one app.
+        let (other, otherDefaults, bundled) = try stateWithSets()
+        let folder = try recordings("Desk Board", ["a.mp3": "press/GENERIC_R1.mp3"])
+        try other.importSwitchSet(from: [folder], bundled: bundled, added: library)
+        other.appPacks = ["com.apple.Terminal": "user-desk-board", "com.apple.TextEdit": "oreo"]
+        let exported = work.appendingPathComponent("Shared/Desk Board")
+        try FileManager.default.createDirectory(at: exported.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try UserPacks.export(try XCTUnwrap(other.currentPack), as: exported)
+        let settings = try SettingsTransfer.export(from: otherDefaults)
+
+        // This Mac: the settings arrive before the set does.
+        let suite = TestStore.name()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        try SettingsTransfer.importSettings(settings, into: defaults)
+        let here = work.appendingPathComponent("Library Here")
+        let state = AppState(defaults: defaults)   // the relaunch after an import
+        state.postsNotifications = false
+        state.reloadPacks(bundled: bundled, added: here)
+        XCTAssertEqual(state.currentPack?.id, "cream", "the selected set isn't here")
+        state.setFrontApp(id: "com.apple.Terminal", name: "Terminal")
+        XCTAssertEqual(state.playingPack?.id, "cream", "nor is Terminal's")
+        state.setFrontApp(id: "com.apple.TextEdit", name: "TextEdit")
+        XCTAssertEqual(state.playingPack?.id, "oreo", "a bundled set is on every Mac")
+        XCTAssertEqual(state.selectedPackID, "user-desk-board", "the choice is kept")
+
+        try state.importSwitchSet(from: [exported], bundled: bundled, added: here)
+        XCTAssertEqual(state.currentPack?.id, "user-desk-board")
+        state.setFrontApp(id: "com.apple.Terminal", name: "Terminal")
+        XCTAssertEqual(state.playingPack?.name, "Desk Board", "and Terminal plays it again")
+    }
+
+    /// A copy of a bundled set's folder put among your sets by hand isn't
+    /// listed: there's one Cream, the bundled one, and no row under Your
+    /// Sets whose Remove would take the apps' choices of Cream with it.
+    func testACopyOfCreamAmongYourSetsIsNotListed() throws {
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: Self.cream, to: library.appendingPathComponent("cream"))
+        let (state, _, bundled) = try stateWithSets()
+        let creams = state.packs.filter { $0.id == "cream" }
+        XCTAssertEqual(creams.map(\.url.standardizedFileURL), [bundled.appendingPathComponent("cream").standardizedFileURL])
+        XCTAssertEqual(state.packs.filter { UserPacks.isUserPack($0, in: library) }.map(\.id), [])
+        XCTAssertEqual(Set(state.packs.map(\.id)).count, state.packs.count, "one row for each id")
     }
 
     /// A set of yours deleted in Finder disappears the next time the menu or

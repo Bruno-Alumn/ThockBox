@@ -72,6 +72,13 @@ enum MechvibesPack {
 
     static func importPack(from folder: URL, into directory: URL) throws -> String {
         let plan = try plan(config: Data(contentsOf: folder.appendingPathComponent("config.json")))
+        // Each sound is a slice written out as a file of its own. A pack
+        // has a press and a release for each key at most; a config.json
+        // with thousands isn't a keyboard (see UserPacks.mostSounds).
+        let sounds = Set(plan.clips.map { Clip(keyClass: .default, up: $0.up, file: $0.file, span: $0.span) }).count
+        guard sounds <= UserPacks.mostSounds else {
+            throw UserPacks.ImportError.tooMany("This pack defines \(sounds.formatted()) sounds.")
+        }
         let (id, pack) = try UserPacks.makeFolder(named: plan.name ?? folder.lastPathComponent, in: directory)
         do {
             var audio: [String: AVAudioPCMBuffer] = [:]
