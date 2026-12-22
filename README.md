@@ -135,9 +135,10 @@ updates.
   typing speed, and a
   CSV export of the last 30 days.
 - **General:** login, the menu bar icon (shown or hidden, what a click on it
-  does, dimmed while sounds are off, if you like, and today's keystrokes or
+  does, dimmed while sounds are off or muted, if you like, and today's
+  keystrokes or
   typing speed beside it), the app icon
-  (Color, Graphite or Graphite while sounds are off),
+  (Color, Graphite or Graphite while sounds are off or muted),
   a notification when an automation changes the switch set, updates, and
   help, including the Welcome and What's New windows and exporting settings
   to another Mac.
@@ -158,12 +159,14 @@ turn on Settings › General › Notify when the switch set changes.
 
 For a Focus, add ThockBox under **System Settings › Focus › (a Focus) › Focus
 Filters**: sounds off, or a different switch set, while that Focus is on.
-When the Focus ends, ThockBox goes back to how it was.
+When the Focus ends, ThockBox goes back to how it was, except for a set you
+picked or sounds you turned on during it. A Turn Off For that was running
+is held while the Focus keeps sounds off, and carries on afterwards.
 
 ```applescript
 tell application "ThockBox"
     set sounds enabled to false
-    set sound pack to "cream" -- pack ID or display name
+    set sound pack to "cream" -- switch set ID or name
     set sound volume to 0.55 -- 0.0 to 1.0
     set mute during calls to true
     set headphones only to true
@@ -297,7 +300,11 @@ Builds are signed with the release certificate only on a Mac that has it.
 Anywhere else they are ad-hoc signed, and each rebuild needs the
 Accessibility permission again
 (`tccutil reset Accessibility io.github.bruno-alumn.thockbox`, then allow it
-when asked).
+when asked). To keep the permission between rebuilds, run `make signing-cert`
+once and build with `make bundle SIGNING=thockbox`.
+
+Only one copy of ThockBox runs at a time. Quit the installed one before
+`make run`, or the build just brings up the installed copy's Settings.
 
 ```sh
 make test     # unit tests, a smoke test that plays every pack, and a launch check
@@ -306,6 +313,7 @@ make sounds   # rebuild the bundled sound sets (requires uv)
 make icon     # rebuild the app icon from art/logo-source.png
 make dmg      # dist/ThockBox-<version>.dmg
 make cask     # point the Homebrew cask at this version
+make bump TO=2.1.0   # raise the version and name the changelog's Unreleased section
 make release  # publish the disk image as a GitHub release (requires gh and the Developer ID)
 ```
 
@@ -355,9 +363,10 @@ it under `Resources/Sounds/` and run `make bundle`.
 `id`, `name` and `keys` are required, and `keys` needs a `default` with at
 least one `down` file; `space`, `enter`, `backspace` and `row0` to `row4`
 (top to bottom) fall back to it. `up`, the release sounds, is optional, and
-so is a top-level `"gainDb"`, the gain trim in decibels. Several files in a
-list are picked at random. WAV, MP3, CAF, AIFF and M4A all work. A pack with
-an invalid `pack.json` is skipped and the reason logged.
+so is a top-level `"gainDb"`, the gain trim in decibels, from −24 to +12.
+Several files in a list are picked at random. WAV, MP3, CAF, AIFF and M4A
+all work, and a set takes up to 500 recordings. A pack with an invalid
+`pack.json` is skipped and the reason logged.
 
 </details>
 
