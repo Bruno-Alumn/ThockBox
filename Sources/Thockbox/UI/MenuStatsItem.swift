@@ -18,8 +18,7 @@ final class MenuStatsItem: NSObject {
     }
 
     private func opened(_ menu: NSMenu) {
-        // Only the menu bar menu: it's the one with the volume heading.
-        guard let state, menu.items.contains(where: { $0.title == MenuVolumeItem.heading }) else { return }
+        guard let state, MenuOpening.isMenuBarMenu(menu) else { return }
         item.title = Self.text(today: state.stats.shown.today, wordsPerMinute: state.stats.shown.wordsPerMinute)
         guard item.menu !== menu else { return }
         item.menu?.removeItem(item)

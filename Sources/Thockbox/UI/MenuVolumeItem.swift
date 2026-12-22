@@ -40,7 +40,7 @@ final class MenuVolumeItem: NSObject {
     }
 
     private func opened(_ menu: NSMenu) {
-        guard let state, menu.items.contains(where: { $0.title == Self.heading && $0 !== item }) else { return }
+        guard let state, MenuOpening.isMenuBarMenu(menu) else { return }
         guard item.menu !== menu || !isFresh else { return sync(with: state) }
         isFresh = true
         item.menu?.removeItem(item)
@@ -97,7 +97,7 @@ final class MenuVolumeItem: NSObject {
     }
 
     private func closed(_ menu: NSMenu?) {
-        guard let menu, item.menu === menu || menu.items.contains(where: { $0.title == Self.heading }) else { return }
+        guard let menu, item.menu === menu || MenuOpening.isMenuBarMenu(menu) else { return }
         isFresh = false
         guard let value = unsaved else { return }
         unsaved = nil

@@ -47,7 +47,22 @@ final class MenuOpening: NSObject {
     @objc private func notify() {
         guard let menu else { return }
         for handler in handlers { handler(menu) }
-        Self.dimEmptySubmenus(in: menu)
+        // Only ThockBox's own menu. This also hears the app's menu bar
+        // while a window is open, and there a menu whose commands were all
+        // unavailable when last looked at (View, with What's New in front)
+        // was grayed out, and stayed so: a grayed menu can't be opened to
+        // be looked at again.
+        if Self.isMenuBarMenu(menu) { Self.dimEmptySubmenus(in: menu) }
+    }
+
+    /// Whether `menu` is the menu bar item's menu, going by two of its own
+    /// items. It carries no mark of its own, and one title wasn't enough:
+    /// a switch set named "Volume" is an item with that title in the Switch
+    /// set pop-up in Settings, which then got the slider and the day's
+    /// count put into it.
+    static func isMenuBarMenu(_ menu: NSMenu) -> Bool {
+        let titles = menu.items.map(\.title)
+        return titles.contains(MenuVolumeItem.heading) && titles.contains(MenuView.quitTitle)
     }
 
     /// SwiftUI disables a submenu's items but not the item that opens it, so
