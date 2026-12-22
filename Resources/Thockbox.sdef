@@ -50,8 +50,10 @@
             <property name="automatically muted" code="Tbam" type="boolean" access="r" description="Whether something is muting sounds right now, such as a call, the lock screen, a muted app or inactivity.">
                 <cocoa key="automaticallyMuted"/>
             </property>
-            <property name="off until" code="Tbou" type="date" access="rw" description="When sounds turn back on by themselves after Turn Off For, or missing value. Set a date to turn sounds off until then, or missing value to turn them back on.">
+            <property name="off until" code="Tbou" access="rw" description="When sounds turn back on by themselves after Turn Off For, or missing value. Set a date to turn sounds off until then, or missing value to turn them back on.">
                 <cocoa key="offUntil"/>
+                <type type="date"/>
+                <type type="missing value"/>
             </property>
             <property name="mute reason" code="Tbmr" type="text" access="r" description="Why sounds are automatically muted, or empty text when they aren't.">
                 <cocoa key="muteReason"/>

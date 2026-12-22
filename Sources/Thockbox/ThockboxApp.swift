@@ -197,13 +197,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Setting a future date turns sounds off until then, like Turn Off For;
     /// missing value (or a time that has passed) turns them on.
-    @objc var offUntil: Date? {
+    /// Typed `Any?` because the value comes from outside the app. The
+    /// dictionary lets a script send a date or missing value, which arrives
+    /// as nil; but key-value coding passes on whatever it's handed, and a
+    /// setter typed `Date?` crashes on anything else (NSNull, text).
+    @objc var offUntil: Any? {
         get { AppState.shared.offUntil }
         set {
-            if let newValue, newValue > Date() {
-                AppState.shared.turnOff(for: newValue.timeIntervalSinceNow)
-            } else {
+            switch newValue {
+            case let date as Date where date > Date():
+                AppState.shared.turnOff(for: date.timeIntervalSinceNow)
+            case nil, is NSNull, is Date:
                 AppState.shared.enabled = true
+            default:
+                break // not a date: leave sounds as they are
             }
         }
     }

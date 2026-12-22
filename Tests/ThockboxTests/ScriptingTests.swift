@@ -7,11 +7,12 @@ import XCTest
 /// silently for scripts.
 @MainActor
 final class ScriptingTests: XCTestCase {
+    private static let dictionary = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Resources/Thockbox.sdef")
+
     func testDictionaryKeysAreHandledByTheDelegate() throws {
-        let sdef = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Resources/Thockbox.sdef")
-        let xml = try XMLDocument(contentsOf: sdef)
+        let xml = try XMLDocument(contentsOf: Self.dictionary)
         let keys = try xml.nodes(forXPath: "//class-extension/property/cocoa/@key").compactMap(\.stringValue)
         XCTAssertGreaterThanOrEqual(keys.count, 11)
         let delegate = AppDelegate()
@@ -35,6 +36,43 @@ final class ScriptingTests: XCTestCase {
                        until.timeIntervalSince1970, accuracy: 1)
         delegate.setValue(nil, forKey: "offUntil")
         XCTAssertTrue(state.enabled)
+        XCTAssertNil(state.offUntil)
+    }
+
+    /// `set off until to missing value` is how a script ends a timed off.
+    /// macOS only passes it on when the dictionary says the property can be
+    /// missing value. Declared as a date alone, the script stopped with
+    /// "Can't make missing value into type date" and the app was never asked.
+    func testOffUntilIsDeclaredAsADateOrMissingValue() throws {
+        let xml = try XMLDocument(contentsOf: Self.dictionary)
+        let types = try xml.nodes(forXPath: "//property[cocoa/@key='offUntil']/type/@type").compactMap(\.stringValue)
+        XCTAssertEqual(types.sorted(), ["date", "missing value"])
+    }
+
+    /// Whatever `off until` is handed, the app stays up. Missing value (nil,
+    /// or NSNull) and a time that has passed turn sounds on; something that
+    /// isn't a date changes nothing. A setter that takes only a date crashes
+    /// on the rest.
+    func testOffUntilTakesWhateverItIsHanded() {
+        let state = AppState.shared
+        let wasEnabled = state.enabled
+        defer { state.enabled = wasEnabled }
+        let delegate = AppDelegate()
+        let until = Date().addingTimeInterval(1800)
+
+        delegate.setValue(until, forKey: "offUntil")
+        delegate.setValue(NSNull(), forKey: "offUntil")
+        XCTAssertTrue(state.enabled, "NSNull is missing value too")
+        XCTAssertNil(state.offUntil)
+
+        delegate.setValue(until, forKey: "offUntil")
+        delegate.setValue("tomorrow", forKey: "offUntil")
+        delegate.setValue(42, forKey: "offUntil")
+        XCTAssertFalse(state.enabled, "not a date: nothing changes")
+        XCTAssertEqual(state.offUntil?.timeIntervalSince1970 ?? 0, until.timeIntervalSince1970, accuracy: 1)
+
+        delegate.setValue(Date().addingTimeInterval(-60), forKey: "offUntil")
+        XCTAssertTrue(state.enabled, "a time that has passed")
         XCTAssertNil(state.offUntil)
     }
 
