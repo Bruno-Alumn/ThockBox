@@ -244,6 +244,21 @@ final class IntentsTests: XCTestCase {
         XCTAssertTrue(state.enabled)
     }
 
+    /// ThockBox starting up only logs the answer for now (see startUp), so
+    /// neither a filter that is on nor none in effect changes anything.
+    func testCatchingUpWithoutApplyingChangesNothing() async throws {
+        let state = AppState.shared
+        state.enabled = true
+        await ThockBoxFocusFilter.catchUp(applying: false, asking: { self.filter(soundsOn: false) })
+        XCTAssertTrue(state.enabled, "a filter that is on")
+
+        _ = try await filter(soundsOn: false).perform()
+        await ThockBoxFocusFilter.catchUp(applying: false, asking: { throw SetFocusFilterIntentError.notFound })
+        XCTAssertFalse(state.enabled, "none in effect")
+        _ = try await filter(soundsOn: true).perform()
+        XCTAssertTrue(state.enabled)
+    }
+
     /// What System Settings shows for a filter under a Focus.
     func testFocusFilterSaysWhatItDoes() {
         func title(soundsOn: Bool, set: SwitchSetEntity?) -> String {

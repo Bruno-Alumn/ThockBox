@@ -178,9 +178,11 @@ extension ThockBoxFocusFilter {
     /// running then. With no Focus on, or one without a ThockBox filter,
     /// the answer is default values or "not found"; both mean none. Any
     /// other failure says nothing either way, and changes nothing.
-    /// Tests pass the answer in.
+    /// With `applying` false the answer is only logged (see
+    /// AppState.startUp). Tests pass the answer in.
     @MainActor
     static func catchUp(
+        applying: Bool = true,
         asking current: @MainActor () async throws -> ThockBoxFocusFilter = { try await ThockBoxFocusFilter.current }
     ) async {
         let runsBefore = runs
@@ -200,6 +202,7 @@ extension ThockBoxFocusFilter {
         // the filter: that is the newer word, and this one may be stale.
         guard runs == runsBefore else { return }
         klog.notice("focus filter at launch: \(soundsOn && packID == nil ? "none" : "sounds \(soundsOn ? "on" : "off"), set \(packID ?? "unchanged")", privacy: .public)")
+        guard applying else { return }
         AppState.shared.catchUpWithFocusFilter(soundsOn: soundsOn, packID: packID)
     }
 }

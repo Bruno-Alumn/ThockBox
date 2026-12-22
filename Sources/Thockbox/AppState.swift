@@ -954,7 +954,12 @@ final class AppState: ObservableObject {
         }
         klog.notice("startup: trusted=\(self.accessibilityTrusted, privacy: .public) packs=\(self.packs.count, privacy: .public) device=\(self.outputDeviceUID ?? "default", privacy: .public)")
         // A Focus may have begun or ended while ThockBox wasn't running.
-        Task { await ThockBoxFocusFilter.catchUp() }
+        // For now this only logs what macOS answers. Acting on it waits
+        // until the answer has been seen on a Mac with a ThockBox filter
+        // set up, with its Focus on and with it off: an answer that named
+        // the filter while its Focus was off would turn sounds off at
+        // every launch.
+        Task { await ThockBoxFocusFilter.catchUp(applying: false) }
 
         // Monitors registered without Accessibility access don't recover
         // in-process. Watch both directions so a revoked then restored grant
