@@ -255,7 +255,7 @@ private struct SoundPage: View {
 
     private func export(_ pack: SoundPack) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = pack.name
+        panel.nameFieldStringValue = UserPacks.exportName(for: pack)
         panel.canCreateDirectories = true
         panel.prompt = "Export"
         panel.message = "\(pack.name) is saved as a folder. Anyone can add it with Add Your Own."

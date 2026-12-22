@@ -208,6 +208,28 @@ enum UserPacks {
         }
     }
 
+    /// The folder name a set is offered under when it's exported: its name,
+    /// as a file name. A set's name can be anything a Mechvibes pack's
+    /// config.json or a pack.json says. "/" and ":" separate folders (in
+    /// paths, and in Finder), so "Cream/Lubed" asked for a folder inside
+    /// another, and a name that starts with a dot is a hidden folder,
+    /// which Finder then can't show.
+    static func exportName(for pack: SoundPack) -> String {
+        func fileName(_ text: String) -> String {
+            var name = String(text.map { character -> Character in
+                let separates = character == "/" || character == ":"
+                let control = character.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+                return separates ? "-" : control ? " " : character
+            })
+            name = String(name.trimmingCharacters(in: .whitespaces).drop { $0 == "." })
+                .trimmingCharacters(in: .whitespaces)
+            // A file name holds 255 bytes; the save panel refuses a longer one.
+            while name.utf8.count > 200 { name.removeLast() }
+            return name
+        }
+        return [pack.name, pack.id].lazy.map(fileName).first { !$0.isEmpty } ?? "Switch Set"
+    }
+
     /// Copies a set to `target`, a folder ready to share and to add again
     /// with Add Your Own. Something already there was confirmed for
     /// replacing in the save panel, and is swapped out in one step.

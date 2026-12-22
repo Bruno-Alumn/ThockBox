@@ -112,6 +112,39 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(copy.samples(for: .space, up: false), ["space.mp3"])
     }
 
+    /// The name offered in the save panel when a set is exported is the
+    /// set's name as a file name. A Mechvibes pack or a pack.json can name
+    /// a set anything: "Cream/Lubed" asked for a folder inside another, and
+    /// ".hidden" for a folder Finder doesn't show.
+    func testASetIsExportedUnderANameAFolderCanHave() throws {
+        func offered(_ name: String, id: String = "user-x") -> String {
+            UserPacks.exportName(for: SoundPack(manifest: SoundPackManifest(id: id, name: name, keys: [:]),
+                                                url: URL(fileURLWithPath: "/")))
+        }
+        XCTAssertEqual(offered("Desk Board"), "Desk Board", "an ordinary name is offered as it is")
+        XCTAssertEqual(offered("Cream/Lubed"), "Cream-Lubed")
+        XCTAssertEqual(offered("NK: Cream"), "NK- Cream", "Finder shows a colon as a slash")
+        XCTAssertEqual(offered(".hidden"), "hidden")
+        XCTAssertEqual(offered(" .. My Board\n"), "My Board")
+        XCTAssertEqual(offered("Two\nLines"), "Two Lines")
+        XCTAssertEqual(offered("...", id: "user-switches"), "user-switches", "nothing left of the name: the id")
+        XCTAssertEqual(offered("/", id: "/"), "-")
+        XCTAssertEqual(offered("", id: ""), "Switch Set")
+        XCTAssertLessThanOrEqual(offered(String(repeating: "é", count: 300)).utf8.count, 200)
+
+        // And a set with such a name exports to one folder, where it was put.
+        let folder = try recordings("Board", ["a.mp3": "press/GENERIC_R1.mp3"])
+        let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: nil)]
+        try UserPacks.write(SoundPackManifest(id: "b", name: "Cream/Lubed", keys: keys), to: folder)
+        let id = try UserPacks.importPack(from: [folder], into: library)
+        let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        XCTAssertEqual(added.name, "Cream/Lubed", "the set keeps its name")
+        let shared = work.appendingPathComponent("Shared")
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        try UserPacks.export(added, as: shared.appendingPathComponent(UserPacks.exportName(for: added)))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: shared.path), ["Cream-Lubed"])
+    }
+
     /// A hand-made or bundled set (a folder with pack.json and subfolders).
     func testImportsABundledStyleSet() throws {
         let id = try UserPacks.importPack(from: [Self.cream.appendingPathComponent("pack.json")], into: library)
