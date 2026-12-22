@@ -44,7 +44,7 @@ struct TurnOffForIntent: AppIntent {
     var minutes: Int
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Turn off ThockBox sounds for \(\.$minutes) minutes")
+        Summary("Turn off ThockBox sounds for \(\.$minutes) min")
     }
 
     @MainActor
@@ -56,7 +56,7 @@ struct TurnOffForIntent: AppIntent {
 
 struct NextSwitchSetIntent: AppIntent {
     static let title: LocalizedStringResource = "Next ThockBox Switch Set"
-    static let description = IntentDescription("Switches ThockBox to the next switch set, wrapping around.")
+    static let description = IntentDescription("Switches ThockBox to the next switch set, and from the last back to the first.")
 
     @MainActor
     func perform() async throws -> some IntentResult {

@@ -14,8 +14,8 @@ enum MenuBarIcon {
     static let on = make(soundsOn: true)
     static let off = make(soundsOn: false)
     /// The off icon at reduced opacity, for "Dim the icon while sounds are
-    /// off". A template image keeps its alpha, so the menu bar draws it
-    /// fainter in both light and dark menu bars.
+    /// off or muted". A template image keeps its alpha, so the menu bar
+    /// draws it fainter in both light and dark menu bars.
     static let offDimmed = make(soundsOn: false, alpha: 0.4)
 
     private static func make(soundsOn: Bool, alpha: CGFloat = 1) -> NSImage {
@@ -48,7 +48,7 @@ enum MenuBarIcon {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = soundsOn ? "ThockBox, sounds on" : "ThockBox, sounds off"
+        image.accessibilityDescription = soundsOn ? "ThockBox, sounds on" : "ThockBox, sounds off or muted"
         return image
     }
 }

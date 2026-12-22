@@ -124,9 +124,10 @@ private struct SoundPage: View {
                 Toggle("Play keyboard sounds", isOn: $state.enabled)
             } footer: {
                 if let until = state.offUntil {
-                    formFooter("Back on at \(until.formatted(date: .omitted, time: .shortened)).")
+                    formFooter("Back on at \(PlaybackStatus.time(of: until)).")
                 } else {
                     formFooter("Shortcut: \(state.toggleShortcut.display)")
+                        .accessibilityLabel("Shortcut: \(state.toggleShortcut.spoken)")
                 }
             }
 
@@ -240,7 +241,7 @@ private struct SoundPage: View {
         panel.allowedContentTypes = [.audio, .folder]
         panel.allowsMultipleSelection = true
         panel.prompt = "Add"
-        panel.message = "Choose a Mechvibes sound pack folder, a folder of key recordings, or the recordings themselves."
+        panel.message = "Choose a Mechvibes pack folder, a folder of key recordings, or the recordings themselves."
         guard panel.runModal() == .OK else { return }
         importSwitchSet(from: panel.urls)
     }
@@ -323,6 +324,7 @@ private struct KeysPage: View {
                 Toggle("Modifier keys (⌃ ⌥ ⇧ ⌘)", isOn: Binding(
                     get: { !state.muteModifiers },
                     set: { state.muteModifiers = !$0 }))
+                    .accessibilityLabel("Modifier keys: Control, Option, Shift, Command")
                 Toggle("Function keys", isOn: $state.functionKeysAudible)
                 Toggle("Key releases", isOn: $state.keyReleaseSounds)
                 Toggle(isOn: $state.generatedKeySounds) {
@@ -589,7 +591,7 @@ private struct ActivityPage: View {
                     }
                     let streak = store.shown.streak()
                     if streak >= 2 {
-                        LabeledContent("Streak", value: "\(streak) days in a row")
+                        LabeledContent("Streak", value: "\(streak.formatted()) days in a row")
                     }
                 }
             }
@@ -661,7 +663,7 @@ private struct GeneralPage: View {
                     }
                     Toggle("Show today's keystrokes", isOn: $state.showKeystrokesInMenuBar)
                     Toggle("Show today's typing speed", isOn: $state.showSpeedInMenuBar)
-                    Toggle("Dim the icon while sounds are off", isOn: $state.dimIconWhenOff)
+                    Toggle("Dim the icon while sounds are off or muted", isOn: $state.dimIconWhenOff)
                 }
             }
 
