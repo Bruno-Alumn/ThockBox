@@ -1,0 +1,104 @@
+import XCTest
+@testable import Thockbox
+
+/// What a Focus filter changes, and what is put back when the Focus ends.
+/// (The older cases are in AppStateTests.)
+final class FocusFilterTests: XCTestCase {
+    private var suite = ""
+    private var defaults: UserDefaults!
+
+    override func setUp() {
+        suite = TestStore.name()
+        defaults = UserDefaults(suiteName: suite)
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    private func makeState() -> AppState {
+        let state = AppState(defaults: defaults)
+        state.postsNotifications = false
+        return state
+    }
+
+    /// The bundled sets from the checkout, and none of this Mac's own.
+    private func loadBundledSets(_ state: AppState) throws {
+        let sounds = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/Sounds")
+        let nothingAdded = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ThockboxTests-no-sets-\(UUID().uuidString)")
+        state.reloadPacks(bundled: sounds, added: nothingAdded)
+        _ = try XCTUnwrap(state.packs.count >= 3 ? state.packs : nil,
+                          "needs three bundled sets, found \(state.packs.map(\.id))")
+    }
+
+    /// A Focus that only turns sounds off never changed the set, so it has
+    /// none to put back: a set chosen by hand during it stays when it ends.
+    /// It used to go back to the one from before the Focus.
+    func testASetChosenDuringASoundsOffFocusStays() {
+        let state = makeState()
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.selectedPackID = "holy-panda"
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertEqual(state.selectedPackID, "holy-panda")
+        XCTAssertTrue(state.enabled, "sounds still come back")
+    }
+
+    /// A different set each day, and a Focus that keeps sounds off through
+    /// the night: the morning's Focus ending used to put yesterday's set
+    /// back, with the day's change already used up, so the set never
+    /// changed again.
+    func testTheNewDaysSetSurvivesANightsFocus() throws {
+        let state = makeState()
+        try loadBundledSets(state)
+        let sets = state.packs.map(\.id)
+        state.selectedPackID = sets[0]
+        state.newSetEachDay = true
+        let noon = Calendar.current.startOfDay(for: Date()).addingTimeInterval(12 * 3600)
+        state.rotateSetIfNewDay(now: noon)
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.rotateSetIfNewDay(now: noon.addingTimeInterval(86_400))
+        XCTAssertEqual(state.selectedPackID, sets[1], "midnight passed during the Focus")
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertEqual(state.selectedPackID, sets[1], "still the new day's set in the morning")
+    }
+
+    /// The set a Focus picked is still changed back when it ends, but not
+    /// one chosen by hand since: that is what was asked for last.
+    func testOnlyTheSetAFocusPickedIsChangedBack() {
+        let state = makeState()
+        state.applyFocusFilter(soundsOn: true, packID: "holy-panda")
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertEqual(state.selectedPackID, "cream", "the Focus's set goes back")
+
+        state.applyFocusFilter(soundsOn: true, packID: "holy-panda")
+        state.selectedPackID = "oreo"
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertEqual(state.selectedPackID, "oreo", "one chosen by hand during it stays")
+    }
+
+    /// Going from a Focus that picks a set to one that turns sounds off
+    /// still ends with the set from before both.
+    func testTheSetGoesBackAfterASecondFocusWithoutOne() {
+        let state = makeState()
+        state.applyFocusFilter(soundsOn: true, packID: "holy-panda")
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        XCTAssertEqual(AppState(defaults: defaults).selectedPackID, "holy-panda")
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertEqual(state.selectedPackID, "cream")
+        XCTAssertTrue(state.enabled)
+    }
+
+    /// Updating ThockBox in the middle of a Focus: what the version before
+    /// saved doesn't say whether the Focus picked the set, and that version
+    /// would have changed it back. So does this one.
+    func testWhatAnEarlierVersionSavedStillChangesTheSetBack() throws {
+        defaults.set("holy-panda", forKey: "pack")
+        defaults.set(Data(#"{"enabled":true,"packID":"cream","turnedOff":false}"#.utf8), forKey: "focusBefore")
+        let state = makeState()
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertEqual(state.selectedPackID, "cream")
+    }
+}

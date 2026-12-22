@@ -44,6 +44,11 @@ final class AppState: ObservableObject {
         /// When a timed off that was running would have ended. The Focus
         /// holds it: see applyFocusFilter.
         var offUntil: Date?
+        /// The set a Focus picked, or "" while none has. Only that set is
+        /// changed back when the Focus ends: one chosen during the Focus,
+        /// by hand or as the new day's set, stays. Nil in what a version
+        /// before this one saved, which changed the set back whatever it was.
+        var pickedPackID: String?
     }
 
     private var beforeFocus: FocusBefore? {
@@ -67,13 +72,22 @@ final class AppState: ObservableObject {
         guard !soundsOn || packID != nil else {
             if let before = beforeFocus {
                 beforeFocus = nil
-                selectPackFromElsewhere(before.packID, preview: false)
+                // A Focus that only turned sounds off never changed the set,
+                // so it has none to put back. Putting back the one from
+                // before undid a set chosen during the Focus, and each
+                // morning the new day's set after a night's Focus.
+                if before.pickedPackID ?? selectedPackID == selectedPackID {
+                    selectPackFromElsewhere(before.packID, preview: false)
+                }
                 if before.turnedOff { restoreOnOff(before, now: now) }
             }
             return
         }
-        var before = beforeFocus ?? FocusBefore(enabled: enabled, packID: selectedPackID)
-        if let packID { selectPackFromElsewhere(packID, preview: false) }
+        var before = beforeFocus ?? FocusBefore(enabled: enabled, packID: selectedPackID, pickedPackID: "")
+        if let packID {
+            selectPackFromElsewhere(packID, preview: false)
+            before.pickedPackID = packID
+        }
         if !soundsOn {
             if !before.turnedOff {
                 // On/off as it is now, not as it was when an earlier Focus
