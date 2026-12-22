@@ -16,8 +16,10 @@
    (`scripts/release_check.sh`) and stops with a list if any of these isn't
    so: the Developer ID is in the keychain; `CHANGELOG.md` has the version's
    section; the checkout is `main`, with nothing uncommitted or untracked
-   (the cask aside), at the same commit as `main` on GitHub, which is where
-   GitHub puts the tag; `v<version>` isn't published yet, and isn't a tag
+   (the cask aside), at the same commit as `main` on GitHub, so the commit
+   the tag goes on is there (the tag is put on the commit that was built,
+   even if `main` moves on while Apple notarizes); `v<version>` isn't
+   published yet, and isn't a tag
    only this checkout has (GitHub makes the tag; don't tag by hand); Xcode
    is selected, not just the command line tools, which build an app without
    its Shortcuts actions; `gh` is signed in; and notarytool can sign in with

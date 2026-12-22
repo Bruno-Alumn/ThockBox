@@ -46,7 +46,7 @@ bundle: build
 	scripts/sign_app.sh $(BUNDLE) "$(CODESIGN_ID)"
 	@du -sh $(BUNDLE)
 	@if [ "$(CODESIGN_ID)" = "-" ]; then \
-		echo "note: ad-hoc signed. Run 'make signing-cert' so the Accessibility grant survives rebuilds."; \
+		echo "note: ad-hoc signed, so each rebuild needs the Accessibility grant again."; \
 	fi
 
 # One-time setup: a self-signed identity that every build is signed with.
@@ -100,11 +100,13 @@ dmg: bundle
 # holds under `make -j` too.
 # A release has to have the Liquid Glass icon: without an Xcode that can
 # compile it, the build stops here instead of leaving it out with a note.
+# The tag goes on the commit that was built: notarization can take a while,
+# and left to itself GitHub tags whatever main has become by then.
 release:
 	scripts/release_check.sh $(VERSION) "$(CODESIGN_ID)" "$(DEVELOPER_ID)"
 	REQUIRE_GLASS_ICON=1 $(MAKE) cask
 	scripts/release_notes.sh $(VERSION) > dist/notes.md
-	gh release create v$(VERSION) $(DMG) --title "ThockBox $(VERSION)" --notes-file dist/notes.md
+	gh release create v$(VERSION) $(DMG) --title "ThockBox $(VERSION)" --notes-file dist/notes.md --target "$$(git rev-parse HEAD)"
 	@echo "Now copy packaging/thockbox.rb to Casks/thockbox.rb in Bruno-Alumn/homebrew-thockbox."
 
 # Point the Homebrew cask (packaging/thockbox.rb) at this version's disk image.

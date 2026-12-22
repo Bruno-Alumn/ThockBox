@@ -74,10 +74,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     /// Hides the Dock icon and app menu again, unless another ThockBox
-    /// window (Settings or the welcome window) is still open.
+    /// window (Settings or the welcome window) is still open. A minimized
+    /// window is still open, though it doesn't count as visible: without
+    /// the Dock icon there'd be nowhere to bring it back from.
     static func backToMenuBar(closing: NSWindow?) {
         let othersOpen = NSApp.windows.contains {
-            $0 !== closing && $0.isVisible && $0.styleMask.contains(.titled)
+            $0 !== closing && ($0.isVisible || $0.isMiniaturized) && $0.styleMask.contains(.titled)
         }
         if !othersOpen { NSApp.setActivationPolicy(.accessory) }
     }
