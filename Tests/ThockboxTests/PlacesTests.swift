@@ -121,6 +121,19 @@ final class PlacesTests: XCTestCase {
         XCTAssertEqual(reloaded.places[0].id, office.id)
     }
 
+    /// Location Services off for the whole Mac is its own cause, and the
+    /// message names it. Add Current Location used to say "Check that Wi-Fi
+    /// is on" when ThockBox had never been asked about location.
+    func testAddingAPlaceWithLocationServicesOffSaysSo() throws {
+        let state = makeState()
+        var message: String?
+        state.addCurrentPlace(servicesEnabled: false) { message = $0 }
+        let said = try XCTUnwrap(message, "answers at once: there's nothing to wait for")
+        XCTAssertTrue(said.contains("Location Services is off for this Mac"), said)
+        XCTAssertFalse(said.contains("Wi-Fi"), said)
+        XCTAssertEqual(state.places.count, 2, "nothing was added")
+    }
+
     func testRegionMatchesThePlace() {
         let region = PlaceMonitor.region(for: office)
         XCTAssertEqual(region.identifier, office.id.uuidString)

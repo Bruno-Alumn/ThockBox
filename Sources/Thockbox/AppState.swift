@@ -1478,7 +1478,13 @@ final class AppState: ObservableObject {
     /// Saves where the Mac is now as a place, named after the address.
     /// Asks for Location access the first time. Calls back with an error
     /// message when it can't.
-    func addCurrentPlace(_ done: @escaping (String?) -> Void) {
+    func addCurrentPlace(servicesEnabled: Bool = PlaceMonitor.servicesEnabled, _ done: @escaping (String?) -> Void) {
+        // With Location Services off for the whole Mac nothing is even
+        // tried. That used to end in the message for a fix that didn't
+        // come, "Check that Wi-Fi is on", which is the wrong place to look.
+        guard servicesEnabled else {
+            return done("Location Services is off for this Mac. Turn it on in System Settings › Privacy & Security › Location Services, then try again.")
+        }
         guard let monitor = placeMonitor else { return done("Location Services isn't available on this Mac.") }
         monitor.currentLocation { [weak self] location in
             guard let self else { return }
