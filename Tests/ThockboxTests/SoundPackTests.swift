@@ -111,6 +111,15 @@ final class SoundPackDiscoveryTests: XCTestCase {
         XCTAssertEqual(discovered().map(\.id), ["board", "user-board", "user-board-2"])
     }
 
+    /// A set put among yours by hand with an empty name was a blank row in
+    /// every list of sets. It's listed under its folder's name, as a set
+    /// added with Add Your Own is.
+    func testASetWithoutANameIsListedUnderItsFoldersName() throws {
+        try set("Desk Board", id: "desk", name: " ", in: "Added")
+        try set("user-oreo", id: "user-oreo", name: "My Oreo", in: "Added")
+        XCTAssertEqual(discovered().map(\.name), ["Desk Board", "My Oreo"])
+    }
+
     /// A pack.json's "gainDb" is kept within what a trim can be. The number
     /// becomes a player's volume, which takes any: 40 played every key a
     /// hundred times over, at full scale wherever the volume slider was,

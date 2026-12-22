@@ -103,6 +103,9 @@ struct SoundPack: Identifiable {
                 klog.error("skipping pack \(name, privacy: .public): duplicate id \(manifest.id, privacy: .public)")
                 continue
             }
+            // The name is a row in every list of sets: not a blank one.
+            // Add Your Own names a set after its folder too.
+            if manifest.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { manifest.name = name }
             // The number goes straight to a player's volume, which takes
             // any: see SoundPackManifest.gainRange.
             let range = SoundPackManifest.gainRange
