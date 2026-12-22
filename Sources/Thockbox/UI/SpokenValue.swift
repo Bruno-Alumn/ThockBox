@@ -23,6 +23,21 @@ extension Shortcut {
         let keyNames = ["↩": "Return", "⇥": "Tab", "⌫": "Delete", "⌦": "Forward Delete",
                         "←": "Left Arrow", "→": "Right Arrow", "↓": "Down Arrow", "↑": "Up Arrow",
                         "↖": "Home", "↘": "End", "⇞": "Page Up", "⇟": "Page Down"]
-        return (names.filter { flags.contains($0.0) }.map(\.1) + [keyNames[key] ?? key]).joined(separator: " ")
+        return (names.filter { flags.contains($0.0) }.map(\.1) + [keyNames[key] ?? Self.punctuationNames[key] ?? key])
+            .joined(separator: " ")
     }
+
+    /// Punctuation keys by name. A lone comma or period is a pause to a
+    /// speaking voice, not a word, which left a shortcut on one of these
+    /// keys (⌃⌘,) as its modifiers alone. With Shift held, the recorder
+    /// shows the key's shifted character, so those are named too.
+    private static let punctuationNames = [
+        ",": "Comma", ".": "Period", "/": "Slash", ";": "Semicolon", "'": "Apostrophe",
+        "[": "Left Bracket", "]": "Right Bracket", "\\": "Backslash", "-": "Hyphen", "=": "Equals",
+        "`": "Grave Accent", "<": "Less Than", ">": "Greater Than", "?": "Question Mark", ":": "Colon",
+        "\"": "Quotation Mark", "{": "Left Brace", "}": "Right Brace", "|": "Vertical Bar",
+        "_": "Underscore", "+": "Plus", "~": "Tilde", "!": "Exclamation Mark", "@": "At Sign",
+        "#": "Number Sign", "$": "Dollar Sign", "%": "Percent Sign", "^": "Caret", "&": "Ampersand",
+        "*": "Asterisk", "(": "Left Parenthesis", ")": "Right Parenthesis",
+    ]
 }

@@ -376,13 +376,28 @@ private struct CalendarChoice: View {
     }
 }
 
+/// A quiet hours time, saved as minutes after midnight, as the date its
+/// DatePicker shows.
+enum QuietTime {
+    /// That hour and minute on `day`, not that long after its midnight: on
+    /// the two days a year the clocks change, 22 hours after midnight is
+    /// 23:00 or 21:00, and the picker showed that for quiet hours that
+    /// start at 22:00. A time the clock skips shows the next one after it,
+    /// which is also when quiet hours start that day.
+    static func date(_ minutes: Int, on day: Date = Date(), calendar: Calendar = .current) -> Date {
+        let midnight = calendar.startOfDay(for: day)
+        return calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: midnight)
+            ?? midnight.addingTimeInterval(Double(minutes) * 60)
+    }
+}
+
 private struct MutingPage: View {
     @ObservedObject var state: AppState
 
     /// Minutes after midnight as a time of day for a DatePicker.
     static func time(_ minutes: Binding<Int>) -> Binding<Date> {
         Binding(
-            get: { Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(minutes.wrappedValue) * 60) },
+            get: { QuietTime.date(minutes.wrappedValue) },
             set: { minutes.wrappedValue = AppState.minuteOfDay($0) })
     }
 
@@ -701,10 +716,19 @@ private struct GeneralPage: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.propertyList]
         panel.prompt = "Import"
+        // Nothing else asks before the settings here are replaced.
+        panel.message = "Choose a settings file exported from ThockBox. Its settings replace the ones on this Mac, and ThockBox restarts."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try SettingsTransfer.importSettings(Data(contentsOf: url), into: .standard)
-            Relaunch.now()
+            Relaunch.now { _ in
+                // Still running on the old settings, and nothing said so.
+                // The words the updater uses when it can't reopen ThockBox.
+                let alert = NSAlert()
+                alert.messageText = "Settings Imported"
+                alert.informativeText = "Quit and reopen ThockBox to finish."
+                alert.runModal()
+            }
         } catch {
             showError("Couldn't Import Settings", error)
         }

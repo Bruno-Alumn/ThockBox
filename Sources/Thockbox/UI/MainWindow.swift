@@ -59,6 +59,20 @@ final class MainWindow: NSObject, NSWindowDelegate {
         Self.backToMenuBar(closing: notification.object as? NSWindow)
     }
 
+    /// What looks again at things that change outside ThockBox; tests
+    /// replace it.
+    var refresh: () -> Void = { AppState.shared.refreshOnOpen() }
+
+    /// A page looks when it opens, but the window is often left open while
+    /// the change is made elsewhere: Calendars access allowed in System
+    /// Settings (as the Muting page asks), Open at login switched there, a
+    /// set deleted in Finder, a password field left in the app that paused
+    /// sounds. Coming back to the window looks again, and so does opening
+    /// it again after it was closed.
+    func windowDidBecomeKey(_ notification: Notification) {
+        refresh()
+    }
+
     /// Hides the Dock icon and app menu again, unless another ThockBox
     /// window (Settings or the welcome window) is still open.
     static func backToMenuBar(closing: NSWindow?) {

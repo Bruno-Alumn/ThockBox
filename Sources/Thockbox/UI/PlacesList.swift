@@ -26,7 +26,7 @@ struct PlacesList: View {
                     .labelsHidden()
                     .accessibilityLabel("Place name")
                 Button {
-                    state.places.removeAll { $0.id == place.id }
+                    remove(place)
                 } label: {
                     Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
                 }
@@ -36,9 +36,12 @@ struct PlacesList: View {
             }
         }
         HStack(spacing: 8) {
+            // Refused Location access: a click found nothing and said
+            // nothing, since the refusal is explained under the toggle.
             Button("Add Current Location", action: addHere)
-                .disabled(adding || state.places.count >= 20)
-                .help(state.places.count >= 20 ? "macOS watches at most 20 places" : "Save where this Mac is now")
+                .disabled(adding || state.places.count >= 20 || state.locationAccess == .denied)
+                .help(state.locationAccess == .denied ? "Allow ThockBox to use your location first"
+                      : state.places.count >= 20 ? "macOS watches at most 20 places" : "Save where this Mac is now")
             if adding {
                 ProgressView().controlSize(.small)
                 Text("Finding your location…").foregroundStyle(.secondary)
@@ -48,6 +51,18 @@ struct PlacesList: View {
         if let problem {
             Text(problem).font(.footnote).foregroundStyle(.secondary)
         }
+    }
+
+    /// Asks first: a place is where the Mac was when it was added, so one
+    /// removed by a stray click can only be added again by going back there.
+    private func remove(_ place: Place) {
+        let alert = NSAlert()
+        alert.messageText = place.name.isEmpty ? "Remove This Place?" : "Remove \(place.name)?"
+        alert.informativeText = "To add it again, this Mac has to be there."
+        alert.addButton(withTitle: "Remove").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        state.places.removeAll { $0.id == place.id }
     }
 
     private func addHere() {

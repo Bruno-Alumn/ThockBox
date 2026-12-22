@@ -69,12 +69,38 @@ struct TappableAppIcon: View {
     }
 }
 
+/// How long the output takes to play a sound, in milliseconds, for the
+/// "Play through" row, kept for a short while. The row is made again
+/// whenever any setting changes, which is every tick of a slider drag on
+/// the same page, and asking the engine takes ~0.7 ms: more than the app
+/// names and icons AppLookup keeps.
+final class OutputDelay {
+    /// Long enough for a drag; short enough that a delay that changes by
+    /// itself (headphones switching to their call mode) soon shows.
+    static let keptFor: TimeInterval = 5
+
+    private var found: (output: String, milliseconds: Int, at: TimeInterval)?
+    /// How many times the engine was actually asked, for tests.
+    private(set) var lookups = 0
+
+    /// `output` names where sound goes now; a different one asks at once.
+    func milliseconds(for output: String, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                      latency: () -> TimeInterval) -> Int {
+        if let found, found.output == output, now - found.at < Self.keptFor { return found.milliseconds }
+        lookups += 1
+        let milliseconds = Int((latency() * 1000).rounded())
+        found = (output, milliseconds, now)
+        return milliseconds
+    }
+}
+
 struct OutputDevicePicker: View {
     @ObservedObject var state: AppState
     // Cached: enumerating CoreAudio devices inside body is slow, and body
     // re-runs on every AppState change.
     @State private var devices: [AudioDevices.Device] = []
     @State private var deviceMonitor: SystemAudioListener?
+    @State private var delay = OutputDelay()
 
     var body: some View {
         Picker(selection: Binding(
@@ -107,7 +133,13 @@ struct OutputDevicePicker: View {
 
     // Bluetooth headphones buffer ~100–250 ms on their own; say so,
     // since it reads as the app lagging.
-    private var latencyMs: Int { Int((state.engine.outputLatency * 1000).rounded()) }
+    private var latencyMs: Int {
+        // Asked again when sound goes to another device, and when it starts
+        // or stops: a device picked while sounds are off or muted is only
+        // given to the engine once they play.
+        let output = "\(state.activeOutputUID ?? "") \(state.enabled && !state.isAutomaticallyMuted)"
+        return delay.milliseconds(for: output) { state.engine.outputLatency }
+    }
 }
 
 /// The settings window's update row: current version, check status, and
