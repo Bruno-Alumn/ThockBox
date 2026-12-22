@@ -8,33 +8,70 @@ final class ReleaseScriptsTests: XCTestCase {
     private var work: URL!
     private var bin: URL { work.appendingPathComponent("bin") }
     private var checkout: URL { work.appendingPathComponent("checkout") }
-    private let scripts = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("scripts")
+    private static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    private static let scripts = repository.appendingPathComponent("scripts")
     private let developerID = "Developer ID Application: Someone (TEAM)"
 
     override func setUpWithError() throws {
         work = FileManager.default.temporaryDirectory.appendingPathComponent("ReleaseScripts-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: work.appendingPathComponent("tmp"), withIntermediateDirectories: true)
+        try Self.makeRoot(work)
     }
 
     override func tearDown() {
         try? FileManager.default.removeItem(at: work)
     }
 
-    /// Runs shell commands with nothing of this Mac's in their environment:
-    /// the stand-ins come first on PATH, Homebrew (and so the real gh) isn't
-    /// on it, and git reads no settings and can't be pointed at the real
+    override class func tearDown() {
+        if let shared { try? FileManager.default.removeItem(at: shared) }
+        shared = nil
+        template = nil
+        diskImages = nil
+    }
+
+    /// Where what several tests share is made, once: the checkout they each
+    /// take a copy of, and the disk images.
+    private static var shared: URL?
+
+    private static func sharedFolder() throws -> URL {
+        if let shared { return shared }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ReleaseScripts-shared-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        shared = folder
+        return folder
+    }
+
+    /// A folder to run commands in: its `bin` comes first on PATH, and its
+    /// `tmp` is their temporary folder.
+    private static func makeRoot(_ root: URL) throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("tmp"), withIntermediateDirectories: true)
+        if let git {
+            try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("bin/git").path, withDestinationPath: git)
+        }
+    }
+
+    /// git itself. /usr/bin/git finds it afresh every time it's called, and
+    /// git calls itself to talk to a repository: that was a third of the
+    /// time a release check took here.
+    private static let git: String? = {
+        guard let found = try? Updater.output("/usr/bin/xcrun", ["-f", "git"]) else { return nil }
+        let path = String(decoding: found, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return FileManager.default.isExecutableFile(atPath: path) ? path : nil
+    }()
+
+    /// Shell commands with nothing of this Mac's in their environment: the
+    /// stand-ins come first on PATH, Homebrew (and so the real gh) isn't on
+    /// it, and git reads no settings and can't be pointed at the real
     /// repository by whatever started the tests.
-    @discardableResult
-    private func sh(_ commands: String, in folder: URL? = nil) throws -> (status: Int32, output: String) {
+    private static func shell(_ commands: String, in folder: URL, root: URL) -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-euc", commands]
-        process.currentDirectoryURL = folder ?? work
+        process.currentDirectoryURL = folder
         process.environment = [
-            "PATH": "\(bin.path):/usr/bin:/bin:/usr/sbin:/sbin",
-            "TMPDIR": work.appendingPathComponent("tmp").path,
+            "PATH": "\(root.appendingPathComponent("bin").path):/usr/bin:/bin:/usr/sbin:/sbin",
+            "TMPDIR": root.appendingPathComponent("tmp").path,
             "SCRIPTS": scripts.path,
             "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
@@ -43,45 +80,141 @@ final class ReleaseScriptsTests: XCTestCase {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
-        try process.run()
-        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        return process
+    }
+
+    private static func finish(_ process: Process) -> (status: Int32, output: String) {
+        let pipe = process.standardOutput as? Pipe
+        let output = String(decoding: pipe?.fileHandleForReading.readDataToEndOfFile() ?? Data(), as: UTF8.self)
         process.waitUntilExit()
         return (process.terminationStatus, output)
     }
 
-    /// A tool on PATH that does nothing but exit as `script` says.
-    private func standIn(_ name: String, _ script: String = "exit 0") throws {
-        let tool = bin.appendingPathComponent(name)
+    @discardableResult
+    private static func sh(_ commands: String, in folder: URL, root: URL) throws -> (status: Int32, output: String) {
+        let process = shell(commands, in: folder, root: root)
+        try process.run()
+        return finish(process)
+    }
+
+    @discardableResult
+    private func sh(_ commands: String, in folder: URL? = nil) throws -> (status: Int32, output: String) {
+        try Self.sh(commands, in: folder ?? work, root: work)
+    }
+
+    /// A tool on PATH that does nothing but what `script` says.
+    private static func standIn(_ name: String, _ script: String = "exit 0", root: URL) throws {
+        let tool = root.appendingPathComponent("bin").appendingPathComponent(name)
         try "#!/bin/sh\n\(script)\n".write(to: tool, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
     }
 
+    private func standIn(_ name: String, _ script: String = "exit 0") throws {
+        try Self.standIn(name, script, root: work)
+    }
+
+    private func read(_ file: URL) throws -> String {
+        try String(contentsOf: file, encoding: .utf8)
+    }
+
+    private func mode(of file: URL) throws -> Int? {
+        try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+    }
+
     // MARK: - release_check.sh
 
-    /// A checkout ready to release 9.9.9: on main, clean, at the same commit
-    /// as "GitHub" (a bare repository beside it), with gh signed in, Xcode
-    /// selected and notarytool able to sign in.
-    private func makeCheckout() throws {
-        try standIn("gh")
-        try standIn("xcrun")
+    /// An Info.plist laid out like the app's: a key on one line, its value
+    /// on the next.
+    private static func infoPlist(version: String, build: String) -> String {
+        """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+        \t<key>CFBundleIdentifier</key>
+        \t<string>com.example.app</string>
+        \t<key>CFBundleShortVersionString</key>
+        \t<string>\(version)</string>
+        \t<key>CFBundleVersion</key>
+        \t<string>\(build)</string>
+        \t<key>LSMinimumSystemVersion</key>
+        \t<string>13.0</string>
+        </dict>
+        </plist>
+
+        """
+    }
+
+    private static var template: URL?
+
+    /// The checkout the tests each copy, made once: making it is a dozen
+    /// git commands, and every test used to make its own.
+    ///
+    /// It's ready to release 9.9.9, build 12: on main, clean, at the same
+    /// commit as "GitHub" (a bare repository beside it), which has released
+    /// 9.9.8, build 11.
+    private static func checkoutTemplate() throws -> URL {
+        if let template { return template }
+        let root = try sharedFolder().appendingPathComponent("template")
+        try makeRoot(root)
+        try infoPlist(version: "9.9.8", build: "11").write(to: root.appendingPathComponent("released.plist"), atomically: true, encoding: .utf8)
+        try infoPlist(version: "9.9.9", build: "12").write(to: root.appendingPathComponent("next.plist"), atomically: true, encoding: .utf8)
         let made = try sh("""
             git init -q --bare -b main origin.git
             git init -q -b main checkout
             cd checkout
-            mkdir scripts packaging
+            mkdir scripts packaging Resources
             cp "$SCRIPTS/release_check.sh" "$SCRIPTS/release_notes.sh" scripts/
-            printf '# Changelog\\n\\n## 9.9.9\\n\\n- A change.\\n' > CHANGELOG.md
+            cp ../released.plist Resources/Info.plist
+            printf '# Changelog\\n\\n## 9.9.8\\n\\n- An older change.\\n' > CHANGELOG.md
             echo cask > packaging/thockbox.rb
             git add -A
-            git commit -q -m first
+            git commit -q -m 'Version 9.9.8'
             git remote add origin ../origin.git
             git push -q origin main
-            """)
-        XCTAssertEqual(made.status, 0, made.output)
+            # GitHub makes the tag when a release is published; a checkout
+            # needn't have it.
+            git push -q origin main:refs/tags/v9.9.8
+            cp ../next.plist Resources/Info.plist
+            printf '# Changelog\\n\\n## 9.9.9\\n\\n- A change.\\n\\n## 9.9.8\\n\\n- An older change.\\n' > CHANGELOG.md
+            git commit -q -a -m 'Version 9.9.9'
+            git push -q origin main
+            """, in: root, root: root)
+        guard made.status == 0 else { throw XCTSkip("couldn't make a checkout: \(made.output)") }
+        template = root
+        return root
     }
 
-    private func releaseCheck(identity: String? = nil) throws -> (status: Int32, output: String) {
-        try sh("scripts/release_check.sh 9.9.9 '\(identity ?? developerID)' '\(developerID)'", in: checkout)
+    /// A copy of that checkout and its "GitHub", with gh signed in and the
+    /// checks passed there, Xcode selected and notarytool able to sign in.
+    private func makeCheckout() throws {
+        let template = try Self.checkoutTemplate()
+        for name in ["origin.git", "checkout"] {
+            try FileManager.default.copyItem(at: template.appendingPathComponent(name), to: work.appendingPathComponent(name))
+        }
+        try standInGitHub(checks: """
+            completed success Unit tests
+            completed success App bundle and launch check
+            completed skipped No AI credits
+            completed success test
+            """)
+        try standIn("xcrun")
+    }
+
+    /// gh, signed in, answering what GitHub says of the commit's checks:
+    /// a line each, "<status> <conclusion> <name>", as release_check.sh
+    /// asks for them.
+    private func standInGitHub(checks: String) throws {
+        try standIn("gh", """
+            [ "$1" = api ] || exit 0
+            cat <<'CHECKS'
+            \(checks)
+            CHECKS
+            """)
+    }
+
+    private func releaseCheck(_ version: String = "9.9.9", identity: String? = nil) throws -> (status: Int32, output: String) {
+        try sh("scripts/release_check.sh \(version) '\(identity ?? developerID)' '\(developerID)'", in: checkout)
     }
 
     /// The other tests each put one thing in the way; this is the same
@@ -144,8 +277,8 @@ final class ReleaseScriptsTests: XCTestCase {
 
     /// A minimal ThockBox.app, ad-hoc signed, that the updater would take
     /// as version 1.2.0 of the app running these tests.
-    private func makeApp() throws -> URL {
-        let app = work.appendingPathComponent("built/ThockBox.app")
+    private static func makeApp(in root: URL) throws -> URL {
+        let app = root.appendingPathComponent("built/ThockBox.app")
         let macOS = app.appendingPathComponent("Contents/MacOS")
         try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
         try "#!/bin/sh\n".write(to: macOS.appendingPathComponent("ThockBox"), atomically: true, encoding: .utf8)
@@ -160,40 +293,79 @@ final class ReleaseScriptsTests: XCTestCase {
         return app
     }
 
-    /// Makes the disk image with make_dmg.sh and checks it's one a person
-    /// can install from (the app beside a link to Applications) and one the
-    /// updater in an installed copy takes the app out of.
-    private func assertMakesAnInstallableDiskImage(file: StaticString = #filePath, line: UInt = #line) throws {
-        let app = try makeApp()
-        let dmg = work.appendingPathComponent("ThockBox-1.2.0.dmg")
-        let made = try sh("\"$SCRIPTS/make_dmg.sh\" '\(app.path)' '\(dmg.path)'")
-        XCTAssertEqual(made.status, 0, made.output, file: file, line: line)
+    /// One run of make_dmg.sh, in a folder of its own.
+    private struct DiskImage {
+        let root: URL
+        let file: URL
+        let status: Int32
+        let output: String
+    }
 
-        let mount = try Updater.attach(dmg)
+    private static var diskImages: [String: DiskImage]?
+
+    /// The disk image as make_dmg.sh makes it with hdiutil, and as it makes
+    /// it with diskutil where hdiutil fails (and this macOS has `diskutil
+    /// image`). Both are made at the same time, when a test first asks:
+    /// making one takes seconds, nearly all of them spent waiting for macOS
+    /// to mount and unmount a scratch image, and that was most of the time
+    /// these tests took.
+    private static func makeDiskImages() throws -> [String: DiskImage] {
+        if let diskImages { return diskImages }
+        var tools = ["hdiutil"]
+        if (try? Updater.output("/usr/sbin/diskutil", ["image", "create", "from", "--help"])) != nil { tools.append("diskutil") }
+        var running: [(tool: String, root: URL, file: URL, process: Process)] = []
+        for tool in tools {
+            let root = try sharedFolder().appendingPathComponent("image-\(tool)")
+            try makeRoot(root)
+            // macOS 27 marks `hdiutil create` deprecated; this is the day
+            // it stops making images.
+            if tool == "diskutil" { try standIn("hdiutil", "exit 1", root: root) }
+            let app = try makeApp(in: root)
+            let file = root.appendingPathComponent("ThockBox-1.2.0.dmg")
+            let process = shell("\"$SCRIPTS/make_dmg.sh\" '\(app.path)' '\(file.path)'", in: root, root: root)
+            try process.run()
+            running.append((tool, root, file, process))
+        }
+        var made: [String: DiskImage] = [:]
+        for run in running {
+            let (status, output) = finish(run.process)
+            made[run.tool] = DiskImage(root: run.root, file: run.file, status: status, output: output)
+        }
+        diskImages = made
+        return made
+    }
+
+    /// Checks the disk image is one a person can install from (the app
+    /// beside a link to Applications) and one the updater in an installed
+    /// copy takes the app out of.
+    private func assertIsInstallable(_ image: DiskImage, file: StaticString = #filePath, line: UInt = #line) throws {
+        XCTAssertEqual(image.status, 0, image.output, file: file, line: line)
+
+        let mount = try Updater.attach(image.file)
         let link = try? FileManager.default.destinationOfSymbolicLink(atPath: mount.appendingPathComponent("Applications").path)
         Updater.detach(mount)
         XCTAssertEqual(link, "/Applications", file: file, line: line)
 
         let into = work.appendingPathComponent("into")
         try FileManager.default.createDirectory(at: into, withIntermediateDirectories: true)
-        XCTAssertEqual(try Updater.unpack(dmg, in: into, expecting: "1.2.0").lastPathComponent, "ThockBox.app",
+        XCTAssertEqual(try Updater.unpack(image.file, in: into, expecting: "1.2.0").lastPathComponent, "ThockBox.app",
                        file: file, line: line)
         // The staging folder is gone whichever tool made the image.
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: work.appendingPathComponent("tmp").path), [],
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: image.root.appendingPathComponent("tmp").path), [],
                        file: file, line: line)
     }
 
     func testTheDiskImageHoldsTheAppBesideALinkToApplications() throws {
-        try assertMakesAnInstallableDiskImage()
+        try assertIsInstallable(try XCTUnwrap(Self.makeDiskImages()["hdiutil"]))
     }
 
     /// macOS 27 marks `hdiutil create` deprecated. Once it stops making
     /// images, `diskutil image create` makes this one, and it installs and
     /// updates the same (its volume is APFS, not HFS+).
     func testTheDiskImageIsMadeWithDiskutilWhenHdiutilFails() throws {
-        try XCTSkipUnless((try? Updater.output("/usr/sbin/diskutil", ["image", "create", "from", "--help"])) != nil,
-                          "diskutil image needs a newer macOS")
-        try standIn("hdiutil", "exit 1")
-        try assertMakesAnInstallableDiskImage()
+        let image = try Self.makeDiskImages()["diskutil"]
+        try XCTSkipUnless(image != nil, "diskutil image needs a newer macOS")
+        try assertIsInstallable(try XCTUnwrap(image))
+        XCTAssertTrue(try XCTUnwrap(image).output.contains("making it with diskutil"), "hdiutil made it after all")
     }
 }
