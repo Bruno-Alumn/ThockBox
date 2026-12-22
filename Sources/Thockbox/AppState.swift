@@ -111,6 +111,14 @@ final class AppState: ObservableObject {
         setOffUntil(now.addingTimeInterval(duration))
     }
 
+    /// Turns sounds off until they're turned on again, which is what "off"
+    /// from a script or a shortcut means. A timed off that was running
+    /// would otherwise turn them back on by itself.
+    func turnOff() {
+        enabled = false
+        setOffUntil(nil)
+    }
+
     /// Seconds until the next 8 am, for Turn Off For › Until 8 AM.
     static func untilMorning(from now: Date = Date(), calendar: Calendar = .current) -> TimeInterval {
         let morning = calendar.nextDate(after: now, matching: DateComponents(hour: 8, minute: 0),

@@ -117,7 +117,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc var soundsEnabled: Bool {
         get { AppState.shared.enabled }
-        set { AppState.shared.enabled = newValue }
+        // Off from a script is off until something turns sounds on again,
+        // so it also ends a timed off that would have brought them back.
+        set { if newValue { AppState.shared.enabled = true } else { AppState.shared.turnOff() } }
     }
 
     @objc var soundPack: String {

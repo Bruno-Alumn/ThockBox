@@ -38,6 +38,21 @@ final class ScriptingTests: XCTestCase {
         XCTAssertNil(state.offUntil)
     }
 
+    /// `set sounds enabled to false` during a timed off keeps sounds off:
+    /// the timer used to turn them back on, after a script had said off.
+    func testTurningSoundsOffFromAScriptEndsATimedOff() {
+        let state = AppState.shared
+        let wasEnabled = state.enabled
+        defer { state.enabled = wasEnabled }
+        let delegate = AppDelegate()
+        state.turnOff(for: 1800)
+        delegate.setValue(false, forKey: "soundsEnabled")
+        XCTAssertFalse(state.enabled)
+        XCTAssertNil(state.offUntil, "nothing left to turn them back on")
+        delegate.setValue(true, forKey: "soundsEnabled")
+        XCTAssertTrue(state.enabled)
+    }
+
     func testExtraSoundsCanBeScripted() {
         let state = AppState.shared
         let was = state.returnDing
