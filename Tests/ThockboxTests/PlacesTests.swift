@@ -134,6 +134,29 @@ final class PlacesTests: XCTestCase {
         XCTAssertEqual(state.places.count, 2, "nothing was added")
     }
 
+    /// A name field writes to its own place wherever that place now is in
+    /// the list, and nowhere once the place is removed. Tied to its row, a
+    /// write from a field still being edited as its place is removed goes
+    /// to the place that moved up, or past the end of the list.
+    func testANameFieldWritesOnlyToItsOwnPlace() {
+        let state = makeState()
+        let officeName = PlacesList.name(of: office.id, in: state)
+        let libraryName = PlacesList.name(of: library.id, in: state)
+        officeName.wrappedValue = "Work"
+        XCTAssertEqual(state.places.map(\.name), ["Work", "Library"])
+
+        state.places.removeAll { $0.id == office.id }
+        officeName.wrappedValue = "Work again"
+        XCTAssertEqual(state.places.map(\.name), ["Library"], "not the place that moved up into its row")
+        XCTAssertEqual(officeName.wrappedValue, "")
+        libraryName.wrappedValue = "Reading room"
+        XCTAssertEqual(state.places.map(\.name), ["Reading room"], "found in its new row")
+
+        state.places.removeAll()
+        libraryName.wrappedValue = "Gone"
+        XCTAssertTrue(state.places.isEmpty, "the last row's field has no row to write past")
+    }
+
     func testRegionMatchesThePlace() {
         let region = PlaceMonitor.region(for: office)
         XCTAssertEqual(region.identifier, office.id.uuidString)

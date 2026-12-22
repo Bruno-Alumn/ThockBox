@@ -12,7 +12,7 @@ struct PlacesList: View {
     @State private var problem: String?
 
     var body: some View {
-        ForEach($state.places) { $place in
+        ForEach(state.places) { place in
             let here = state.placesInside.contains(place.id)
             HStack(spacing: 8) {
                 Image(systemName: here ? "location.fill" : "mappin")
@@ -21,7 +21,7 @@ struct PlacesList: View {
                     .help(here ? "You're here now" : "")
                     .accessibilityLabel(here ? "You're here now" : "")
                     .accessibilityHidden(!here)
-                TextField("Name", text: $place.name)
+                TextField("Name", text: Self.name(of: place.id, in: state))
                     .textFieldStyle(.plain)
                     .labelsHidden()
                     .accessibilityLabel("Place name")
@@ -51,6 +51,22 @@ struct PlacesList: View {
         if let problem {
             Text(problem).font(.footnote).foregroundStyle(.secondary)
         }
+    }
+
+    /// A place's name, found by the place's ID each time it's read or
+    /// written. `ForEach($state.places)` gives each row "the place in row
+    /// n" instead, and a name field being edited can write once more as
+    /// its row goes away. With its place just removed, that write lands on
+    /// the place that moved up into the row, or past the end of the list,
+    /// which has stopped apps on some versions of SwiftUI. Here it goes
+    /// nowhere, whatever SwiftUI does.
+    static func name(of id: UUID, in state: AppState) -> Binding<String> {
+        Binding(
+            get: { state.places.first { $0.id == id }?.name ?? "" },
+            set: { name in
+                guard let row = state.places.firstIndex(where: { $0.id == id }) else { return }
+                state.places[row].name = name
+            })
     }
 
     /// Asks first: a place is where the Mac was when it was added, so one
