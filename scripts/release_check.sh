@@ -45,10 +45,22 @@ if git fetch --quiet origin main 2>/dev/null; then
     # A tag that's already there means the version wasn't raised.
     if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
         problem "$tag is already published: raise the version in Resources/Info.plist"
+    elif git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+        # GitHub makes the tag when the release is published. gh refuses to
+        # publish while this checkout has a tag of that name that GitHub
+        # doesn't, and that's the very last step.
+        problem "this checkout has a tag $tag that GitHub doesn't: delete it (git tag -d $tag)"
     fi
 else
     problem "GitHub can't be reached to compare this checkout with main"
 fi
+
+# The command line tools alone compile, sign and notarize, so the build goes
+# through without Xcode selected. But only Xcode has the tool that makes the
+# Shortcuts actions, and scripts/build_intents_metadata.sh just notes that
+# it left them out.
+xcrun --find appintentsmetadataprocessor >/dev/null 2>&1 ||
+    problem "Xcode isn't selected, so the app would have no Shortcuts actions (sudo xcode-select -s /Applications/Xcode.app)"
 
 # The last two steps need these; without them the build would be thrown away.
 if ! command -v gh >/dev/null 2>&1; then

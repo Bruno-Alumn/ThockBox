@@ -98,9 +98,11 @@ dmg: bundle
 # The check runs before anything is built or changed (scripts/release_check.sh
 # says what it wants); the rest are steps rather than prerequisites so that
 # holds under `make -j` too.
+# A release has to have the Liquid Glass icon: without an Xcode that can
+# compile it, the build stops here instead of leaving it out with a note.
 release:
 	scripts/release_check.sh $(VERSION) "$(CODESIGN_ID)" "$(DEVELOPER_ID)"
-	$(MAKE) cask
+	REQUIRE_GLASS_ICON=1 $(MAKE) cask
 	scripts/release_notes.sh $(VERSION) > dist/notes.md
 	gh release create v$(VERSION) $(DMG) --title "ThockBox $(VERSION)" --notes-file dist/notes.md
 	@echo "Now copy packaging/thockbox.rb to Casks/thockbox.rb in Bruno-Alumn/homebrew-thockbox."
