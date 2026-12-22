@@ -129,8 +129,7 @@ struct KeystrokeStats {
 
     /// The last seven days, oldest first, ending with today. Days without
     /// typing count as zero.
-    func lastWeek(now: Date = Date()) -> [Day] {
-        let calendar = Calendar.current
+    func lastWeek(now: Date = Date(), calendar: Calendar = .current) -> [Day] {
         let start = calendar.startOfDay(for: now)
         return (0..<7).reversed().compactMap { back in
             guard let date = calendar.date(byAdding: .day, value: -back, to: start) else { return nil }
