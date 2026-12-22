@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// The key combination that turns sounds on and off.
 struct Shortcut: Codable, Equatable {
@@ -8,14 +9,25 @@ struct Shortcut: Codable, Equatable {
     /// The key as shown, e.g. "K" or "Space".
     let key: String
 
-    static let standard = Shortcut(keyCode: 40, flags: [.control, .command], key: "K")
+    /// ⌃⌘K, the last key named as the keyboard layout in use names it when
+    /// ThockBox starts. It was "K" on every layout, though that key is T on
+    /// Dvorak and E on Colemak: the menu and Settings named keys that did
+    /// nothing there.
+    static let standard = standard(keyName: layoutKeyName)
+
+    /// Internal so tests can pass a keyboard layout.
+    static func standard(keyName: KeyName) -> Shortcut {
+        let flags: NSEvent.ModifierFlags = [.control, .command]
+        return Shortcut(keyCode: 40, flags: flags, key: shown(keyName(40, flags)) ?? "K")
+    }
+
     private static let relevant: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
 
     /// The same keys are the same shortcut, whatever they're called. The
-    /// name comes from the keyboard layout in use when it was recorded, and
-    /// the standard one is always "K": on Dvorak that key is T and on a
-    /// Russian layout Л, so recording it for something else passed as a
-    /// different shortcut, and two were left on the same keys.
+    /// name comes from the keyboard layout in use when it was recorded or,
+    /// for the standard one, when ThockBox started: that key is T on Dvorak
+    /// and Л on a Russian layout, so recording it for something else passed
+    /// as a different shortcut, and two were left on the same keys.
     static func == (a: Shortcut, b: Shortcut) -> Bool {
         a.keyCode == b.keyCode && a.modifiers == b.modifiers
     }
@@ -27,10 +39,11 @@ struct Shortcut: Codable, Equatable {
     }
 
     /// A recorded key press, or nil if it would get in the way.
-    init?(event: NSEvent) {
+    /// `keyName` is a parameter so tests can pass a keyboard layout.
+    init?(event: NSEvent, keyName: KeyName = Shortcut.layoutKeyName) {
         let flags = event.modifierFlags.intersection(Self.relevant)
         guard Self.isAllowed(flags) else { return nil }
-        self.init(keyCode: event.keyCode, flags: flags, key: Self.name(for: event))
+        self.init(keyCode: event.keyCode, flags: flags, key: Self.name(for: event, flags: flags, keyName: keyName))
     }
 
     /// The shortcut is watched system-wide and still reaches the app in
@@ -65,11 +78,58 @@ struct Shortcut: Codable, Equatable {
         // The event's own character for these has no glyph (F13 is U+F710),
         // so a shortcut on one showed as ⌃ and an empty box.
         105: "F13", 107: "F14", 113: "F15", 106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20",
+        // The same for these three on a full-size keyboard.
+        76: "Enter", 71: "Clear", 114: "Help",
     ]
 
-    private static func name(for event: NSEvent) -> String {
+    /// The character a key types on a keyboard layout, given the key and
+    /// the shortcut's modifiers; nil if the layout can't say.
+    typealias KeyName = (UInt16, NSEvent.ModifierFlags) -> String?
+
+    /// What the keyboard layout in use types with a key: with ⌘ held if
+    /// the shortcut has ⌘, and without the other modifiers. With ⌘, layouts
+    /// in another script type Latin letters (Russian, Greek, Hebrew), and
+    /// "Dvorak – QWERTY ⌘" types QWERTY: what menus show for their own
+    /// shortcuts. nil off the main thread, where the layout can't be asked.
+    static func layoutKeyName(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags) -> String? {
+        guard Thread.isMainThread,
+              let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let layout = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
+        var deadKeys: UInt32 = 0
+        var length = 0
+        var characters = [UniChar](repeating: 0, count: 4)
+        let modifiers = UInt32(flags.contains(.command) ? cmdKey >> 8 : 0)
+        let status = layout.withUnsafeBytes { bytes -> OSStatus in
+            guard let keys = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return OSStatus(paramErr) }
+            return UCKeyTranslate(keys, keyCode, UInt16(kUCKeyActionDisplay), modifiers, UInt32(LMGetKbdType()),
+                                  OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKeys,
+                                  characters.count, &length, &characters)
+        }
+        guard status == noErr, length > 0 else { return nil }
+        return String(utf16CodeUnits: characters, count: length)
+    }
+
+    /// A key's character as a shortcut shows it: in capitals, or nil if
+    /// there's nothing to see (a space, a control code, the private codes
+    /// of keys without a character). A letter with no single capital stays
+    /// as it is: the German ß became "SS".
+    static func shown(_ characters: String?) -> String? {
+        guard let characters, !characters.isEmpty else { return nil }
+        let invisible = CharacterSet.whitespacesAndNewlines.union(.controlCharacters).union(.illegalCharacters)
+            .union(CharacterSet(charactersIn: "\u{E000}"..."\u{F8FF}"))
+        guard !characters.unicodeScalars.contains(where: invisible.contains) else { return nil }
+        let capitals = characters.uppercased()
+        return capitals.count == characters.count ? capitals : characters
+    }
+
+    /// The key's name: what the layout types with it, without ⇧. The event's
+    /// own character is the shifted one when ⇧ is held, so ⌃⇧1 was recorded
+    /// as ⌃⇧!, and it's a layout's own letter where ⌘ types a Latin one.
+    /// It's still the name when the layout can't be asked.
+    private static func name(for event: NSEvent, flags: NSEvent.ModifierFlags, keyName: KeyName) -> String {
         if let special = specialKeys[event.keyCode] { return special }
-        let characters = event.charactersIgnoringModifiers?.uppercased() ?? ""
-        return characters.isEmpty ? "Key \(event.keyCode)" : characters
+        return shown(keyName(event.keyCode, flags)) ?? shown(event.charactersIgnoringModifiers)
+            ?? "Key \(event.keyCode)"
     }
 }
