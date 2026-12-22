@@ -33,7 +33,10 @@ struct SoundPack: Identifiable {
         let entry = manifest.keys[keyClass.rawValue]
         let fallback = manifest.keys[KeyClass.default.rawValue]
         if up { return entry?.up ?? fallback?.up ?? [] }
-        return entry?.down ?? fallback?.down ?? []
+        // A press list left empty is no mapping either: taken as one, that
+        // key would be the only silent one on the board.
+        if let down = entry?.down, !down.isEmpty { return down }
+        return fallback?.down ?? []
     }
 
     static func discover(in soundsDir: URL) -> [SoundPack] {

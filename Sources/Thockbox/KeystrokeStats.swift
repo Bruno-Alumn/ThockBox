@@ -30,6 +30,9 @@ struct KeystrokeStats {
         typingSeconds = defaults.double(forKey: "statsTypingSeconds")
         let hours = defaults.array(forKey: "statsTodayByHour") as? [Int] ?? []
         todayByHour = hours.count == 24 ? hours : Array(repeating: 0, count: 24)
+        // Typing time saved without the hours (by a version before 1.8) has
+        // no keys to go with it: start it again rather than show a speed.
+        if hours.count != 24 { typingSeconds = 0 }
         history = defaults.dictionary(forKey: "statsHistory") as? [String: Int] ?? [:]
         rollOver(now: now)
     }
@@ -41,21 +44,24 @@ struct KeystrokeStats {
         knownHour = nil
         let day = Self.dayStamp(now)
         guard day != stamp else { return }
-        var historyChanged = false
-        if !stamp.isEmpty, today > 0 {
-            history[stamp] = today
-            let cutoff = Self.dayStamp(now.addingTimeInterval(-30 * 86_400))
-            history = history.filter { $0.key >= cutoff }
-            historyChanged = true
-        }
+        var days = history
+        if !stamp.isEmpty, today > 0 { days[stamp] = today }
+        // Days leave after 30, on every new day. They used to leave only
+        // after a day with typing: back from weeks away, the best day, the
+        // average and the CSV were still from before, until the next midnight.
+        let cutoff = Self.dayStamp(now.addingTimeInterval(-30 * 86_400))
+        days = days.filter { $0.key >= cutoff }
         stamp = day
         // A new day starts at zero. But the date can also go back to a day
         // that was counted already (flying west, the clock set back): carry
         // on from its count, which the next midnight would otherwise replace
         // with only what was typed since.
-        let before = history.removeValue(forKey: day)
+        let before = days.removeValue(forKey: day)
         today = before ?? 0
-        if historyChanged || before != nil { defaults.set(history, forKey: "statsHistory") }
+        if days != history {
+            history = days
+            defaults.set(history, forKey: "statsHistory")
+        }
         typingSeconds = 0
         lastPress = nil
         todayByHour = Array(repeating: 0, count: 24)
@@ -63,6 +69,10 @@ struct KeystrokeStats {
         defaults.removeObject(forKey: "statsTodayByHour")
         defaults.set(day, forKey: "statsTodayStamp")
         defaults.set(today, forKey: "statsToday")
+        // The finished day is saved in full just above. Its last keys (up to
+        // `saveEvery`) weren't in the saved total yet, and stayed out of it
+        // if ThockBox was then killed before the next save.
+        defaults.set(total, forKey: "statsTotal")
     }
 
     mutating func record(now: Date = Date()) {
@@ -97,7 +107,11 @@ struct KeystrokeStats {
     /// half a minute of typing to go on.
     var wordsPerMinute: Int? {
         guard typingSeconds >= 30 else { return nil }
-        return Int((Double(today) / 5 / (typingSeconds / 60)).rounded())
+        // The keys typed in that time are the hours' own, which start over
+        // with it. `today` can hold more: after the date goes back to a day
+        // already counted it carries that day's count, and dividing all of
+        // it by a minute of new typing gave speeds in the thousands.
+        return Int((Double(todayByHour.reduce(0, +)) / 5 / (typingSeconds / 60)).rounded())
     }
 
     func flush() {

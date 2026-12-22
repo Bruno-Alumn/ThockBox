@@ -39,6 +39,65 @@ final class KeystrokeStatsTests: XCTestCase {
         XCTAssertEqual(stats.total, 10)
     }
 
+    /// Going back a day carries its count on, but the typing time starts
+    /// over. The speed goes by the keys typed in that time; it used to
+    /// divide the whole day's count by it and show hundreds of words a
+    /// minute.
+    func testSpeedAfterGoingBackADayCountsOnlyWhatWasTimed() {
+        var stats = KeystrokeStats(defaults: defaults, now: day("2026-11-21"))
+        let morning = day("2026-11-21", hour: 9)
+        for i in 0..<3_000 { stats.record(now: morning.addingTimeInterval(Double(i) * 0.2)) }
+        XCTAssertEqual(stats.wordsPerMinute ?? 0, 60, accuracy: 1)
+        stats.record(now: day("2026-11-22", hour: 1))
+        let back = day("2026-11-21", hour: 20)
+        for i in 0..<300 { stats.record(now: back.addingTimeInterval(Double(i) * 0.2)) }
+        XCTAssertEqual(stats.today, 3_300, "the 21st, where it left off")
+        XCTAssertEqual(stats.wordsPerMinute ?? 0, 60, accuracy: 1)
+        stats.flush()
+        let relaunched = KeystrokeStats(defaults: defaults, now: back.addingTimeInterval(120))
+        XCTAssertEqual(relaunched.wordsPerMinute ?? 0, 60, accuracy: 1, "and after a relaunch")
+    }
+
+    /// Typing time saved without the hours it was typed in (as versions
+    /// before 1.8 saved it) has no keys to go with it: no speed until
+    /// there's new typing, rather than a wrong one.
+    func testTypingTimeSavedWithoutItsKeysGivesNoSpeed() {
+        defaults.set(KeystrokeStats.dayStamp(day("2026-11-01")), forKey: "statsTodayStamp")
+        defaults.set(4_000, forKey: "statsToday")
+        defaults.set(900.0, forKey: "statsTypingSeconds")
+        let stats = KeystrokeStats(defaults: defaults, now: day("2026-11-01", hour: 15))
+        XCTAssertEqual(stats.today, 4_000)
+        XCTAssertNil(stats.wordsPerMinute)
+    }
+
+    /// Days leave after 30 whether or not there was typing the day before.
+    /// Back from weeks away, the best day, the average and the CSV used to
+    /// be from before the break until the next midnight.
+    func testOldDaysLeaveAfterDaysWithoutTyping() {
+        var stats = KeystrokeStats(defaults: defaults, now: day("2026-09-01"))
+        for _ in 0..<9 { stats.record(now: day("2026-09-01")) }
+        stats.rollOver(now: day("2026-09-02"))   // midnight, then nothing typed for two months
+        stats.rollOver(now: day("2026-11-01"))
+        stats.record(now: day("2026-11-01"))
+        XCTAssertEqual(stats.bestDay?.date, "2026-11-01")
+        XCTAssertNil(stats.dailyAverage)
+        XCTAssertEqual(stats.csv(), "date,keystrokes\n2026-11-01,1\n")
+        XCTAssertEqual(defaults.dictionary(forKey: "statsHistory")?.count, 0, "saved")
+        XCTAssertEqual(stats.total, 10, "the total keeps them")
+    }
+
+    /// A new day saves the total as well. The finished day is saved in
+    /// full then, but its last keys (up to 99) weren't in the saved total
+    /// yet, and stayed out of it if ThockBox was killed before the next save.
+    func testTheTotalIsSavedWhenTheDayChanges() {
+        var stats = KeystrokeStats(defaults: defaults, now: day("2026-11-01"))
+        for _ in 0..<40 { stats.record(now: day("2026-11-01")) }
+        stats.rollOver(now: day("2026-11-02"))   // midnight; then killed, with nothing flushed
+        let relaunched = KeystrokeStats(defaults: defaults, now: day("2026-11-02", hour: 13))
+        XCTAssertEqual(relaunched.total, 40)
+        XCTAssertEqual(relaunched.lastWeek(now: day("2026-11-02", hour: 13)).map(\.count).suffix(2), [40, 0])
+    }
+
     func testCSVListsDaysOldestFirstWithToday() {
         var stats = KeystrokeStats(defaults: defaults, now: day("2026-11-01"))
         for _ in 0..<3 { stats.record(now: day("2026-11-01")) }

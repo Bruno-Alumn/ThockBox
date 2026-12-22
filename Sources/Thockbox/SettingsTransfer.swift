@@ -44,14 +44,25 @@ enum SettingsTransfer {
         // Shortcuts become system hotkeys: only take ones the recorder would
         // accept (a modifier rule, so a plain letter can't be taken from every
         // app), each used once.
-        var seen: [Shortcut] = []
+        func shortcut(_ value: Any?) -> Shortcut? {
+            (value as? Data).flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
+        }
+        for key in shortcutKeys where applied[key] != nil {
+            if shortcut(applied[key]).map({ Shortcut.isAllowed($0.flags) }) != true { applied[key] = nil }
+        }
+        // "Once" counts the shortcuts this Mac keeps because the file has
+        // none for them, and ⌃⌘K while on/off was never changed. The recorder
+        // refuses those too: two actions on one hotkey leave one of them dead.
+        var seen = shortcutKeys.filter { applied[$0] == nil }.compactMap { key in
+            shortcut(defaults.object(forKey: key)) ?? (key == "toggleShortcut" ? Shortcut.standard : nil)
+        }
         for key in shortcutKeys {
-            guard let data = applied[key] as? Data else { continue }
-            if let shortcut = try? JSONDecoder().decode(Shortcut.self, from: data),
-               Shortcut.isAllowed(shortcut.flags), !seen.contains(shortcut) {
-                seen.append(shortcut)
-            } else {
+            guard let new = shortcut(applied[key]) else { continue }
+            // By the keys themselves; the name shown can differ between keyboards.
+            if seen.contains(where: { $0.keyCode == new.keyCode && $0.modifiers == new.modifiers }) {
                 applied[key] = nil
+            } else {
+                seen.append(new)
             }
         }
         applied.forEach { defaults.set($0.value, forKey: $0.key) }

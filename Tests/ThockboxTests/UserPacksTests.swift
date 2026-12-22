@@ -204,6 +204,110 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(pack.samples(for: .default, up: false).count, 4)
     }
 
+    /// Two folders can hold a file whose name differs only in capitals. To
+    /// a Mac's disk that's one name, and the second copy used to fail the
+    /// whole import.
+    func testFileNamesDifferingOnlyInCapitalsAreKept() throws {
+        let one = try recordings("One", ["Key.mp3": "press/GENERIC_R1.mp3"])
+        let two = try recordings("Two", ["key.mp3": "press/GENERIC_R2.mp3"])
+        let id = try UserPacks.importPack(from: [one, two], into: library)
+        let pack = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        XCTAssertEqual(pack.samples(for: .default, up: false).count, 2)
+        XCTAssertEqual(UserPacks.unusableFiles(in: pack.manifest, at: pack.url), [], "both are there to play")
+    }
+
+    /// A recording that's a link is copied as the file it stands for. Copied
+    /// as a link, one pointing beside itself pointed at nothing from the
+    /// set's folder, and its key stayed silent.
+    func testLinkedRecordingsAreCopiedAsFiles() throws {
+        let folder = try recordings("Linked", ["key.mp3": "press/GENERIC_R1.mp3"])
+        _ = try recordings("Elsewhere", ["space.mp3": "press/SPACE.mp3"])
+        try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("space.mp3").path,
+                                                   withDestinationPath: "../Elsewhere/space.mp3")
+        let id = try UserPacks.importPack(from: [folder], into: library)
+        let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        XCTAssertEqual(added.manifest.keys["space"]?.down, ["space.mp3"])
+        XCTAssertEqual(UserPacks.unusableFiles(in: added.manifest, at: added.url), [], "every sound is there to play")
+    }
+
+    /// A pack.json can sit among anything. Dropped from Downloads it used to
+    /// take all of Downloads into the set, and exporting the set then passed
+    /// that on. Only the sounds it lists are copied, each in its place, and
+    /// the licence beside them.
+    func testOnlyTheSoundsASetListsAreCopied() throws {
+        let fm = FileManager.default
+        let folder = try recordings("Downloads", ["a.mp3": "press/GENERIC_R1.mp3", "LICENSE": "LICENSE",
+                                                  "Tax Return.pdf": "LICENSE"])
+        for sub in ["release", "Movies"] {
+            try fm.createDirectory(at: folder.appendingPathComponent(sub), withIntermediateDirectories: true)
+        }
+        try fm.copyItem(at: Self.cream.appendingPathComponent("release/GENERIC.mp3"),
+                        to: folder.appendingPathComponent("release/up.mp3"))
+        try fm.copyItem(at: Self.cream.appendingPathComponent("press/SPACE.mp3"),
+                        to: folder.appendingPathComponent("Movies/film.mp3"))
+        let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3", "./a.mp3"], up: ["release/up.mp3"])]
+        try UserPacks.write(SoundPackManifest(id: "mine", name: "Mine", keys: keys), to: folder)
+
+        let id = try UserPacks.importPack(from: [folder.appendingPathComponent("pack.json")], into: library)
+        let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        XCTAssertEqual(try fm.subpathsOfDirectory(atPath: added.url.path).sorted(),
+                       ["LICENSE", "a.mp3", "pack.json", "release", "release/up.mp3"])
+        XCTAssertEqual(UserPacks.unusableFiles(in: added.manifest, at: added.url), [], "every sound is there to play")
+
+        // A name that climbs out of the folder and back in is still a file
+        // inside it, but copied under that name it would land beside the
+        // new set, not in it.
+        let climbing = ["default": SoundPackManifest.KeySounds(down: ["../Downloads/a.mp3"], up: nil)]
+        try UserPacks.write(SoundPackManifest(id: "mine", name: "Mine", keys: climbing), to: folder)
+        XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: library.path), [id], "nothing outside the set's folder")
+    }
+
+    /// A set's pack.json can list anything that opens as audio. A whole take,
+    /// or a file whose header claims years of sound, is refused like a loose
+    /// recording that long: a set is loaded whole when it's chosen and at
+    /// every launch, and the second kind crashed there.
+    func testASetListingARecordingTooLongIsRejected() throws {
+        let folder = try recordings("Long", ["a.mp3": "press/GENERIC_R1.mp3"])
+        try longRecording(at: folder.appendingPathComponent("take.wav"))
+        try TestAudio.fileClaimingYears(at: folder.appendingPathComponent("years.caf"))
+        for long in ["take.wav", "years.caf"] {
+            let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: [long])]
+            try UserPacks.write(SoundPackManifest(id: "long", name: "Long", keys: keys), to: folder)
+            XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library), long) { error in
+                XCTAssertEqual(error.localizedDescription,
+                               "\(long) is longer than 10 seconds. Add recordings of single key presses.")
+            }
+        }
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
+    }
+
+    /// The name is the set's row in every list of sets. One left empty used
+    /// to be a blank row; the folder's name stands in.
+    func testASetWithoutANameIsNamedAfterItsFolder() throws {
+        let folder = try recordings("Nameless Board", ["a.mp3": "press/GENERIC_R1.mp3"])
+        let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: nil)]
+        try UserPacks.write(SoundPackManifest(id: "x", name: "  ", keys: keys), to: folder)
+        XCTAssertEqual(try UserPacks.importPack(from: [folder], into: library), "user-nameless-board")
+        XCTAssertEqual(SoundPack.discover(in: library).first?.name, "Nameless Board")
+    }
+
+    /// A folder put among the sets by hand keeps the id in its pack.json,
+    /// whatever the folder is called. A set added later mustn't get the same
+    /// id: it was skipped as a duplicate from then on, added and never listed.
+    func testANewSetNeverTakesAnIdAlreadyInUse() throws {
+        let placed = library.appendingPathComponent("Desk Board")
+        try FileManager.default.createDirectory(at: placed, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: Self.cream.appendingPathComponent("press/GENERIC_R1.mp3"),
+                                         to: placed.appendingPathComponent("a.mp3"))
+        let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: nil)]
+        try UserPacks.write(SoundPackManifest(id: "user-board", name: "Desk Board", keys: keys), to: placed)
+
+        let folder = try recordings("Board", ["b.mp3": "press/GENERIC_R2.mp3"])
+        XCTAssertEqual(try UserPacks.importPack(from: [folder], into: library), "user-board-2")
+        XCTAssertEqual(Set(SoundPack.discover(in: library).map(\.name)), ["Desk Board", "Board"])
+    }
+
     /// A set of yours deleted in Finder disappears the next time the menu or
     /// Settings opens, sound falls back to Cream, and the set comes back
     /// selected if it's restored.
@@ -253,5 +357,21 @@ final class UserPacksTests: XCTestCase {
         state.refreshPacks(bundled: bundled, added: library)
         XCTAssertGreaterThan(changes, 0, "a real change still shows up")
         watch.cancel()
+    }
+}
+
+/// Sound files for tests that no recorder would make.
+enum TestAudio {
+    /// A 4 KB CAF whose header says it holds 2^40 bytes of 8-bit sound at
+    /// 8 kHz, about 4 years: longer than any key, and more frames than a
+    /// buffer's 32-bit count can hold.
+    static func fileClaimingYears(at url: URL) throws {
+        func bytes<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.bigEndian) { Data($0) } }
+        var caf = Data("caff".utf8) + bytes(UInt16(1)) + bytes(UInt16(0))
+        caf += Data("desc".utf8) + bytes(Int64(32)) + bytes(Double(8_000).bitPattern) + Data("lpcm".utf8)
+        // Format flags, bytes and frames per packet, channels, bits per channel.
+        caf += bytes(UInt32(0)) + bytes(UInt32(1)) + bytes(UInt32(1)) + bytes(UInt32(1)) + bytes(UInt32(8))
+        caf += Data("data".utf8) + bytes(Int64(1) << 40) + bytes(UInt32(0)) + Data(repeating: 10, count: 4_000)
+        try caf.write(to: url)
     }
 }
