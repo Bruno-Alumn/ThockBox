@@ -172,6 +172,17 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(AppState.untilMorning(from: earlyHours, calendar: calendar), 6 * 3600, "the same morning")
     }
 
+    /// It's 8 on the clock the morning after the clocks change too: an hour
+    /// sooner in spring and an hour later in autumn, not nine hours on.
+    func testUntilMorningAcrossAClockChange() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let spring = try XCTUnwrap(calendar.date(from: DateComponents(year: 2025, month: 3, day: 8, hour: 23)))
+        XCTAssertEqual(AppState.untilMorning(from: spring, calendar: calendar), 8 * 3600)
+        let autumn = try XCTUnwrap(calendar.date(from: DateComponents(year: 2025, month: 11, day: 1, hour: 23)))
+        XCTAssertEqual(AppState.untilMorning(from: autumn, calendar: calendar), 10 * 3600)
+    }
+
     func testKeyReleaseSoundsAreOnByDefaultAndSaved() {
         XCTAssertTrue(AppState(defaults: defaults).keyReleaseSounds)
         AppState(defaults: defaults).keyReleaseSounds = false
