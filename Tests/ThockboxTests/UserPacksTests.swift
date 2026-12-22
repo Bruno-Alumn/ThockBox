@@ -29,6 +29,18 @@ final class UserPacksTests: XCTestCase {
         return dir
     }
 
+    /// The installed app's added sets are its own. A copy with another
+    /// bundle ID (the launch check's, one made to try a build) used to
+    /// read and change the same folder, though its settings were its own.
+    func testACopyWithAnotherBundleIDKeepsItsOwnSets() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].path
+        XCTAssertEqual(UserPacks.directory(forBundleID: "io.github.bruno-alumn.thockbox").path,
+                       support + "/ThockBox/Sounds", "where every version has kept them")
+        XCTAssertEqual(UserPacks.directory(forBundleID: nil).path, support + "/ThockBox/Sounds", "a bare build")
+        XCTAssertEqual(UserPacks.directory(forBundleID: "io.github.bruno-alumn.thockbox.healthcheck").path,
+                       support + "/io.github.bruno-alumn.thockbox.healthcheck/Sounds")
+    }
+
     func testFileNamesDecideWhichKeysTheyPlayFor() throws {
         let manifest = try UserPacks.manifest(id: "user-x", name: "X", files: [
             "key1.wav", "key2.wav", "Space Bar.wav", "return.wav", "backspace.wav",

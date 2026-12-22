@@ -6,9 +6,19 @@ import Foundation
 /// a generated pack.json, so it survives app updates and loads like any
 /// bundled set (trimming and loudness matching included).
 enum UserPacks {
-    static let directory: URL = FileManager.default
-        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("ThockBox/Sounds")
+    static let directory = directory(forBundleID: Bundle.main.bundleIdentifier)
+
+    /// ThockBox keeps the added sets in "ThockBox", and so does a bare
+    /// build, which has no bundle ID. A copy with an ID of its own (the
+    /// launch check's, or one made to try a build beside the installed
+    /// app) keeps its own sets, as it keeps its own settings. It used to
+    /// share the installed app's: a set added or removed while trying a
+    /// build was added or removed for real.
+    static func directory(forBundleID id: String?) -> URL {
+        let folder = id.flatMap { $0 == "io.github.bruno-alumn.thockbox" ? nil : $0 } ?? "ThockBox"
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(folder).appendingPathComponent("Sounds")
+    }
 
     static let audioExtensions: Set<String> = ["wav", "mp3", "caf", "aif", "aiff", "m4a"]
 
