@@ -178,12 +178,29 @@ final class UpdateUnpackTests: XCTestCase {
         let mount = try Updater.attach(diskImage())
         let volume = try XCTUnwrap(volumeID(at: mount))
 
-        Updater.clearAway()
+        // Longer than quitting waits: unmounting takes a fraction of a
+        // second, but seconds when other tests keep the disks busy.
+        Updater.clearAway(waiting: 60)
         XCTAssertNotEqual(volumeID(at: mount), volume, "still mounted")
         XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: finished.path))
         let left = try XCTUnwrap(Updater.underWay.takeAll(waiting: 1))
         XCTAssertTrue(left.mounts.isEmpty && left.folders.isEmpty, "nothing is cleared away twice")
+    }
+
+    /// Quitting unmounts on the main thread's time. An unmount that hangs
+    /// (a disk that stopped answering) would have kept ThockBox from
+    /// quitting at all.
+    func testQuittingDoesntWaitForAnUnmountThatHangs() throws {
+        let scratch = try stage()
+        Updater.underWay.add(folder: scratch)
+        _ = Updater.underWay.mounting { URL(fileURLWithPath: "/Volumes/ThockBox that isn't there") }
+        let hanging = (tool: "/bin/sh", arguments: ["-c", "sleep 4"])
+
+        let start = Date()
+        Updater.clearAway(waiting: 0.5, using: [hanging])
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: scratch.path), "it's deleted after the unmount")
     }
 
     /// If hdiutil can't mount it (macOS 27 deprecates `hdiutil attach`),

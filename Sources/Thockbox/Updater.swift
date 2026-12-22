@@ -442,14 +442,22 @@ final class Updater: ObservableObject {
 
     nonisolated static let underWay = UnderWay()
 
-    /// Unmounts and deletes what an install has out. Run as ThockBox quits.
+    /// Unmounts and deletes what an install has out. Run as ThockBox quits,
+    /// which waits for it only so long: an unmount that hangs mustn't keep
+    /// ThockBox from quitting either.
     /// The installed app isn't involved: it's replaced on the main thread,
     /// where quitting happens too, so never while this runs.
-    nonisolated static func clearAway() {
-        guard let (mounts, folders) = underWay.takeAll(waiting: 5) else { return }
-        // The image first: its file is in the folder.
-        for mount in mounts { detach(mount) }
-        for folder in folders { try? FileManager.default.removeItem(at: folder) }
+    nonisolated static func clearAway(waiting: TimeInterval = 5,
+                                      using commands: [(tool: String, arguments: [String])] = detachCommands) {
+        guard let (mounts, folders) = underWay.takeAll(waiting: waiting) else { return }
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            // The image first: its file is in the folder.
+            for mount in mounts { detach(mount, using: commands) }
+            for folder in folders { try? FileManager.default.removeItem(at: folder) }
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + waiting)
     }
 
     /// Has quitting clear away an install under way. Asked for by each
