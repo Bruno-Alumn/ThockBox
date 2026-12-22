@@ -187,8 +187,7 @@ final class SoundEngine {
         if hwFormat.sampleRate > 0 {
             engine.connect(engine.mainMixerNode, to: engine.outputNode, format: hwFormat)
         }
-        requestLowLatencyIO()
-        engine.prepare()
+        prepareForLongCycles()
         do {
             try engine.start()
         } catch {
@@ -221,8 +220,7 @@ final class SoundEngine {
         // init() already prepared the graph; without a stop and a new
         // prepare the render size set below doesn't reach the nodes.
         engine.stop()
-        requestLowLatencyIO()
-        engine.prepare()
+        prepareForLongCycles()
         try engine.start()
         reviveVoices()
         lastSound = Date()
@@ -290,12 +288,14 @@ final class SoundEngine {
     /// to 256) makes every render fail while the engine still reports
     /// running. Every node keeps buffers this long: 1024 costs about
     /// 0.3 MB (3 MB with spatial audio); 4096 cost 6 MB and 11 MB.
-    private static let maxRenderFrames: UInt32 = 1024
+    static let maxRenderFrames: UInt32 = 1024
 
     /// Applies to this process's I/O only; the device keeps serving other
-    /// apps at their own sizes. Must run before engine.prepare().
-    private func requestLowLatencyIO() {
-        guard let unit = engine.outputNode.audioUnit else { return }
+    /// apps at their own sizes. Must run before engine.prepare(). Returns
+    /// the render size it asked for, in frames.
+    @discardableResult
+    private func requestLowLatencyIO() -> UInt32 {
+        guard let unit = engine.outputNode.audioUnit else { return 0 }
         let size = UInt32(MemoryLayout<UInt32>.size)
         var frames = Self.ioBufferFrames
         var err = AudioUnitSetProperty(unit, kAudioDevicePropertyBufferFrameSize,
@@ -314,8 +314,55 @@ final class SoundEngine {
                                    kAudioUnitScope_Global, 0, &maxFrames, size)
         if err != noErr {
             klog.error("could not set render size to \(maxFrames, privacy: .public) frames: \(err, privacy: .public)")
+            return 0
         }
+        return maxFrames
     }
+
+    /// Asks for the short I/O cycle and prepares the stopped graph for the
+    /// longest one, checking that it took.
+    ///
+    /// Changing the I/O size resets the output's render size, and when the
+    /// size really changes that reset can arrive late, after the render
+    /// size was set and before prepare() reads it. Every node is then
+    /// sized for the short cycle, and a device that lengthens it (AirPods
+    /// just after connecting) gets a graph that renders nothing while the
+    /// engine reports running. Asking again changes nothing, so no second
+    /// reset follows and the next prepare() takes the size.
+    ///
+    /// Seen only with a second engine running in the process, which the
+    /// tests have and the app doesn't: about one restart in 30 there, none
+    /// in 300 with one engine.
+    private func prepareForLongCycles() {
+        for attempt in 1...3 {
+            let wanted = requestLowLatencyIO()
+            beforePrepare?()
+            engine.prepare()
+            let prepared = preparedFrames
+            guard prepared < wanted else { return }
+            klog.error("the graph was prepared for \(prepared, privacy: .public) frames, not \(wanted, privacy: .public) (attempt \(attempt, privacy: .public))")
+            preparedShort += 1
+            engine.stop()
+        }
+        engine.prepare()
+    }
+
+    /// The longest I/O cycle the prepared graph can render, in frames: the
+    /// smallest render size among its nodes.
+    var preparedFrames: UInt32 {
+        var nodes: [AVAudioNode] = [engine.mainMixerNode, submix]
+        for v in voices { nodes += [v.player, v.varispeed] }
+        if spatial { nodes += [environment] + spatialVoices.map(\.player) }
+        return nodes.map { UInt32(clamping: $0.auAudioUnit.maximumFramesToRender) }.min() ?? 0
+    }
+
+    /// How often the graph came out of prepare() sized for the short cycle
+    /// and was prepared again. For tests.
+    private(set) var preparedShort = 0
+
+    /// Runs between setting the render size and prepare(), where the late
+    /// reset lands. For tests, which can't make the real one arrive on cue.
+    var beforePrepare: (() -> Void)?
 
     /// Time from a sample leaving the engine to it reaching the speaker:
     /// the device's own latency plus its safety offset. Bluetooth outputs
