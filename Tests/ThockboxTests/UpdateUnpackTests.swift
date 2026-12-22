@@ -95,6 +95,76 @@ final class UpdateUnpackTests: XCTestCase {
         XCTAssertEqual(try unpack(diskImage()).lastPathComponent, "ThockBox.app")
     }
 
+    /// The limit on the download says nothing about what it unpacks to: a
+    /// disk image of a few megabytes can hold more than the disk has room
+    /// for. What's in it is measured first, and nothing is copied out of
+    /// one that holds too much. (Here the app, a few files, is too much.)
+    func testNothingIsCopiedOutOfADiskImageThatHoldsTooMuch() throws {
+        let into = work.appendingPathComponent("into")
+        try FileManager.default.createDirectory(at: into, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try Updater.unpack(diskImage(), in: into, expecting: "1.2.0", limit: 8192)) { error in
+            XCTAssertEqual((error as? UpdateError)?.message, "The download is too large to be ThockBox.")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: into.path), [], "nothing was copied")
+    }
+
+    /// A zip can't be measured before it's unpacked, so what comes out is
+    /// measured as it does. This one is a few kilobytes and holds a file
+    /// of 64 MB.
+    func testAZipThatUnpacksToTooMuchIsRefused() throws {
+        let app = try makeApp(id: ownID, version: "1.2.0", in: try stage())
+        let filler = app.appendingPathComponent("Contents/Resources/filler")
+        try FileManager.default.createDirectory(at: filler.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: filler.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: filler)
+        try handle.truncate(atOffset: 64 * 1024 * 1024)
+        try handle.close()
+        let archive = try zip(app)
+        XCTAssertLessThan(try XCTUnwrap(archive.resourceValues(forKeys: [.fileSizeKey]).fileSize), 1024 * 1024)
+
+        let into = work.appendingPathComponent("into")
+        try FileManager.default.createDirectory(at: into, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try Updater.unpack(archive, in: into, expecting: "1.2.0", limit: 1024 * 1024)) { error in
+            XCTAssertEqual((error as? UpdateError)?.message, "The download is too large to be ThockBox.")
+        }
+    }
+
+    /// Unpacking doesn't run to its end first: it's stopped as soon as the
+    /// folder it fills holds too much. (The tool here would take a minute,
+    /// and the folder already holds more than it may.)
+    func testAToolFillingAFolderIsStoppedOnceItHoldsTooMuch() throws {
+        let folder = try stage()
+        try Data(count: 10_000).write(to: folder.appendingPathComponent("a"))
+        let started = Date()
+        XCTAssertThrowsError(try Updater.run("/bin/sleep", ["60"], filling: folder, upTo: 9_000))
+        XCTAssertLessThan(Date().timeIntervalSince(started), 20)
+        // Left alone while there's room.
+        XCTAssertNoThrow(try Updater.run("/usr/bin/true", [], filling: folder, upTo: 1_000_000))
+    }
+
+    /// Size is what the files hold, not the room they take: a file that's
+    /// one long gap takes none here, and a disk image stores it in next to
+    /// nothing, but copying it out writes every byte.
+    func testSizeCountsWhatFilesHoldAndStopsAtTheLimit() throws {
+        let folder = try stage()
+        try Data(count: 10_000).write(to: folder.appendingPathComponent("a"))
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try Data(count: 5).write(to: folder.appendingPathComponent("sub/b"))
+        // The folder itself, "a", "sub" and "sub/b": 4 KB at least for each.
+        XCTAssertEqual(Updater.size(of: folder, upTo: 1_000_000), 4096 + 10_000 + 4096 + 4096)
+        XCTAssertEqual(Updater.size(of: folder, upTo: 4096 + 10_000 + 4096 + 4096), 4096 + 10_000 + 4096 + 4096)
+        XCTAssertNil(Updater.size(of: folder, upTo: 4096 + 10_000 + 4096 + 4095))
+
+        let gap = folder.appendingPathComponent("gap")
+        FileManager.default.createFile(atPath: gap.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: gap)
+        try handle.truncate(atOffset: 50 * 1024 * 1024 * 1024)
+        try handle.close()
+        XCTAssertNil(Updater.size(of: folder, upTo: Updater.maxUnpackedBytes))
+        XCTAssertGreaterThanOrEqual(Updater.maxUnpackedBytes, Updater.maxDownloadBytes,
+                                    "a download within its limit may hold as much uncompressed")
+    }
+
     /// If hdiutil can't mount it (macOS 27 deprecates `hdiutil attach`),
     /// `diskutil image attach` does, and its output reads the same.
     func testMountsWithDiskutilWhenHdiutilFails() throws {

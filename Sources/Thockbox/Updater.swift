@@ -397,10 +397,33 @@ final class Updater: ObservableObject {
         klog.error("couldn't unmount the update's disk image")
     }
 
+    /// The most a download may unpack to. ThockBox is about 10 MB, and the
+    /// limit on the download doesn't see to this: a few megabytes of disk
+    /// image or zip can hold more than the disk has room for.
+    nonisolated static let maxUnpackedBytes: Int64 = 1024 * 1024 * 1024
+
+    /// How many bytes copying `item` would write, or nil once that's more
+    /// than `limit`: it stops counting there, so a folder of millions of
+    /// files doesn't take long to refuse. Counts what the files hold, not
+    /// the room they take where they are (a disk image stores them
+    /// compressed), and at least 4 KB for each file and folder, roughly
+    /// what an empty one costs. What can't be read isn't counted, and
+    /// can't be copied either.
+    nonisolated static func size(of item: URL, upTo limit: Int64) -> Int64? {
+        var total: Int64 = 4096
+        let files = FileManager.default.enumerator(at: item, includingPropertiesForKeys: [.totalFileSizeKey],
+                                                   options: [], errorHandler: { _, _ in true })
+        while total <= limit, let file = files?.nextObject() as? URL {
+            total += max(Int64((try? file.resourceValues(forKeys: [.totalFileSizeKey]))?.totalFileSize ?? 0), 4096)
+        }
+        return total > limit ? nil : total
+    }
+
     /// Takes the app out of the download (a disk image or a zip) and checks
     /// it's a signed ThockBox of the version the release says, before
     /// anything touches the installed app.
-    nonisolated static func unpack(_ download: URL, in work: URL, expecting version: String) throws -> URL {
+    nonisolated static func unpack(_ download: URL, in work: URL, expecting version: String,
+                                   limit: Int64 = maxUnpackedBytes) throws -> URL {
         let out = work.appendingPathComponent("unpacked")
         if download.pathExtension == "dmg" {
             // Mounted just long enough to copy the app out.
@@ -408,6 +431,12 @@ final class Updater: ObservableObject {
             defer { detach(mount) }
             let apps = try FileManager.default.contentsOfDirectory(at: mount, includingPropertiesForKeys: nil)
                 .filter { $0.pathExtension == "app" }
+            // Measured before anything is copied.
+            var room = limit
+            for app in apps {
+                guard let size = size(of: app, upTo: room) else { throw UpdateError.tooLarge }
+                room -= size
+            }
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
             do {
                 for app in apps {
@@ -417,11 +446,17 @@ final class Updater: ObservableObject {
                 throw UpdateError("The download couldn't be unpacked.")
             }
         } else {
+            // A zip can't be measured first: what it says its files hold
+            // needn't be true. So what comes out of it is measured while it
+            // unpacks, and that stops once it's too much.
             do {
-                try run("/usr/bin/ditto", ["-x", "-k", download.path, out.path])
+                try run("/usr/bin/ditto", ["-x", "-k", download.path, out.path], filling: out, upTo: limit)
             } catch {
+                guard size(of: out, upTo: limit) != nil else { throw UpdateError.tooLarge }
                 throw UpdateError("The download couldn't be unpacked.")
             }
+            // All of it can come out between two looks.
+            guard size(of: out, upTo: limit) != nil else { throw UpdateError.tooLarge }
         }
         let apps = try FileManager.default.contentsOfDirectory(at: out, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "app" }
@@ -598,13 +633,20 @@ final class Updater: ObservableObject {
         return data
     }
 
-    nonisolated static func run(_ tool: String, _ arguments: [String]) throws {
+    /// Runs a tool. With a folder that it fills, it's stopped (and has
+    /// failed) as soon as the folder holds more than `limit` bytes.
+    nonisolated static func run(_ tool: String, _ arguments: [String],
+                                filling folder: URL? = nil, upTo limit: Int64 = .max) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
+        if let folder {
+            while process.isRunning, size(of: folder, upTo: limit) != nil { usleep(20_000) }
+            if process.isRunning { process.terminate() }
+        }
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
             throw UpdateError("\((tool as NSString).lastPathComponent) failed")
