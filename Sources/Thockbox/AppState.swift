@@ -1030,10 +1030,17 @@ final class AppState: ObservableObject {
         }
     }
 
-    private var loadedPackID: String?
-    /// ThockBox's own window is active; set from NSApplication notifications.
-    private var ownAppActive = false {
-        didSet { if ownAppActive != oldValue { followFrontAppPack() } }
+    /// The set the engine has loaded (readable for tests).
+    private(set) var loadedPackID: String?
+    /// ThockBox's own window is active; set from NSApplication notifications
+    /// (and by tests). The app you came from is no longer the one you type
+    /// in, so neither its own set nor the app list's mute applies.
+    var ownAppActive = false {
+        didSet {
+            guard ownAppActive != oldValue else { return }
+            followFrontAppPack()
+            updateAutomaticMute()
+        }
     }
 
     /// Loads the front app's set when it differs from what's loaded.
@@ -1063,11 +1070,33 @@ final class AppState: ObservableObject {
             klog.error("no sound packs found")
             return
         }
+        // The sample is of the set just picked. While the app in front has
+        // a set of its own (picking from the menu, the next-set shortcut),
+        // that isn't the set that plays: the sample used to be the app's
+        // set, as if that were how the picked one sounds. So the picked set
+        // is loaded for as long as its sample takes, then the app's again.
+        if notify, let picked = currentPack, picked.id != pack.id {
+            engine.load(pack: picked)
+            loadedPackID = picked.id
+            klog.notice("sample of pack \(picked.id, privacy: .public)")
+            previewOfPickedSet += 1
+            let preview = previewOfPickedSet
+            playSwitchPreview { [weak self] in
+                // Unless another set was picked meanwhile: its sample is
+                // still playing, and puts the app's set back itself.
+                if self?.previewOfPickedSet == preview { self?.followFrontAppPack() }
+            }
+            return
+        }
         engine.load(pack: pack)
         loadedPackID = pack.id
         klog.notice("loaded pack \(pack.id, privacy: .public)")
         if notify { playSwitchPreview() }
     }
+
+    /// Counts the samples played of a set that isn't the one playing, so
+    /// only the last of several in a row puts the playing set back.
+    private var previewOfPickedSet = 0
 
     // MARK: - Preference previews (audible feedback for settings changes)
 
@@ -1082,10 +1111,12 @@ final class AppState: ObservableObject {
     }
 
     /// A short down/up pair so a new switch or volume can be judged instantly.
-    func playSwitchPreview() {
+    /// `done` runs once the release has been played.
+    func playSwitchPreview(then done: (() -> Void)? = nil) {
         engine.playKey(keyClass: .row2, up: false, x: 0.5)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
             self?.engine.playKey(keyClass: .row2, up: true, x: 0.5)
+            done?()
         }
     }
 
@@ -1510,8 +1541,12 @@ final class AppState: ObservableObject {
         if muteWhileSharing && screenShared { reasons.append(.screenShared) }
         if muteWhileMedia && mediaPlaying { reasons.append(.media(mediaAppName)) }
         if headphonesOnly && outputIsSpeaker { reasons.append(.speakers) }
-        if let frontApp, listMutes(frontApp.id) { reasons.append(.app(frontApp.name)) }
-        if muteWhileGaming, let frontApp, frontApp.isGame { reasons.append(.game(frontApp.name)) }
+        // Not while ThockBox's own window is in front: `frontApp` is still
+        // the app you came from, and its mute kept the Try it field and the
+        // sample of a newly picked set silent, under "Muted in <that app>".
+        // With "only in chosen apps" they were silent coming from any other.
+        if !ownAppActive, let frontApp, listMutes(frontApp.id) { reasons.append(.app(frontApp.name)) }
+        if !ownAppActive, muteWhileGaming, let frontApp, frontApp.isGame { reasons.append(.game(frontApp.name)) }
         if let placeMute { reasons.append(placeMute) }
         if quietHours && Self.isQuiet(minute: Self.minuteOfDay(now), start: quietStart, end: quietEnd) {
             reasons.append(.quietHours)

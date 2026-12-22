@@ -87,6 +87,41 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(AppState(defaults: defaults).appPacks, ["com.apple.Terminal": sets[1]])
     }
 
+    /// Picking a set while the app in front has a set of its own (from the
+    /// menu, or with the next-set shortcut) plays a sample of the set
+    /// picked. It used to play the app's set, as if that were how the new
+    /// one sounds. The app's set is back once the sample has played.
+    func testTheSampleIsOfTheSetPicked() throws {
+        let state = AppState(defaults: defaults)
+        state.postsNotifications = false
+        try loadBundledSets(state)
+        let sets = state.packs.map(\.id)
+        guard sets.count >= 3 else { return XCTFail("needs three bundled sets, found \(sets)") }
+        state.selectedPackID = sets[0]
+        state.appPacks = ["com.apple.Terminal": sets[1]]
+        state.setFrontApp(id: "com.apple.Terminal", name: "Terminal")
+        XCTAssertEqual(state.loadedPackID, sets[1])
+
+        state.selectedPackID = sets[2]
+        XCTAssertEqual(state.loadedPackID, sets[2], "what the sample plays")
+        XCTAssertEqual(state.playingPack?.id, sets[1], "Terminal still has its own")
+        let deadline = Date().addingTimeInterval(10)
+        while state.loadedPackID != sets[1], Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(state.loadedPackID, sets[1], "Terminal's set again after the sample")
+
+        // A change nobody is there to hear (a Focus, the day's set) loads
+        // nothing but what plays.
+        state.selectPackFromElsewhere(sets[0], preview: false)
+        XCTAssertEqual(state.loadedPackID, sets[1])
+        // With ThockBox's own window in front, the picked set is what plays.
+        state.ownAppActive = true
+        state.selectedPackID = sets[2]
+        XCTAssertEqual(state.loadedPackID, sets[2])
+        XCTAssertEqual(state.playingPack?.id, sets[2])
+    }
+
     /// A set that's gone (removed in Finder) falls back to the selected one.
     func testAMissingAppSetFallsBack() throws {
         let state = AppState(defaults: defaults)
@@ -781,6 +816,49 @@ final class AutoMuteTests: XCTestCase {
         state.setFrontApp(id: "com.example.game", name: "Game")
         state.mutedApps = []
         XCTAssertNil(state.automaticMute, "removing the app unmutes")
+    }
+
+    /// With ThockBox's own window in front, the app you came from isn't
+    /// the one you type in. Its place on the muted list kept the Try it
+    /// field and the sample of a newly picked set silent, and Settings said
+    /// "Muted in" that app. Back in the app, it's muted again.
+    func testTheAppListDoesntMuteThockBoxsOwnWindows() {
+        let state = AppState(defaults: defaults)
+        state.setAccessibilityTrusted(true)
+        state.mutedApps = ["com.example.editor"]
+        state.setFrontApp(id: "com.example.editor", name: "Editor")
+        XCTAssertEqual(state.automaticMute, .app("Editor"))
+        state.ownAppActive = true
+        XCTAssertNil(state.automaticMute)
+        XCTAssertTrue(state.status.isPlaying, "the status line says what's true")
+        state.ownAppActive = false
+        XCTAssertEqual(state.automaticMute, .app("Editor"))
+        XCTAssertEqual(state.status.title, "Muted in Editor")
+
+        // "Only in chosen apps": ThockBox's windows are where sets are
+        // tried, whichever app they were opened from.
+        state.playOnlyInListedApps = true
+        state.setFrontApp(id: "com.example.other", name: "Other")
+        XCTAssertEqual(state.automaticMute, .app("Other"))
+        state.ownAppActive = true
+        XCTAssertNil(state.automaticMute)
+    }
+
+    /// The same for a game left in the background, and only for these two:
+    /// a mute that isn't about the app in front still holds in Settings.
+    func testOtherMutesStillHoldInThockBoxsOwnWindows() {
+        let state = AppState(defaults: defaults)
+        state.muteWhileGaming = true
+        state.setFrontApp(id: "com.example.game", name: "Game", isGame: true)
+        XCTAssertEqual(state.automaticMute, .game("Game"))
+        state.ownAppActive = true
+        XCTAssertNil(state.automaticMute)
+        state.muteWhenLocked = true
+        state.setScreenLocked(true)
+        XCTAssertEqual(state.automaticMute, .screenLocked)
+        state.setScreenLocked(false)
+        state.ownAppActive = false
+        XCTAssertEqual(state.automaticMute, .game("Game"))
     }
 
     func testMenuBarIconIsShownByDefaultAndRemembered() {
