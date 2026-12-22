@@ -300,14 +300,16 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(after.fireDate.timeIntervalSince(now), 3600, accuracy: 0.001, "for the same time")
     }
 
-    /// A timed off that runs out while a Focus keeps sounds off waits for
-    /// the Focus. Sounds used to come on in the middle of it, then go off
-    /// when it ended and stay off, because off is how the Focus found them.
+    /// A timed off started while a Focus keeps sounds off, and running out
+    /// during it, waits for the Focus: sounds come back when the Focus ends,
+    /// not in the middle of it. (One that was already running when the
+    /// Focus began is held by the Focus: see
+    /// testAFocusThatTurnsSoundsOffHoldsATimedOff.)
     func testATimedOffEndingDuringAFocusWaitsForIt() {
         let now = Date()
         let state = AppState(defaults: defaults)
-        state.turnOff(for: 3600, now: now)
         state.applyFocusFilter(soundsOn: false, packID: nil)
+        state.turnOff(for: 3600, now: now)
         state.resumeIfDue(now: now.addingTimeInterval(3600))
         XCTAssertFalse(state.enabled, "the Focus still keeps sounds off")
         XCTAssertNil(state.offUntil, "the timed off itself is over")

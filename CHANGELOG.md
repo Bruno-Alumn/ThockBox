@@ -16,23 +16,108 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 - Command-line players such as afplay are listed by name under Playing
   now, instead of as a blank row.
 
-- Updates are checked more strictly. A download far too large to be
-  ThockBox is given up on, and a copy notarized by Apple only installs an
-  update that is notarized too.
+- Each key press takes about a fifth less of ThockBox's own work.
 
-- An update whose download fails says so, and to check your connection,
-  instead of "The update couldn't be installed."
+- Turning sounds off and on again with a key still held no longer plays
+  a lone release click when that key comes up. ⌥-clicking the menu bar
+  icon twice did it every time, as ⌥ was let go.
 
-- The Location prompt says what Settings already did: adding a place asks
-  Apple for its address, to name it.
+- A key no longer goes silent now and then because one of its recordings
+  is missing, or always because its list of press sounds is empty. It
+  plays one of its others, or the set's default sounds.
+
+- Turn Off For comes back at the time it shows, also after the clock is
+  set back or the Mac sleeps. With the clock set back, sounds stayed off
+  until you opened the menu.
+
+- A Focus that turns sounds off now holds a Turn Off For that was still
+  running. Sounds used to come back in the middle of the Focus when the
+  time was up, and then go off for good when the Focus ended.
+
+- Sounds you turned off by hand during a Focus that only picks a switch
+  set stay off after a second Focus that turns sounds off. They used to
+  come back on.
+
+- "Turn ThockBox Sounds Off" in Shortcuts and `set sounds enabled to
+  false` in AppleScript keep sounds off while a Turn Off For is running.
+  Its timer used to turn them back on.
+
+- The next-set and volume shortcuts work when the on/off shortcut is one
+  kept from an old version, like ⌥K. They could be recorded but did
+  nothing.
+
+- On keyboard layouts other than US (Dvorak, Russian, Greek and others),
+  the keys of the on/off shortcut can no longer be recorded for a second
+  shortcut, which then never worked. Importing settings skips a shortcut
+  this Mac already uses for something else, for the same reason.
+
+- A shortcut on F13 to F20 shows its key's name instead of an empty box.
+
+- The volume-down shortcut no longer turns the volume up when it was set
+  below 5%.
+
+- A different set each day keeps the day's set when the date goes back,
+  as it does flying west over midnight. It used to change on landing and
+  again at midnight.
 
 - Adding your own recordings takes only files that can play as a key. The
   hidden copies a USB stick keeps beside each file, empty or damaged
   files, and recordings over 10 seconds are left out; they used to become
   keys that stayed silent, or that started a whole recording.
 
-- A Mechvibes pack whose config.json has timings outside its recording
-  imports with them kept in range. It used to quit ThockBox.
+- Adding a set from a folder with a pack.json takes only the sounds that
+  set lists. It used to copy everything in the folder, so a pack.json
+  dropped from Downloads brought all of Downloads with it. A set that
+  lists a recording over 10 seconds is refused with the reason.
+
+- A set already among yours that lists a very long recording no longer
+  slows down every launch or takes hundreds of megabytes: only the first
+  10 seconds are read. A file whose length was too large to count quit
+  ThockBox each time it started.
+
+- Recordings with more than two channels, from a four-track recorder or
+  a surround export, now play. They used to be added like any other set
+  and then stay silent.
+
+- A set recorded with its sound on one side only is loudness-matched
+  like the others. It used to play as loud as it was recorded.
+
+- Adding sets copes with more: two files whose names differ only in
+  capitals, recordings that are links to files kept elsewhere, a set
+  with no name (it takes its folder's), and a set whose ID a folder you
+  placed among the sets by hand already used.
+
+- Mechvibes packs import more dependably. Timings outside the recording
+  are kept in range, a key left empty is skipped, and no key is given a
+  recording over 10 seconds. A pack with wild timings or a damaged sound
+  file used to quit ThockBox.
+
+- The day's keystroke count is kept when the date goes back to a day
+  that was already counted, as it does flying west over midnight. That
+  day used to start again at zero and lose what it had, and typing speed
+  could then show hundreds of words a minute.
+
+- Activity's best day, daily average and CSV no longer show days from
+  more than 30 days back on your first day back after a break.
+
+- The all-time count no longer falls behind by a few dozen keystrokes if
+  ThockBox is force-quit just after midnight.
+
+- The quiet hours times in Settings are right on the days the clocks
+  change. They used to show an hour late in spring and an hour early in
+  autumn, while quiet hours still ran at the times you set.
+
+- Settings looks again when you come back to its window. After allowing
+  Calendars in System Settings, it no longer goes on saying ThockBox
+  can't see your calendars until you switch pages.
+
+- Removing a saved place asks first, since adding it again means going
+  back there. Add Current Location is dimmed while ThockBox isn't
+  allowed to use your location; a click used to do nothing.
+
+- Importing settings says that they replace the ones on this Mac and
+  that ThockBox restarts, and tells you to quit and reopen it if the
+  restart doesn't happen.
 
 - Importing settings brings the volume across. The current output
   device's own volume used to replace it at the next launch.
@@ -40,12 +125,60 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 - A settings file with a value that isn't a number is no longer a reason
   for ThockBox to quit at every launch.
 
-- The day's keystroke count is kept when the date goes back to a day
-  that was already counted, as it does flying west over midnight. That
-  day used to start again at zero and lose what it had.
-
 - The menu's volume slider plays its sample once. A second one used to
   play as the menu closed.
+
+- Dragging the volume or tone sliders in Settings does less work: the
+  output's delay is no longer asked for on every step.
+
+- VoiceOver reads a shortcut on a punctuation key by name, "Control
+  Command Comma" for ⌃⌘, instead of leaving the key out.
+
+- Closing What's New or the Welcome window while Settings is minimized
+  keeps ThockBox in the Dock, so Settings can be brought back.
+
+- What's New no longer runs a group's title into the note above it.
+  Updating from a version before 1.1.0 showed notes such as "Each output
+  device remembers its own volume. **Muting**".
+
+- Updates are checked more strictly. A download far too large to be
+  ThockBox is given up on, and a copy notarized by Apple only installs an
+  update that is notarized too.
+
+- An update whose download fails says so, and to check your connection,
+  instead of "The update couldn't be installed."
+
+- A background update check that can't reach GitHub no longer hides an
+  update found earlier. "Update to …" used to drop out of the menu until
+  a later check got through, as it did when the Mac woke before it was
+  online.
+
+- The daily update check carries on after the clock is set back. A check
+  made while the date was ahead used to put off every later one until
+  that date came.
+
+- ThockBox opened straight from its disk image says to move it to
+  Applications when you try to update. It used to say "The update
+  couldn't be installed." however often you tried.
+
+- Updating a copy that was moved or renamed while it was running asks
+  you to reopen it first. The new version used to land where the app had
+  been, and the copy you moved stayed as old as it was.
+
+- AppleScript: `set off until to missing value` turns sounds back on, as
+  the dictionary says. macOS used to refuse it with "Can't make missing
+  value into type date".
+
+- AppleScript: setting `sound pack` to a name no switch set has is now
+  an error for the script, instead of doing nothing, and a set's ID wins
+  over another set's name.
+
+- A script that sets the volume to something that isn't a number no
+  longer makes ThockBox quit when Settings › Sound opens.
+
+- The Location prompt says what Settings already did: adding a place asks
+  Apple for its address, to name it, and ThockBox checks where your Mac
+  is when it starts.
 
 ## 2.0.1
 

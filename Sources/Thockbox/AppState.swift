@@ -156,9 +156,11 @@ final class AppState: ObservableObject {
         guard let offUntil else { return }
         guard now >= offUntil else { return startResumeTimer() }
         if var before = beforeFocus, before.turnedOff {
-            // A Focus is keeping sounds off. They come back when it ends,
-            // not in the middle of it, and not off for good because that's
-            // how the Focus found them.
+            // A Focus is keeping sounds off, and this timed off was
+            // started during it (one from before is held by the Focus: see
+            // applyFocusFilter). Sounds come back when the Focus ends, not
+            // in the middle of it, and not off for good because that's how
+            // the Focus found them.
             before.enabled = true
             beforeFocus = before
             setOffUntil(nil)
