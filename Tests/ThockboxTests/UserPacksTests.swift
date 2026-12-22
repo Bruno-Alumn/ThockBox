@@ -426,6 +426,44 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(state.appPacks, [:])
     }
 
+    /// A settings file names the selected set and the apps' sets by id, and
+    /// the sets you added don't travel with it. On a Mac that doesn't have
+    /// them Cream plays and the choices are kept; adding the set there,
+    /// exported from the other Mac, puts them back in use, because a set's
+    /// id is made from its name on both.
+    func testSetsASettingsFileNamesAreUsedOnceTheyAreAdded() throws {
+        // The other Mac: a set of its own, selected, and chosen for one app.
+        let (other, otherDefaults, bundled) = try stateWithSets()
+        let folder = try recordings("Desk Board", ["a.mp3": "press/GENERIC_R1.mp3"])
+        try other.importSwitchSet(from: [folder], bundled: bundled, added: library)
+        other.appPacks = ["com.apple.Terminal": "user-desk-board", "com.apple.TextEdit": "oreo"]
+        let exported = work.appendingPathComponent("Shared/Desk Board")
+        try FileManager.default.createDirectory(at: exported.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try UserPacks.export(try XCTUnwrap(other.currentPack), as: exported)
+        let settings = try SettingsTransfer.export(from: otherDefaults)
+
+        // This Mac: the settings arrive before the set does.
+        let suite = TestStore.name()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        try SettingsTransfer.importSettings(settings, into: defaults)
+        let here = work.appendingPathComponent("Library Here")
+        let state = AppState(defaults: defaults)   // the relaunch after an import
+        state.postsNotifications = false
+        state.reloadPacks(bundled: bundled, added: here)
+        XCTAssertEqual(state.currentPack?.id, "cream", "the selected set isn't here")
+        state.setFrontApp(id: "com.apple.Terminal", name: "Terminal")
+        XCTAssertEqual(state.playingPack?.id, "cream", "nor is Terminal's")
+        state.setFrontApp(id: "com.apple.TextEdit", name: "TextEdit")
+        XCTAssertEqual(state.playingPack?.id, "oreo", "a bundled set is on every Mac")
+        XCTAssertEqual(state.selectedPackID, "user-desk-board", "the choice is kept")
+
+        try state.importSwitchSet(from: [exported], bundled: bundled, added: here)
+        XCTAssertEqual(state.currentPack?.id, "user-desk-board")
+        state.setFrontApp(id: "com.apple.Terminal", name: "Terminal")
+        XCTAssertEqual(state.playingPack?.name, "Desk Board", "and Terminal plays it again")
+    }
+
     /// A copy of a bundled set's folder put among your sets by hand isn't
     /// listed: there's one Cream, the bundled one, and no row under Your
     /// Sets whose Remove would take the apps' choices of Cream with it.
