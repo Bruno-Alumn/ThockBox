@@ -3,7 +3,7 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
-## Unreleased
+## 2.3.0
 
 - ThockBox can install its updates by itself. Turn on **Install updates
   automatically** in Settings › General, and a new version goes in once
