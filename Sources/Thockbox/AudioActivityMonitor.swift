@@ -41,9 +41,9 @@ final class AudioActivityMonitor {
     /// The other apps doing it now, by bundle ID ("process:<name>" for a
     /// process without one), so the user can see and ignore them.
     private(set) var apps: Set<String> = []
-    /// The processes among them that work for one of those apps, by their
-    /// own bundle ID with the app's (see `Found`).
-    private(set) var helpers: [String: String] = [:]
+    /// The processes among them that work for those apps, by their own
+    /// bundle ID with the apps' (see `Found`).
+    private(set) var helpers: [String: Set<String>] = [:]
     var inUse: Bool { !apps.isEmpty }
     private let onChange: (Set<String>) -> Void
     private var processList: SystemAudioListener?
@@ -102,8 +102,9 @@ final class AudioActivityMonitor {
         /// The apps, by bundle ID ("process:<name>" for a process without one).
         var apps: Set<String> = []
         /// The processes counted as another app, by their own bundle ID
-        /// with the app's: "com.apple.WebKit.GPU" with the browser's.
-        var helpers: [String: String] = [:]
+        /// with the app's: "com.apple.WebKit.GPU" with the browser's, and
+        /// with the mail app's too while a message plays a video.
+        var helpers: [String: Set<String>] = [:]
     }
 
     /// Bundle IDs of the other apps recording or playing right now.
@@ -130,7 +131,7 @@ final class AudioActivityMonitor {
             let own = id ?? Self.processKey(pid)
             let name = countedAs(bundleID: id, isApp: isRegularApp(pid), owner: responsibleApp(for: pid)) ?? own
             found.apps.insert(name)
-            if name != own { found.helpers[own] = name }
+            if name != own { found.helpers[own, default: []].insert(name) }
         }
         return found
     }

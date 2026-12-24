@@ -933,11 +933,24 @@ final class AutoMuteTests: XCTestCase {
         state.watchesAudioActivity = false
         state.muteWhileMedia = true
         state.ignoredMediaApps = ["com.apple.WebKit.GPU", "com.example.callapp"]
-        state.setPlayingApps(["com.example.browser"], helpers: ["com.apple.WebKit.GPU": "com.example.browser"])
+        state.setPlayingApps(["com.example.browser"], helpers: ["com.apple.WebKit.GPU": ["com.example.browser"]])
         XCTAssertEqual(state.ignoredMediaApps, ["com.example.browser", "com.example.callapp"])
         XCTAssertNil(state.automaticMute, "still ignored")
         XCTAssertEqual(AppState(defaults: defaults).ignoredMediaApps, ["com.example.browser", "com.example.callapp"],
                        "saved")
+    }
+
+    /// The one name stood for every app showing a web page: with two of
+    /// them playing, both were ignored, and both still are.
+    func testIgnoringAHelperCarriesOverToEveryAppItPlaysFor() {
+        let state = AppState(defaults: defaults)
+        state.watchesAudioActivity = false
+        state.muteWhileMedia = true
+        state.ignoredMediaApps = ["com.apple.WebKit.GPU"]
+        state.setPlayingApps(["com.example.browser", "com.example.mail", "com.example.music"],
+                             helpers: ["com.apple.WebKit.GPU": ["com.example.browser", "com.example.mail"]])
+        XCTAssertEqual(state.ignoredMediaApps, ["com.example.browser", "com.example.mail"])
+        XCTAssertEqual(state.automaticMute, .media("com.example.music"), "the app that wasn't ignored still counts")
     }
 
     /// A helper that was never unchecked changes nothing: its app counts.
@@ -945,7 +958,7 @@ final class AutoMuteTests: XCTestCase {
         let state = AppState(defaults: defaults)
         state.watchesAudioActivity = false
         state.muteWhileMedia = true
-        state.setPlayingApps(["com.example.browser"], helpers: ["com.apple.WebKit.GPU": "com.example.browser"])
+        state.setPlayingApps(["com.example.browser"], helpers: ["com.apple.WebKit.GPU": ["com.example.browser"]])
         XCTAssertEqual(state.ignoredMediaApps, [])
         XCTAssertEqual(state.automaticMute, .media("com.example.browser"))
     }
