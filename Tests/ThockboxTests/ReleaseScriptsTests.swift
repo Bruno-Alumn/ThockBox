@@ -669,10 +669,74 @@ final class ReleaseScriptsTests: XCTestCase {
                 blocks[blocks.count - 1].body += line + "\n"
             }
         }
-        XCTAssertEqual(blocks.map(\.name), ["unit:", "unit-intel:", "app:", "credits:", "test:"])
+        XCTAssertEqual(blocks.map(\.name), ["changes:", "unit:", "unit-intel:", "app:", "credits:", "test:"])
         for job in blocks {
             XCTAssertTrue(("\n" + job.body).contains("\n    timeout-minutes: "), "\(job.name) has no time limit")
         }
+    }
+
+    // MARK: - ci_changes.sh
+
+    /// A repository with a cask on main, and what `ci_changes.sh` says of
+    /// the commits `change` adds on a branch.
+    private func macJobs(after change: String, base: String = "main") throws -> String {
+        let made = try sh("""
+            rm -rf changes
+            git init -q -b main changes && cd changes
+            mkdir packaging Sources
+            printf 'cask "thockbox" do\\n  version "1.0.0"\\n  sha256 "%064d"\\n  app "ThockBox.app"\\nend\\n' 0 > packaging/thockbox.rb
+            echo code > Sources/main.swift
+            git add -A && git commit -q -m first
+            git checkout -q -b topic
+            \(change)
+            git add -A && git commit -q -m change
+            """)
+        XCTAssertEqual(made.status, 0, made.output)
+        let said = try sh("\"$SCRIPTS/ci_changes.sh\" \(base) topic", in: work.appendingPathComponent("changes"))
+        XCTAssertEqual(said.status, 0, said.output)
+        return said.output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private let newCask = #"sed -i '' -e 's/version "1.0.0"/version "1.1.0"/' -e 's/sha256 "0*"/sha256 "\#(String(repeating: "a", count: 64))"/' packaging/thockbox.rb"#
+
+    /// The pull request after each release changes the cask's version and
+    /// checksum and nothing else. The build, the tests and the launch
+    /// checks ran for it all the same, and waited most of an hour for
+    /// runners to say nothing about two lines no test reads.
+    func testACaskThatOnlyGetsItsNewVersionSkipsTheMacJobs() throws {
+        XCTAssertEqual(try macJobs(after: newCask), "code=false")
+    }
+
+    func testAnythingElseRunsEverything() throws {
+        XCTAssertEqual(try macJobs(after: "echo more >> Sources/main.swift"), "code=true")
+    }
+
+    func testTheCaskWithAnotherFileRunsEverything() throws {
+        XCTAssertEqual(try macJobs(after: newCask + " && echo more >> Sources/main.swift"), "code=true")
+    }
+
+    /// Where the download is and what installing does are the cask's other
+    /// lines, and a change to those isn't the release's two.
+    func testAnotherLineOfTheCaskRunsEverything() throws {
+        XCTAssertEqual(try macJobs(after: newCask + #" && sed -i '' -e 's/ThockBox.app/Other.app/' packaging/thockbox.rb"#),
+                       "code=true")
+        XCTAssertEqual(try macJobs(after: #"sed -i '' -e 's/version "1.0.0"/version "1.1.0"; system "true"/' packaging/thockbox.rb"#),
+                       "code=true", "more on the version's line")
+    }
+
+    /// A new branch has no commit before it, and GitHub says so with zeros.
+    func testWithNothingToCompareWithEverythingRuns() throws {
+        XCTAssertEqual(try macJobs(after: newCask, base: String(repeating: "0", count: 40)), "code=true")
+    }
+
+    /// What main gained since the branch was made isn't the branch's change.
+    func testWhatMainGainedMeanwhileDoesNotCount() throws {
+        let change = """
+            git checkout -q main && echo more >> Sources/main.swift && git commit -q -a -m meanwhile
+            git checkout -q topic
+            \(newCask)
+            """
+        XCTAssertEqual(try macJobs(after: change), "code=false")
     }
 
     // MARK: - make_dmg.sh

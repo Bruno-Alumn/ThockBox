@@ -732,8 +732,7 @@ final class SoundEngine {
             return false
         }
         if !engine.isRunning && !isIdlePaused {
-            klog.error("play requested but engine not running")
-            return false
+            guard reviveForKey() else { return false }
         }
 
         let cents = pitchOffsetCents + Float.random(in: -pitchVariationCents...pitchVariationCents)
@@ -745,6 +744,42 @@ final class SoundEngine {
             play(buffer: buffer, cents: cents, pan: pan, gain: gain)
         }
         return true
+    }
+
+    /// A key found the engine stopped though it should be running: every
+    /// try at a restart failed (Bluetooth sound that wasn't ready after
+    /// wake, with no other device to fall back to), or something stopped it
+    /// without a word. Nothing else started it again, so ThockBox stayed
+    /// silent until sounds were turned off and on. A key is when that is
+    /// noticed, so it tries again here, every few seconds at most: a
+    /// restart takes the main thread for a moment, and one that fails
+    /// keeps trying for a while by itself. Returns whether it runs now.
+    private func reviveForKey() -> Bool {
+        guard shouldRun, !isSleeping else {
+            klog.error("play requested but engine not running")
+            return false
+        }
+        let now = uptime()
+        guard restartRetry == nil, now - lastRevival >= Self.revivalInterval else { return false }
+        lastRevival = now
+        revivals += 1
+        klog.error("a key found the engine stopped; starting it again")
+        restart()
+        return engine.isRunning
+    }
+
+    /// The least time between two such tries.
+    static let revivalInterval: TimeInterval = 5
+    private var lastRevival: TimeInterval = -.infinity
+    /// How often a key started the engine again. For tests.
+    private(set) var revivals = 0
+    /// The clock `reviveForKey` goes by; tests replace it.
+    var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
+    /// Stops the engine the way an outside failure does: it should still be
+    /// running, and isn't. For tests.
+    func stopUnderneath() {
+        engine.stop()
     }
 
     /// One of the loaded set's sounds for this kind of key, at random, or

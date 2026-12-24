@@ -12,19 +12,33 @@ enum Relaunch {
     static let argument = "--relaunch"
     /// And Settings was open in that copy.
     static let settingsOpenArgument = "--settings-open"
+    /// And it is a new version that installed itself with nobody there
+    /// (see Updater.installIfQuiet), so it shows no window of its own.
+    static let unattendedUpdateArgument = "--updated-unattended"
+    /// The copy `make test` launches for its health check, which asks for
+    /// nothing and takes no shortcut from the real app.
+    static let healthCheckArgument = "--health-check"
 
-    /// What the new copy is told about this restart.
-    static func arguments(settingsOpen: Bool) -> [String] {
-        settingsOpen ? [argument, settingsOpenArgument] : [argument]
+    /// What the new copy is told about this restart. A health-check copy
+    /// stays one: restarted without the mark, it would ask for
+    /// Accessibility access and take the real app's shortcut.
+    static func arguments(settingsOpen: Bool, afterUnattendedUpdate: Bool = false,
+                          own: [String] = CommandLine.arguments) -> [String] {
+        [argument]
+            + (settingsOpen ? [settingsOpenArgument] : [])
+            + (afterUnattendedUpdate ? [unattendedUpdateArgument] : [])
+            + (own.contains(healthCheckArgument) ? [healthCheckArgument] : [])
     }
 
-    static func now(_ app: URL = Bundle.main.bundleURL, failed: @escaping (Error) -> Void = { _ in }) {
+    static func now(_ app: URL = Bundle.main.bundleURL, afterUnattendedUpdate: Bool = false,
+                    failed: @escaping (Error) -> Void = { _ in }) {
         // Save the counts first, so the new copy starts from them.
         AppState.shared.flushStats()
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         // Every restart starts on the main thread: a timer, a button.
-        config.arguments = arguments(settingsOpen: MainActor.assumeIsolated { MainWindow.shared.isOpen })
+        config.arguments = arguments(settingsOpen: MainActor.assumeIsolated { MainWindow.shared.isOpen },
+                                     afterUnattendedUpdate: afterUnattendedUpdate)
         NSWorkspace.shared.openApplication(at: app, configuration: config) { _, error in
             DispatchQueue.main.async {
                 if let error {

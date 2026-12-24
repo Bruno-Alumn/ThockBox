@@ -137,6 +137,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Whether any of ThockBox's windows is open: Settings, Welcome, What's
+    /// New, an alert or a file panel, minimized ones too.
+    static var hasOpenWindow: Bool { keepsDockIcon(shared.windows(except: nil)) }
+
     /// Whether ThockBox stays in the Dock with these windows left. A
     /// minimized window is still open, though it doesn't count as visible:
     /// without the Dock icon there'd be nowhere to bring it back from.

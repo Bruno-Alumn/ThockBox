@@ -163,7 +163,10 @@ struct UpdateStatusView: View {
         case .idle: "Checks GitHub for new releases."
         case .checking: "Checking…"
         case .upToDate: "You're up to date."
-        case .available(let release): "Version \(release.version) is available."
+        case .available(let release):
+            updater.isWaitingForQuiet
+                ? "Version \(release.version) installs itself once nobody is using the Mac."
+                : "Version \(release.version) is available."
         case .downloading: "Downloading…"
         case .installing: "Installing…"
         case .failed(let message), .installFailed(_, let message): message

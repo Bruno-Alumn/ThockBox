@@ -670,6 +670,15 @@ private struct GeneralPage: View {
 
             Section {
                 Toggle("Check automatically", isOn: $updater.checksAutomatically)
+                // An ad-hoc build loses its Accessibility grant with every
+                // update, so none installs itself there.
+                if !updater.signedAdHoc {
+                    Toggle(isOn: $updater.installsAutomatically) {
+                        Text("Install updates automatically")
+                        Text("Once nobody has used the Mac for five minutes. The menu then says what's new.")
+                    }
+                    .disabled(!updater.checksAutomatically)
+                }
                 UpdateStatusView(updater: updater)
                 if let notes = updater.availableRelease?.notesPreview {
                     Text(notes)

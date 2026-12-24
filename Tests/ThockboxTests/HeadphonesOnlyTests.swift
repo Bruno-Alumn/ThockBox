@@ -92,6 +92,67 @@ final class HeadphonesOnlyTests: XCTestCase {
         XCTAssertEqual(state.engine.outputDeviceChanges - before, 1)
     }
 
+    /// The device sound goes to now, picked in a state that plays.
+    private func stateWithPickedDevice() throws -> (AppState, AudioDevices.Device) {
+        guard let device = AudioDevices.outputDevices().first(where: { $0.id == AudioDevices.defaultOutputDevice() }) else {
+            throw XCTSkip("no output device")
+        }
+        let state = AppState(defaults: defaults) { _, _ in true }
+        state.tracksHead = false
+        state.enabled = true
+        try XCTSkipIf(state.isAutomaticallyMuted, "muted here, so nothing is applied")
+        state.outputDeviceUID = device.uid
+        return (state, device)
+    }
+
+    /// Sounds coming back, after off or a mute, find the engine pointed
+    /// where it was. Pointing it again restarted it a second time, every
+    /// time: twice as long before the first key sounds.
+    func testSoundsComingBackDontPointTheEngineAgain() throws {
+        let (state, _) = try stateWithPickedDevice()
+        let before = state.engine.outputDeviceChanges
+        for _ in 0..<3 {
+            state.enabled = false
+            state.enabled = true
+        }
+        XCTAssertEqual(state.engine.outputDeviceChanges, before)
+    }
+
+    /// A device picked while sounds are off reaches the engine when they
+    /// come back, once.
+    func testADevicePickedWhileSoundsAreOffIsAppliedWhenTheyComeBack() throws {
+        let (state, device) = try stateWithPickedDevice()
+        state.outputDeviceUID = nil
+        state.enabled = false
+        let before = state.engine.outputDeviceChanges
+        state.outputDeviceUID = device.uid
+        XCTAssertEqual(state.engine.outputDeviceChanges, before, "nothing is pointed while sounds are off")
+        state.enabled = true
+        XCTAssertEqual(state.engine.outputDeviceChanges - before, 1)
+        state.enabled = false
+        state.enabled = true
+        XCTAssertEqual(state.engine.outputDeviceChanges - before, 1, "and not again the next time")
+    }
+
+    /// A launch with a saved device points the engine at it once.
+    func testALaunchWithASavedDevicePointsTheEngineOnce() throws {
+        let (first, device) = try stateWithPickedDevice()
+        first.enabled = false
+
+        defaults.set(true, forKey: "enabled")
+        let state = AppState(defaults: defaults) { _, _ in true }
+        state.tracksHead = false
+        try XCTSkipIf(state.isAutomaticallyMuted, "muted here, so nothing is applied")
+        XCTAssertEqual(state.outputDeviceUID, device.uid)
+        // The engine starts with the app (startUp), which a test leaves out:
+        // off and on again starts it here.
+        for _ in 0..<2 {
+            state.enabled = false
+            state.enabled = true
+            XCTAssertEqual(state.engine.outputDeviceChanges, 1)
+        }
+    }
+
     func testSpatialAudioOnlyOnHeadphones() {
         XCTAssertTrue(AppState.usesSpatial(setting: true, outputIsSpeaker: false))
         XCTAssertFalse(AppState.usesSpatial(setting: true, outputIsSpeaker: true), "speakers stay 2D")

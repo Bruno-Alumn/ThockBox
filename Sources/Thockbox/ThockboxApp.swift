@@ -96,7 +96,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // After any other update, What's New lists what changed.
         let defaults = UserDefaults.standard
         let isNew = WelcomeWindow.isNeeded()
-        let notes = WhatsNew.afterLaunch(usedBefore: !isNew)
+        // A version that installed itself opens no window: its notes wait
+        // in the menu.
+        let notes = WhatsNew.afterLaunch(
+            usedBefore: !isNew, unattended: CommandLine.arguments.contains(Relaunch.unattendedUpdateArgument))
+        Updater.shared.refreshUnseenNotes()
+        if let waiting = Updater.shared.unseenNotes {
+            klog.notice("what's new in \(waiting.version, privacy: .public) waits in the menu: \(waiting.items.count, privacy: .public) notes")
+        }
         if isNew {
             WelcomeWindow.shared.show(askingForAccess: true)
         } else if defaults.bool(forKey: MainWindow.needsAccessAgainKey) {

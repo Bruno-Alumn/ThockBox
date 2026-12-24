@@ -76,7 +76,9 @@ or endorsed by Klack or its developer.
 3. Launch it and grant the [Accessibility permission](#permissions) it asks for.
 
 ThockBox runs on macOS 13 or later, on Apple Silicon and Intel Macs, and
-updates itself from new releases.
+updates itself from new releases: with a click when the menu says one is
+out, or by itself while nobody is using the Mac, if you turn on **Install
+updates automatically** in Settings › General.
 
 Releases are signed with a Developer ID and notarized by Apple, and your
 permissions carry over from one version to the next.
@@ -254,7 +256,8 @@ read in a few minutes.
 
 It makes two kinds of network request. One is to GitHub: a daily update
 check, which sends nothing but the app version (turn it off in Settings ›
-General), and the download of an update when you choose to install it. The
+General), and the download of an update when you choose to install it, or
+when it installs itself because you turned that on. The
 other happens only if you mute by place: adding a place asks Apple for its
 address, to name it. Your location goes nowhere else.
 

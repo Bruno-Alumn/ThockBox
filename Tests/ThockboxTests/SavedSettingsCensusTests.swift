@@ -38,12 +38,15 @@ final class SavedSettingsCensusTests: XCTestCase {
         "statsHistory": "keystroke counts",
         "statsHistoryLeaving": "keystroke counts",
         "lastLaunchedVersion": "which version ran last, for What's New",
+        "whatsNewUnseenSince": "notes of an update on this Mac that nobody has opened",
+        "whatsNewUnseenDate": "notes of an update on this Mac that nobody has opened",
         "hasFinishedWelcome": "the welcome window was shown on this Mac",
         "hasShownSettingsWindow": "the welcome window was shown on this Mac",
         "settingsLastTab": "where the Settings window was left",
         "showSettingsAfterUpdate": "an update in progress",
         "lastUpdateCheck": "when this Mac last looked for an update",
         "updateFeedURL": "a testing override, never taken from a file",
+        "updateQuietSeconds": "a testing override, never taken from a file",
     ]
 
     /// Every key the source saves or reads in the defaults: the text after
@@ -95,6 +98,8 @@ final class SavedSettingsCensusTests: XCTestCase {
             "lastLaunchedVersion": "1.0", "hasFinishedWelcome": true, "hasShownSettingsWindow": true,
             "settingsLastTab": "muting", "showSettingsAfterUpdate": true,
             "lastUpdateCheck": Date(timeIntervalSince1970: 1_900_000_000), "updateFeedURL": "http://example.com",
+            "updateQuietSeconds": 0.0, "whatsNewUnseenSince": "1.0",
+            "whatsNewUnseenDate": Date(timeIntervalSince1970: 1_900_000_000),
         ]
         XCTAssertEqual(Set(values.keys), Set(staysOnThisMac.keys), "a value for each")
         values.forEach { defaults.set($0.value, forKey: $0.key) }
@@ -163,5 +168,6 @@ final class SavedSettingsCensusTests: XCTestCase {
         XCTAssertEqual(state.ignoredCalendarIDs, [])
         XCTAssertNil(state.automaticMute)
         XCTAssertTrue(Updater(defaults: defaults).checksAutomatically, "updates are looked for")
+        XCTAssertFalse(Updater(defaults: defaults).installsAutomatically, "and wait to be installed by hand")
     }
 }

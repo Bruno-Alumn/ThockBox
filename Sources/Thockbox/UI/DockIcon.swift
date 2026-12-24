@@ -77,14 +77,15 @@ enum DockIcon {
     }
 
     /// The icon in grays, a little lighter so it reads as "resting".
-    static func desaturated(_ image: NSImage, pixels: Int = 1024) -> NSImage? {
+    ///
+    /// 512 pixels a side is the largest the Dock draws it, magnified. The
+    /// result is a plain bitmap: handed the filter's own image, AppKit ran
+    /// the filter again for every drawing, and that and a picture four
+    /// times the size kept 9 MB that 1 MB of pixels does without.
+    static func desaturated(_ image: NSImage, pixels: Int = 512) -> NSImage? {
         // Drawn at one size first. The icon macOS hands out holds every
         // size from 16 points up, and the filter would take the first.
-        guard let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
-            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-            bytesPerRow: 0, bitsPerPixel: 0),
-            let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+        guard let bitmap = Self.bitmap(pixels), let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
@@ -95,10 +96,17 @@ enum DockIcon {
         filter.setValue(input, forKey: kCIInputImageKey)
         filter.setValue(0, forKey: kCIInputSaturationKey)
         filter.setValue(0.05, forKey: kCIInputBrightnessKey)
-        guard let output = filter.outputImage else { return nil }
-        let rep = NSCIImageRep(ciImage: output)
+        guard let output = filter.outputImage,
+              let gray = CIContext(options: [.cacheIntermediates: false])
+                  .createCGImage(output, from: CGRect(x: 0, y: 0, width: pixels, height: pixels)) else { return nil }
         let result = NSImage(size: image.size)
-        result.addRepresentation(rep)
+        result.addRepresentation(NSBitmapImageRep(cgImage: gray))
         return result
+    }
+
+    private static func bitmap(_ pixels: Int) -> NSBitmapImageRep? {
+        NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
+                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                         bytesPerRow: 0, bitsPerPixel: 0)
     }
 }
