@@ -1,3 +1,4 @@
+import AudioToolbox
 import CoreAudio
 import Foundation
 
@@ -110,6 +111,81 @@ enum AudioDevices {
         guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr,
               let value else { return nil }
         return value.takeRetainedValue() as String
+    }
+
+    // MARK: - A device that has stopped answering
+
+    /// Whether `device` answers when an output unit is pointed at it.
+    ///
+    /// A driver that has stopped answering never returns from that call
+    /// (seen with a virtual device), and the engine makes it on the main
+    /// thread: ThockBox hung when the device was picked, and then at every
+    /// launch, since the pick was saved. So a throwaway unit goes first,
+    /// on a thread that can be left waiting.
+    ///
+    /// False when the device hasn't answered within `timeout`. `onLate`
+    /// then runs on the main queue if it answers after all. A device that
+    /// answers takes a millisecond or two.
+    static func responds(_ device: AudioDeviceID, within timeout: TimeInterval = 2,
+                         pointing: @escaping (AudioDeviceID) -> Void = pointThrowawayUnit,
+                         onLate: @escaping () -> Void) -> Bool {
+        let check = DeviceCheck()
+        let thread = Thread {
+            pointing(device)
+            if check.finish() { DispatchQueue.main.async(execute: onLate) }
+        }
+        thread.name = "ThockBox output device check"
+        thread.start()
+        return check.wait(timeout)
+    }
+
+    /// The calls the engine makes on its output unit to use a device, on a
+    /// unit of its own that is thrown away afterwards.
+    static func pointThrowawayUnit(at device: AudioDeviceID) {
+        var description = AudioComponentDescription(
+            componentType: kAudioUnitType_Output,
+            componentSubType: kAudioUnitSubType_HALOutput,
+            componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0, componentFlagsMask: 0)
+        guard let component = AudioComponentFindNext(nil, &description) else { return }
+        var made: AudioUnit?
+        guard AudioComponentInstanceNew(component, &made) == noErr, let unit = made else { return }
+        defer { AudioComponentInstanceDispose(unit) }
+        var id = device
+        AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                             &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+        // The engine reads the I/O size next, and has hung there too.
+        var frames: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        AudioUnitGetProperty(unit, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0,
+                             &frames, &size)
+    }
+
+    /// Settles who was first: the check finishing, or its caller giving up.
+    private final class DeviceCheck {
+        private let lock = NSLock()
+        private let done = DispatchSemaphore(value: 0)
+        private var finished = false
+        private var givenUp = false
+
+        /// For the checking thread. True when the caller had stopped waiting.
+        func finish() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            finished = true
+            done.signal()
+            return givenUp
+        }
+
+        /// For the caller. True when the check finished in time.
+        func wait(_ timeout: TimeInterval) -> Bool {
+            if done.wait(timeout: .now() + timeout) == .success { return true }
+            lock.lock()
+            defer { lock.unlock() }
+            if finished { return true }
+            givenUp = true
+            return false
+        }
     }
 }
 

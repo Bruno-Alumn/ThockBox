@@ -614,6 +614,43 @@ final class ReleaseScriptsTests: XCTestCase {
         XCTAssertEqual(signed.signings.count, 1, "not signed again with another requirement")
     }
 
+    // MARK: - check_archs.sh
+
+    /// One download has to open on Apple Silicon and on Intel. Built for
+    /// one of them only, it is refused on the other kind of Mac, and the
+    /// Mac that built it shows nothing wrong.
+    func testABuildForOneProcessorIsNotTakenForBoth() throws {
+        try Self.standIn("lipo", "echo 'x86_64 arm64'", root: work)
+        var checked = try sh("\"$SCRIPTS/check_archs.sh\" app arm64 x86_64")
+        XCTAssertEqual(checked.status, 0, checked.output)
+        XCTAssertTrue(checked.output.contains("built for x86_64 arm64"), checked.output)
+
+        try Self.standIn("lipo", "echo arm64", root: work)
+        checked = try sh("\"$SCRIPTS/check_archs.sh\" app arm64 x86_64")
+        XCTAssertEqual(checked.status, 1, checked.output)
+        XCTAssertTrue(checked.output.contains("app is built for arm64, not for arm64 x86_64"), checked.output)
+
+        // The other way round too: a build for one that an earlier build
+        // for both was left in place of.
+        try Self.standIn("lipo", "echo 'x86_64 arm64'", root: work)
+        checked = try sh("\"$SCRIPTS/check_archs.sh\" app arm64")
+        XCTAssertEqual(checked.status, 1, checked.output)
+
+        try Self.standIn("lipo", "exit 1", root: work)
+        checked = try sh("\"$SCRIPTS/check_archs.sh\" app arm64 x86_64")
+        XCTAssertEqual(checked.status, 1, checked.output)
+        XCTAssertTrue(checked.output.contains("isn't a program lipo can read"), checked.output)
+    }
+
+    /// `make bundle` checks what it built, and a release is built for both
+    /// whatever ARCHS says.
+    func testAReleaseIsBuiltForBothProcessors() throws {
+        let makefile = try read(Self.repository.appendingPathComponent("Makefile"))
+        XCTAssertTrue(makefile.contains("\nUNIVERSAL := arm64 x86_64\n"))
+        XCTAssertTrue(makefile.contains("\n\tscripts/check_archs.sh $(BUNDLE)/Contents/MacOS/$(APP) $(ARCHS)\n"))
+        XCTAssertTrue(makefile.contains("$(MAKE) cask ARCHS=\"$(UNIVERSAL)\"\n"))
+    }
+
     // MARK: - The workflow
 
     /// A hung test held a runner for GitHub's six hours unless someone
@@ -632,7 +669,7 @@ final class ReleaseScriptsTests: XCTestCase {
                 blocks[blocks.count - 1].body += line + "\n"
             }
         }
-        XCTAssertEqual(blocks.map(\.name), ["unit:", "app:", "credits:", "test:"])
+        XCTAssertEqual(blocks.map(\.name), ["unit:", "unit-intel:", "app:", "credits:", "test:"])
         for job in blocks {
             XCTAssertTrue(("\n" + job.body).contains("\n    timeout-minutes: "), "\(job.name) has no time limit")
         }

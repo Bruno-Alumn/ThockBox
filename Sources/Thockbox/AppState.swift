@@ -750,6 +750,9 @@ final class AppState: ObservableObject {
     @Published var outputDeviceUID: String? {
         didSet {
             defaults.set(outputDeviceUID, forKey: "outputDeviceUID")
+            if unresponsiveOutputUID != nil, unresponsiveOutputUID != outputDeviceUID {
+                unresponsiveOutputUID = nil
+            }
             // Kept so Settings can still name the device while it's unplugged.
             if let uid = outputDeviceUID,
                let device = AudioDevices.outputDevices().first(where: { $0.uid == uid }) {
@@ -859,8 +862,12 @@ final class AppState: ObservableObject {
     }
 
     /// The app uses `shared` (standard defaults); tests pass their own store.
-    init(defaults: UserDefaults = .standard) {
+    /// `outputResponds` is for tests of a launch with a saved device that
+    /// doesn't answer: the device is asked before init returns.
+    init(defaults: UserDefaults = .standard,
+         outputResponds: ((AudioDeviceID, @escaping () -> Void) -> Bool)? = nil) {
         self.defaults = defaults
+        if let outputResponds { self.outputResponds = outputResponds }
         defaults.register(defaults: [
             "enabled": true, "volume": 0.55, "pack": "cream",
             "toneX": 0.0, "toneY": 0.0, "pitchVariation": 60.0,
@@ -1821,7 +1828,9 @@ final class AppState: ObservableObject {
     /// connected, otherwise the system default.
     private func outputRouteChanged() {
         let devices = AudioDevices.outputDevices()
-        let picked = devices.first { $0.uid == outputDeviceUID }
+        // One that isn't answering counts as unplugged: sound goes to the
+        // default, and so do its volume and the speakers check.
+        let picked = devices.first { $0.uid == outputDeviceUID && $0.uid != unresponsiveOutputUID }
         // A picked device that was unplugged and comes back gets the sound
         // again; one that just left hands it to the default right away.
         if Self.needsReapply(target: picked?.id ?? AudioDevices.defaultOutputDevice(),
@@ -1912,11 +1921,40 @@ final class AppState: ObservableObject {
             return
         }
         outputChangedWhileDisabled = false
-        let picked = AudioDevices.id(forUID: outputDeviceUID, in: AudioDevices.outputDevices())
+        var picked = AudioDevices.id(forUID: outputDeviceUID, in: AudioDevices.outputDevices())
+        if let id = picked, let uid = outputDeviceUID, !answers(id, uid: uid) { picked = nil }
         // setOutputDevice(nil) pins the engine to the default as it is now,
         // so remember that device, not "default".
         appliedOutputDevice = picked ?? AudioDevices.defaultOutputDevice()
         engine.setOutputDevice(picked)
+    }
+
+    /// The picked device, while its driver isn't answering: sound goes to
+    /// the default until it does. Settings says so under Play through.
+    @Published private(set) var unresponsiveOutputUID: String?
+
+    /// Asks a device whether it answers (`AudioDevices.responds`); the
+    /// closure it is given runs if the answer comes late. Tests replace it.
+    var outputResponds: (AudioDeviceID, @escaping () -> Void) -> Bool = { device, onLate in
+        AudioDevices.responds(device, onLate: onLate)
+    }
+
+    /// Whether the picked device can be given to the engine. One that
+    /// didn't answer isn't asked again: the check is still waiting on it,
+    /// and says when it comes back.
+    private func answers(_ device: AudioDeviceID, uid: String) -> Bool {
+        guard uid != unresponsiveOutputUID else { return false }
+        let answered = outputResponds(device) { [weak self] in
+            guard let self, self.unresponsiveOutputUID == uid else { return }
+            klog.notice("the output device answers again")
+            self.unresponsiveOutputUID = nil
+            self.outputRouteChanged()
+        }
+        if !answered {
+            klog.error("the picked output device isn't answering; playing through the default")
+            unresponsiveOutputUID = uid
+        }
+        return answered
     }
 
     /// The device the engine was last pointed at.

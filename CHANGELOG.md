@@ -3,6 +3,25 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.2.0
+
+- ThockBox now runs on Intel Macs as well as Apple Silicon. Downloads up
+  to 2.1.0 held only the Apple Silicon build, which an Intel Mac refuses
+  to open.
+
+- On macOS 26 and later, ThockBox's icon in the Dock and in its own
+  windows is the Liquid Glass one. Every launch replaced it with the flat
+  icon made for older versions of macOS. The Graphite icon is made from
+  the Liquid Glass one, too.
+
+- ThockBox uses about 8 MB less memory.
+
+- Picking an output device whose driver has stopped responding no longer
+  freezes ThockBox. It hung as soon as the device was picked and then at
+  every launch, since the pick was saved; seen with a virtual audio
+  device. ThockBox now plays through the system output until the device
+  responds, and says so under Play through in Settings › Sound.
+
 ## 2.1.0
 
 **Starting up and windows**

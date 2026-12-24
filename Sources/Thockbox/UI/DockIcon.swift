@@ -34,10 +34,11 @@ enum DockIconStyle: String, CaseIterable, Identifiable {
 
 @MainActor
 enum DockIcon {
-    private static let color: NSImage? = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
-        .flatMap(NSImage.init(contentsOf:))
-    private static let graphite: NSImage? = color.flatMap(desaturated)
-    private static var shownGraphite: Bool?
+    /// The app's own icon as macOS draws it: Liquid Glass on macOS 26 and
+    /// later, AppIcon.icns before.
+    private static var own: NSImage { NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath) }
+    private static let graphite: NSImage? = desaturated(own)
+    private static var shownGraphite = false
     private static var observer: AnyCancellable?
 
     /// Keeps the icon in step with the style and, for followsSounds, with
@@ -58,15 +59,38 @@ enum DockIcon {
     }
 
     private static func apply(_ state: AppState) {
-        let graphiteNow = wantsGraphite(state)
-        guard graphiteNow != shownGraphite, let color else { return }
+        guard let graphiteNow = change(wanted: wantsGraphite(state), shown: shownGraphite) else { return }
         shownGraphite = graphiteNow
-        NSApp.applicationIconImage = graphiteNow ? (graphite ?? color) : color
+        NSApp.applicationIconImage = graphiteNow ? graphite : nil
+    }
+
+    /// What the icon has to be set to: graphite (true), back to the app's
+    /// own (false), or nothing (nil).
+    ///
+    /// The color icon is never set: it is the app's own, and taking the
+    /// graphite one away gives it back. Setting it, as every launch used
+    /// to, put the flat picture made for macOS 13 to 15 in the Dock and in
+    /// ThockBox's windows in place of the Liquid Glass icon macOS 26
+    /// draws, and kept 8 MB in memory for it.
+    static func change(wanted: Bool, shown: Bool) -> Bool? {
+        wanted == shown ? nil : wanted
     }
 
     /// The icon in grays, a little lighter so it reads as "resting".
-    static func desaturated(_ image: NSImage) -> NSImage? {
-        guard let tiff = image.tiffRepresentation, let input = CIImage(data: tiff),
+    static func desaturated(_ image: NSImage, pixels: Int = 1024) -> NSImage? {
+        // Drawn at one size first. The icon macOS hands out holds every
+        // size from 16 points up, and the filter would take the first.
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0),
+            let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
+        context.flushGraphics()
+        NSGraphicsContext.restoreGraphicsState()
+        guard let input = CIImage(bitmapImageRep: bitmap),
               let filter = CIFilter(name: "CIColorControls") else { return nil }
         filter.setValue(input, forKey: kCIInputImageKey)
         filter.setValue(0, forKey: kCIInputSaturationKey)

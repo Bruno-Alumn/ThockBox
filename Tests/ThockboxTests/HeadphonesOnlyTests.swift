@@ -75,8 +75,13 @@ final class HeadphonesOnlyTests: XCTestCase {
 
     /// Picking a device restarts the engine once, not twice.
     func testPickingADeviceRestartsTheEngineOnce() throws {
-        guard let device = AudioDevices.outputDevices().first else { throw XCTSkip("no output device") }
+        // The one sound goes to already: the first listed can be a virtual
+        // device whose driver has stopped answering.
+        guard let device = AudioDevices.outputDevices().first(where: { $0.id == AudioDevices.defaultOutputDevice() }) else {
+            throw XCTSkip("no output device")
+        }
         let state = AppState(defaults: defaults)
+        state.outputResponds = { _, _ in true }
         state.enabled = true
         try XCTSkipIf(state.isAutomaticallyMuted, "muted here, so nothing is applied")
         var before = state.engine.outputDeviceChanges

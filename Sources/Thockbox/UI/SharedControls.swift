@@ -118,7 +118,9 @@ struct OutputDevicePicker: View {
             }
         } label: {
             Text("Play through")
-            if latencyMs >= 40 {
+            if let uid = state.outputDeviceUID, uid == state.unresponsiveOutputUID {
+                Text("\(state.outputDeviceName ?? "This device") isn't responding. ThockBox plays through the system output until it does.")
+            } else if latencyMs >= 40 {
                 Text("Delays sound by about \(latencyMs) ms, typical for Bluetooth.")
             }
         }

@@ -24,6 +24,37 @@ final class DockIconTests: XCTestCase {
         XCTAssertEqual(c.greenComponent, c.blueComponent, accuracy: 0.02)
     }
 
+    /// The color icon is the app's own, which macOS draws (Liquid Glass on
+    /// macOS 26): nothing is set for it at launch, and leaving graphite
+    /// gives it back instead of a picture of it.
+    @MainActor
+    func testTheAppsOwnIconIsNeverReplacedByACopy() {
+        XCTAssertNil(DockIcon.change(wanted: false, shown: false), "color at launch: nothing to set")
+        XCTAssertEqual(DockIcon.change(wanted: true, shown: false), true, "graphite is set")
+        XCTAssertNil(DockIcon.change(wanted: true, shown: true))
+        XCTAssertEqual(DockIcon.change(wanted: false, shown: true), false, "back to the app's own")
+    }
+
+    /// The icon macOS hands out holds every size from 16 points up. The
+    /// graphite one is made from it at full size, not from the smallest.
+    @MainActor
+    func testGraphiteIsMadeAtFullSize() throws {
+        let icon = NSWorkspace.shared.icon(forFile: "/System/Applications/Calculator.app")
+        let gray = try XCTUnwrap(DockIcon.desaturated(icon))
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(gray.tiffRepresentation)))
+        XCTAssertEqual(rep.pixelsWide, 1024)
+        XCTAssertEqual(rep.pixelsHigh, 1024)
+        // Something is drawn, and it is gray.
+        var opaque = 0
+        for (x, y) in [(512, 512), (300, 300), (700, 400), (400, 700), (600, 600)] {
+            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.9 else { continue }
+            opaque += 1
+            XCTAssertEqual(c.redComponent, c.greenComponent, accuracy: 0.02)
+            XCTAssertEqual(c.greenComponent, c.blueComponent, accuracy: 0.02)
+        }
+        XCTAssertGreaterThan(opaque, 2, "the icon fills the picture")
+    }
+
     func testTheChoiceSurvivesARelaunch() {
         let suite = TestStore.name()
         let defaults = UserDefaults(suiteName: suite)!

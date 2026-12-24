@@ -25,6 +25,18 @@ jobs:
       - name: Unit tests
         run: swift test -Xswiftc -warnings-as-errors
 
+  # The same tests on an Intel Mac: the app is built for both processors,
+  # and this is the only place its Intel part runs on Intel hardware.
+  unit-intel:
+    name: Unit tests (Intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Unit tests
+        run: swift test -Xswiftc -warnings-as-errors
+
   app:
     name: App bundle and launch check
     # macOS 26 and Xcode 26: the first actool that compiles the Liquid Glass
@@ -52,6 +64,14 @@ jobs:
           MAX_CPU: 10
           MEASURE_SECONDS: 30
 
+      # The same for the app's Intel part, under Rosetta.
+      - name: Launch check (Intel)
+        run: scripts/launch_check.sh dist/ThockBox.app
+        env:
+          ARCH: x86_64
+          MAX_CPU: 10
+          MEASURE_SECONDS: 30
+
   # Commits and the pull request description credit people only: no AI tool
   # as an author or co-author (merges use the PR title and description).
   credits:
@@ -76,15 +96,16 @@ jobs:
   # above fails (GitHub counts a skipped required check as passed), and
   # passes only if all of them did.
   test:
-    needs: [unit, app, credits]
+    needs: [unit, unit-intel, app, credits]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Both jobs passed
+      - name: Every job passed
         run: |
-          echo "unit: ${{ needs.unit.result }}, app: ${{ needs.app.result }}, credits: ${{ needs.credits.result }}"
+          echo "unit: ${{ needs.unit.result }}, unit-intel: ${{ needs.unit-intel.result }}, app: ${{ needs.app.result }}, credits: ${{ needs.credits.result }}"
           test "${{ needs.unit.result }}" = success
+          test "${{ needs.unit-intel.result }}" = success
           test "${{ needs.app.result }}" = success
           # Skipped on pushes to main, where there's no pull request.
           test "${{ needs.credits.result }}" = success -o "${{ needs.credits.result }}" = skipped
