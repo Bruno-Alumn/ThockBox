@@ -184,6 +184,61 @@ final class SoundEngineTests: XCTestCase {
     }
 }
 
+/// The engine stopped though it should be running: a restart that failed
+/// for good, or something outside that stopped it.
+final class EngineRevivalTests: XCTestCase {
+    private func runningEngine() throws -> SoundEngine {
+        let pack = try XCTUnwrap(SoundPack.discover(in: AppState.soundsDirectory()).first)
+        let engine = SoundEngine()
+        engine.load(pack: pack)
+        engine.volume = 0
+        do { try engine.start() } catch { throw XCTSkip("no audio output device: \(error)") }
+        return engine
+    }
+
+    /// Nothing started it again, and every key was silent until sounds
+    /// were turned off and on.
+    func testAKeyStartsAStoppedEngineAgain() throws {
+        let engine = try runningEngine()
+        defer { engine.stop() }
+        XCTAssertTrue(engine.playKey(keyClass: .row2, up: false, x: 0.5))
+        XCTAssertEqual(engine.revivals, 0)
+
+        engine.stopUnderneath()
+        XCTAssertTrue(engine.playKey(keyClass: .row2, up: false, x: 0.5), "the key that found it stopped plays")
+        XCTAssertEqual(engine.revivals, 1)
+        XCTAssertTrue(engine.playKey(keyClass: .row2, up: true, x: 0.5))
+        XCTAssertEqual(engine.revivals, 1, "running again: nothing more to do")
+    }
+
+    /// A restart takes the main thread for a moment, so keys don't ask for
+    /// one after another while it keeps stopping.
+    func testKeysDontRestartItMoreOftenThanEveryFewSeconds() throws {
+        let engine = try runningEngine()
+        defer { engine.stop() }
+        var now: TimeInterval = 1_000
+        engine.uptime = { now }
+
+        engine.stopUnderneath()
+        XCTAssertTrue(engine.playKey(keyClass: .row2, up: false, x: 0.5))
+        engine.stopUnderneath()
+        now += SoundEngine.revivalInterval - 1
+        XCTAssertFalse(engine.playKey(keyClass: .row2, up: false, x: 0.5), "too soon after the last try")
+        XCTAssertEqual(engine.revivals, 1)
+        now += 1
+        XCTAssertTrue(engine.playKey(keyClass: .row2, up: false, x: 0.5))
+        XCTAssertEqual(engine.revivals, 2)
+    }
+
+    /// Stopped on purpose (sounds off, a mute) stays stopped.
+    func testAKeyDoesntStartAnEngineThatWasStopped() throws {
+        let engine = try runningEngine()
+        engine.stop()
+        XCTAssertFalse(engine.playKey(keyClass: .row2, up: false, x: 0.5))
+        XCTAssertEqual(engine.revivals, 0)
+    }
+}
+
 final class AudioDevicesTests: XCTestCase {
     func testOutputDevicesHaveNamesAndIDs() throws {
         let devices = AudioDevices.outputDevices()

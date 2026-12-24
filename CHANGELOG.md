@@ -5,6 +5,10 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- When ThockBox's sound couldn't be started again, say with Bluetooth
+  headphones that weren't ready as the Mac woke, it stayed silent until
+  sounds were turned off and on. The next key press now starts it again.
+
 - With an output device picked under Play through, sounds come back
   twice as fast after a mute ends or sounds are turned on. ThockBox
   restarted its audio engine twice each time.
