@@ -3,7 +3,7 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
-## Unreleased
+## 2.2.0
 
 - ThockBox now runs on Intel Macs as well as Apple Silicon. Downloads up
   to 2.1.0 held only the Apple Silicon build, which an Intel Mac refuses
