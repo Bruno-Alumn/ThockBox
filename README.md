@@ -75,7 +75,8 @@ or endorsed by Klack or its developer.
 2. Open it and drag **ThockBox** into **Applications**.
 3. Launch it and grant the [Accessibility permission](#permissions) it asks for.
 
-ThockBox runs on macOS 13 or later and updates itself from new releases.
+ThockBox runs on macOS 13 or later, on Apple Silicon and Intel Macs, and
+updates itself from new releases.
 
 Releases are signed with a Developer ID and notarized by Apple, and your
 permissions carry over from one version to the next.
@@ -306,8 +307,12 @@ once and build with `make bundle SIGNING=thockbox`.
 Only one copy of ThockBox runs at a time. Quit the installed one before
 `make run`, or the build just brings up the installed copy's Settings.
 
+With Xcode the app is built for Apple Silicon and Intel, as releases are.
+`make run ARCHS=arm64` (or `x86_64`) builds for one of them in half the
+time.
+
 ```sh
-make test     # unit tests, a smoke test that plays every pack, and a launch check
+make test     # unit tests, a smoke test that plays every pack, and launch checks
 make bench    # CPU per key press and idle CPU; fails on a regression
 make sounds   # rebuild the bundled sound sets (requires uv)
 make icon     # rebuild the app icon from art/logo-source.png
@@ -382,7 +387,7 @@ Measured on Apple Silicon. `make bench` checks the CPU figures:
 | CPU while typing | about 0.6% between keys, plus about 1 ms of CPU for each key |
 | CPU after 30 s idle | 0% (the next key adds about 8 ms); Bluetooth outputs don't pause |
 | Memory | about 26 MB |
-| App size | about 5.4 MB |
+| App size | about 7 MB |
 
 </details>
 

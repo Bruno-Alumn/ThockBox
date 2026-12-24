@@ -1,7 +1,13 @@
 APP := Thockbox
 NAME := ThockBox
-BUILD := .build/release
 BUNDLE := dist/$(NAME).app
+# The processors the app is built for. Both, so one download runs on Apple
+# Silicon and on Intel Macs; `make run ARCHS=arm64` builds for one, in half
+# the time. SwiftPM builds for two at once only with Xcode, so with just
+# the command line tools it's this Mac's own. A release is always both.
+UNIVERSAL := arm64 x86_64
+ARCHS ?= $(if $(shell xcodebuild -version 2>/dev/null),$(UNIVERSAL),$(shell uname -m))
+SWIFT_BUILD := swift build -c release $(foreach arch,$(ARCHS),--arch $(arch))
 VERSION := $(shell /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)
 ZIP := dist/$(NAME)-$(VERSION).zip
 DMG := dist/$(NAME)-$(VERSION).dmg
@@ -30,12 +36,15 @@ endif
 all: bundle
 
 build:
-	swift build -c release
+	$(SWIFT_BUILD)
 
 bundle: build
 	rm -rf $(BUNDLE)
 	mkdir -p $(BUNDLE)/Contents/MacOS $(BUNDLE)/Contents/Resources
-	cp $(BUILD)/$(APP) $(BUNDLE)/Contents/MacOS/
+	cp "$$($(SWIFT_BUILD) --show-bin-path)/$(APP)" $(BUNDLE)/Contents/MacOS/
+	# Builds for one processor and for two can land in the same folder: make
+	# sure this is the one asked for, not what an earlier build left there.
+	scripts/check_archs.sh $(BUNDLE)/Contents/MacOS/$(APP) $(ARCHS)
 	# Local symbols are only for debugging; dropping them halves the binary.
 	strip -x $(BUNDLE)/Contents/MacOS/$(APP)
 	cp Resources/Info.plist $(BUNDLE)/Contents/
@@ -67,11 +76,13 @@ icon:
 	swift scripts/make_icon.swift art/logo-source.png Resources/AppIcon.icns docs/logo.png
 
 # Unit tests, a headless audio smoke test that decodes and plays every pack,
-# then a check that the launched app settles down (scripts/launch_check.sh).
+# then a check that the launched app settles down (scripts/launch_check.sh),
+# once more for its Intel part where this Mac can run it.
 test: bundle
 	swift test
 	$(BUNDLE)/Contents/MacOS/$(APP) --test-audio
 	scripts/launch_check.sh $(BUNDLE)
+	ARCH=x86_64 scripts/launch_check.sh $(BUNDLE)
 
 # Performance checks: CPU per key press and idle CPU (see scripts/bench).
 bench:
@@ -112,7 +123,7 @@ bump:
 # and left to itself GitHub tags whatever main has become by then.
 release:
 	scripts/release_check.sh $(VERSION) "$(CODESIGN_ID)" "$(DEVELOPER_ID)"
-	REQUIRE_GLASS_ICON=1 $(MAKE) cask
+	REQUIRE_GLASS_ICON=1 $(MAKE) cask ARCHS="$(UNIVERSAL)"
 	scripts/release_notes.sh $(VERSION) > dist/notes.md
 	gh release create v$(VERSION) $(DMG) --title "ThockBox $(VERSION)" --notes-file dist/notes.md --target "$$(git rev-parse HEAD)"
 	@echo "Now copy packaging/thockbox.rb to Casks/thockbox.rb in Bruno-Alumn/homebrew-thockbox."

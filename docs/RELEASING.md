@@ -36,7 +36,10 @@
    its keychain profile.
 
    The build then stops if the Liquid Glass icon can't be compiled (it needs
-   Xcode 26 or later), where `make bundle` alone would leave it out.
+   Xcode 26 or later), where `make bundle` alone would leave it out. It is
+   always for both processors, Apple Silicon and Intel, whatever `ARCHS`
+   is set to, and stops if the app it built isn't
+   (`scripts/check_archs.sh`).
 3. Land the cask's new version and checksum through a PR.
 4. Copy `packaging/thockbox.rb` to `Casks/thockbox.rb` in
    `Bruno-Alumn/homebrew-thockbox`, then commit and push.

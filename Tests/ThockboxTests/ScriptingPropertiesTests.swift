@@ -88,10 +88,10 @@ final class ScriptingPropertiesTests: XCTestCase {
             switch property.types {
             case ["boolean"]:
                 let number = try XCTUnwrap(value as? NSNumber, property.name)
-                XCTAssertEqual(CFGetTypeID(number), CFBooleanGetTypeID(), "\(property.name) is a boolean")
+                XCTAssertTrue(Self.isBoolean(number), "\(property.name) is a boolean")
             case ["integer"]:
                 let number = try XCTUnwrap(value as? NSNumber, property.name)
-                XCTAssertNotEqual(CFGetTypeID(number), CFBooleanGetTypeID(), "\(property.name) is a number")
+                XCTAssertFalse(Self.isBoolean(number), "\(property.name) is a number")
                 XCTAssertFalse(CFNumberIsFloatType(number), "\(property.name) is a whole number")
             case ["real"]:
                 let number = try XCTUnwrap(value as? NSNumber, property.name)
@@ -104,6 +104,19 @@ final class ScriptingPropertiesTests: XCTestCase {
                 XCTFail("\(property.name): no check for \(property.types.sorted())")
             }
         }
+    }
+
+    /// Whether key-value coding gave a Bool. On Apple Silicon that is a
+    /// boolean object. On Intel, Objective-C's BOOL is a signed char, so it
+    /// arrives as a char that is 0 or 1, and macOS makes the script's
+    /// boolean from it by the type the dictionary declares.
+    private static func isBoolean(_ number: NSNumber) -> Bool {
+        if CFGetTypeID(number) == CFBooleanGetTypeID() { return true }
+        #if arch(x86_64)
+        return String(cString: number.objCType) == "c" && [0, 1].contains(number.intValue)
+        #else
+        return false
+        #endif
     }
 
     /// A property scripts may set has a setter; one they may only read has

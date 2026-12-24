@@ -5,6 +5,10 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- ThockBox now runs on Intel Macs as well as Apple Silicon. Downloads up
+  to 2.1.0 held only the Apple Silicon build, which an Intel Mac refuses
+  to open.
+
 - Picking an output device whose driver has stopped responding no longer
   freezes ThockBox. It hung as soon as the device was picked and then at
   every launch, since the pick was saved; seen with a virtual audio

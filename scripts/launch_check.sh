@@ -7,14 +7,30 @@
 # Run via `make test`. It launches a copy with its own bundle ID, so the
 # real app's settings, stats and Accessibility grant are never touched, and
 # the copy doesn't check for updates or ask for Accessibility access.
+#
+# ARCH=x86_64 launches the app's Intel part on an Apple Silicon Mac, under
+# Rosetta: the only run that part gets before it reaches an Intel Mac. It
+# is skipped, saying so, where the app has no such part or Rosetta isn't
+# installed.
 set -eu
 
 BUNDLE=$1
+ARCH=${ARCH:-}
+if [ -n "$ARCH" ]; then
+    case " $(lipo -archs "$BUNDLE/Contents/MacOS/Thockbox") " in
+        *" $ARCH "*) ;;
+        *) echo "skipped: the app isn't built for $ARCH"; exit 0 ;;
+    esac
+    arch "-$ARCH" /usr/bin/true 2>/dev/null || { echo "skipped: this Mac can't run $ARCH programs"; exit 0; }
+fi
 ID=io.github.bruno-alumn.thockbox.healthcheck
 # Shared CI machines are noisier (0.1-5.3% seen, vs ~1% on a Mac at
 # rest), so CI measures longer with more headroom. Either still catches a
 # runaway loop by a wide margin (#23 ran at 96%).
 MAX_CPU=${MAX_CPU:-5}          # percent of one core, averaged over the window
+# Translated code costs more: the Intel part ran at 4.7% where the app's own
+# ran at 2.1%, on a busy Mac.
+[ -n "$ARCH" ] && MAX_CPU=$((MAX_CPU * 2))
 MEASURE_SECONDS=${MEASURE_SECONDS:-15}
 MAX_RSS_MB=250   # resident size, ~85-120 MB today; most of it is shared system frameworks
 
@@ -35,7 +51,8 @@ app="$work/$(basename "$BUNDLE")"
 codesign --force --sign - "$app" 2>/dev/null
 defaults write "$ID" checkForUpdates -bool false
 
-"$app/Contents/MacOS/Thockbox" --health-check >/dev/null 2>&1 &
+# arch replaces itself with the app, so the process measured is the app.
+${ARCH:+arch "-$ARCH"} "$app/Contents/MacOS/Thockbox" --health-check >/dev/null 2>&1 &
 pid=$!
 
 cpu_seconds() {
@@ -54,7 +71,7 @@ rss_end=$(ps -o rss= -p "$pid")
 cpu=$(echo "$start $end $MEASURE_SECONDS" | awk '{ printf "%.1f", ($2 - $1) / $3 * 100 }')
 rss=$((rss_end / 1024))
 growth=$(((rss_end - rss_start) / 1024))
-echo "launched app: ${cpu}% CPU, ${rss} MB memory (${growth} MB growth over ${MEASURE_SECONDS} s)"
+echo "launched app${ARCH:+ ($ARCH)}: ${cpu}% CPU, ${rss} MB memory (${growth} MB growth over ${MEASURE_SECONDS} s)"
 
 failed=0
 awk "BEGIN { exit !($cpu > $MAX_CPU) }" && { echo "FAIL: CPU above ${MAX_CPU}%"; failed=1; }
