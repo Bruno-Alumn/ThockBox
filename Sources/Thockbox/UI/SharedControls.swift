@@ -405,3 +405,31 @@ struct ShortcutRecorder: View {
         if releasing, state.recordingShortcut == title { state.recordingShortcut = nil }
     }
 }
+
+/// Rounds its content's size up to whole points, for a window that takes
+/// its size from what's in it (Welcome, What's New).
+///
+/// Lines of text and controls add up to fractions of a point, which
+/// SwiftUI rounds to the screen's pixels: half points on a Retina display,
+/// 542.5 say. A window is a whole number of points high, so it can be 542
+/// or 543 and never what it was asked to be. An app built with the current
+/// macOS SDK then goes from one to the other without end, and macOS stops
+/// it: ThockBox quit each time What's New opened. Up, not to the nearest:
+/// half a point less would cut into the last line.
+struct WholePoints: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews.first?.sizeThatFits(proposal) ?? .zero
+        return CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+extension View {
+    /// As large as it asks to be, rounded up to whole points (see WholePoints).
+    func inWholePoints() -> some View {
+        WholePoints { self }
+    }
+}
