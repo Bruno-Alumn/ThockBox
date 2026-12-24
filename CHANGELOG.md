@@ -3,6 +3,14 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## Unreleased
+
+- Picking an output device whose driver has stopped responding no longer
+  freezes ThockBox. It hung as soon as the device was picked and then at
+  every launch, since the pick was saved; seen with a virtual audio
+  device. ThockBox now plays through the system output until the device
+  responds, and says so under Play through in Settings › Sound.
+
 ## 2.1.0
 
 **Starting up and windows**
