@@ -1814,9 +1814,14 @@ final class AppState: ObservableObject {
         }
         do {
             try engine.start()
-            // Only pin an output device when one is explicitly saved; default
-            // routing follows the system output on its own.
-            if outputDeviceUID != nil || outputChangedWhileDisabled {
+            // Pointing the engine at a device restarts it, so only when it
+            // isn't there already: the device was picked, came back or
+            // became the default while sounds were off. A picked device
+            // used to be given again every time sounds came back, which
+            // started the engine twice (37 ms instead of 18 on the Mac's
+            // own speakers).
+            if outputChangedWhileDisabled
+                || (outputDeviceUID != nil && Self.needsReapply(target: outputTarget(), applied: appliedOutputDevice)) {
                 applyOutputDevice()
             }
         } catch {
@@ -1828,9 +1833,7 @@ final class AppState: ObservableObject {
     /// connected, otherwise the system default.
     private func outputRouteChanged() {
         let devices = AudioDevices.outputDevices()
-        // One that isn't answering counts as unplugged: sound goes to the
-        // default, and so do its volume and the speakers check.
-        let picked = devices.first { $0.uid == outputDeviceUID && $0.uid != unresponsiveOutputUID }
+        let picked = pickedDevice(in: devices)
         // A picked device that was unplugged and comes back gets the sound
         // again; one that just left hands it to the default right away.
         if Self.needsReapply(target: picked?.id ?? AudioDevices.defaultOutputDevice(),
@@ -1848,6 +1851,18 @@ final class AppState: ObservableObject {
             }
             setOutputIsSpeaker(AudioDevices.isSpeaker(current.id))
         }
+    }
+
+    /// The picked device, while it can be used. One that isn't answering
+    /// counts as unplugged: sound goes to the default, and so do its
+    /// volume and the speakers check.
+    private func pickedDevice(in devices: [AudioDevices.Device]) -> AudioDevices.Device? {
+        devices.first { $0.uid == outputDeviceUID && $0.uid != unresponsiveOutputUID }
+    }
+
+    /// Where sound should go now: the picked device, or the default.
+    private func outputTarget() -> AudioDeviceID {
+        pickedDevice(in: AudioDevices.outputDevices())?.id ?? AudioDevices.defaultOutputDevice()
     }
 
     /// The device `dataSourceListener` watches.

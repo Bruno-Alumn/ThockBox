@@ -3,6 +3,12 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## Unreleased
+
+- With an output device picked under Play through, sounds come back
+  twice as fast after a mute ends or sounds are turned on. ThockBox
+  restarted its audio engine twice each time.
+
 ## 2.2.0
 
 - ThockBox now runs on Intel Macs as well as Apple Silicon. Downloads up
