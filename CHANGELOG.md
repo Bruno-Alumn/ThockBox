@@ -9,6 +9,8 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   twice as fast after a mute ends or sounds are turned on. ThockBox
   restarted its audio engine twice each time.
 
+- With the Graphite app icon, ThockBox uses about 7 MB less memory.
+
 ## 2.2.0
 
 - ThockBox now runs on Intel Macs as well as Apple Silicon. Downloads up

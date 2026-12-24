@@ -42,11 +42,13 @@ final class DockIconTests: XCTestCase {
         let icon = NSWorkspace.shared.icon(forFile: "/System/Applications/Calculator.app")
         let gray = try XCTUnwrap(DockIcon.desaturated(icon))
         let rep = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(gray.tiffRepresentation)))
-        XCTAssertEqual(rep.pixelsWide, 1024)
-        XCTAssertEqual(rep.pixelsHigh, 1024)
+        XCTAssertEqual(rep.pixelsWide, 512)
+        XCTAssertEqual(rep.pixelsHigh, 512)
+        XCTAssertTrue(gray.representations.allSatisfy { $0 is NSBitmapImageRep },
+                      "pixels, not a filter that runs again for every drawing")
         // Something is drawn, and it is gray.
         var opaque = 0
-        for (x, y) in [(512, 512), (300, 300), (700, 400), (400, 700), (600, 600)] {
+        for (x, y) in [(256, 256), (150, 150), (350, 200), (200, 350), (300, 300)] {
             guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.9 else { continue }
             opaque += 1
             XCTAssertEqual(c.redComponent, c.greenComponent, accuracy: 0.02)
