@@ -62,6 +62,29 @@ cpu_seconds() {
 
 sleep 8   # launch and settle: first-launch settings window, pack decoding
 kill -0 "$pid" 2>/dev/null || { echo "FAIL: app exited during launch"; exit 1; }
+# The first Intel program a Mac runs has Rosetta translate it and every
+# system framework it loads, most of a minute on a CI runner: 8 seconds in,
+# the app was still starting (20.7% CPU, 49 MB of growth while measured).
+# So the Intel part is measured once it has been quiet for 5 seconds, or
+# after 2 minutes. A loop that runs away never goes quiet, and fails below.
+if [ -n "$ARCH" ]; then
+    waited=0
+    quiet=no
+    while [ "$waited" -lt 120 ]; do
+        cpu_before=$(cpu_seconds)
+        rss_before=$(ps -o rss= -p "$pid")
+        sleep 5
+        waited=$((waited + 5))
+        quiet=$(echo "$cpu_before $(cpu_seconds) $rss_before $(ps -o rss= -p "$pid") $MAX_CPU" |
+            awk '{ print (($2 - $1) / 5 * 100 <= $5 / 2 && $4 - $3 < 5120) ? "yes" : "no" }')
+        [ "$quiet" = yes ] && break
+    done
+    if [ "$quiet" = yes ]; then
+        echo "the $ARCH part was quiet $((waited + 8)) s after launch"
+    else
+        echo "the $ARCH part was still busy $((waited + 8)) s after launch"
+    fi
+fi
 start=$(cpu_seconds)
 rss_start=$(ps -o rss= -p "$pid")
 sleep "$MEASURE_SECONDS"
