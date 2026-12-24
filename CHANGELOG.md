@@ -3,7 +3,7 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
-## Unreleased
+## 2.3.1
 
 - Under **Other apps playing sound**, a web page's sound counts as the
   browser's. Playing now listed the hidden process that plays it,
