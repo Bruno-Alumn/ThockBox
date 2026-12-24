@@ -12,8 +12,30 @@ permissions:
 # The unit tests and the app check run side by side, so a run takes about as
 # long as the slower of the two instead of both added together.
 jobs:
+  # The pull request after a release changes two lines of the cask, which
+  # the Mac jobs have nothing to say about (see scripts/ci_changes.sh).
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.changed.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Does it need the Mac jobs?
+        id: changed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: scripts/ci_changes.sh "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+
   unit:
     name: Unit tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-15
     # A run takes two to three minutes. Without a limit, a test that hangs
     # holds the runner for six hours unless someone cancels it.
@@ -29,6 +51,8 @@ jobs:
   # and this is the only place its Intel part runs on Intel hardware.
   unit-intel:
     name: Unit tests (Intel)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
@@ -39,6 +63,8 @@ jobs:
 
   app:
     name: App bundle and launch check
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     # macOS 26 and Xcode 26: the first actool that compiles the Liquid Glass
     # icon (Resources/AppIcon.icon) crashes on older macOS. The launch check
     # then also runs on the newest macOS.
@@ -96,16 +122,21 @@ jobs:
   # above fails (GitHub counts a skipped required check as passed), and
   # passes only if all of them did.
   test:
-    needs: [unit, unit-intel, app, credits]
+    needs: [changes, unit, unit-intel, app, credits]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every job passed
         run: |
-          echo "unit: ${{ needs.unit.result }}, unit-intel: ${{ needs.unit-intel.result }}, app: ${{ needs.app.result }}, credits: ${{ needs.credits.result }}"
-          test "${{ needs.unit.result }}" = success
-          test "${{ needs.unit-intel.result }}" = success
-          test "${{ needs.app.result }}" = success
+          echo "changes: ${{ needs.changes.result }} (code: ${{ needs.changes.outputs.code }}), unit: ${{ needs.unit.result }}, unit-intel: ${{ needs.unit-intel.result }}, app: ${{ needs.app.result }}, credits: ${{ needs.credits.result }}"
+          test "${{ needs.changes.result }}" = success
+          # The Mac jobs are skipped only for a change that was found to
+          # need none of them; skipped for any other reason is a failure.
+          mac=success
+          if [ "${{ needs.changes.outputs.code }}" = false ]; then mac=skipped; fi
+          test "${{ needs.unit.result }}" = "$mac"
+          test "${{ needs.unit-intel.result }}" = "$mac"
+          test "${{ needs.app.result }}" = "$mac"
           # Skipped on pushes to main, where there's no pull request.
           test "${{ needs.credits.result }}" = success -o "${{ needs.credits.result }}" = skipped

@@ -40,7 +40,9 @@
    always for both processors, Apple Silicon and Intel, whatever `ARCHS`
    is set to, and stops if the app it built isn't
    (`scripts/check_archs.sh`).
-3. Land the cask's new version and checksum through a PR.
+3. Land the cask's new version and checksum through a PR. With only those
+   two lines changed its checks take a minute: the build, the tests and the
+   launch checks are skipped (`scripts/ci_changes.sh`).
 4. Copy `packaging/thockbox.rb` to `Casks/thockbox.rb` in
    `Bruno-Alumn/homebrew-thockbox`, then commit and push.
 5. Check it: the downloaded disk image's sha256 matches the cask, and
