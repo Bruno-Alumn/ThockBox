@@ -5,6 +5,13 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- Under **Other apps playing sound**, a web page's sound counts as the
+  browser's. Playing now listed the hidden process that plays it,
+  "com.apple.WebKit.GPU" for Safari and other browsers built like it,
+  and the menu said "Muted while com.apple.WebKit.GPU plays". An app's
+  helpers now go by the app's name, and one you had unchecked stays
+  unchecked as its app.
+
 - The volume slider in the menu runs across the whole menu, with the
   same space at both ends. In a menu wider than the slider, which on
   macOS 26 and later is every time, it stopped short on the right.

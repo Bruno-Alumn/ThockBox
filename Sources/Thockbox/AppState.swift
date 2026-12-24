@@ -1650,14 +1650,26 @@ final class AppState: ObservableObject {
             return
         }
         guard mediaMonitor == nil, watchesAudioActivity else { return }
-        let monitor = AudioActivityMonitor(.playing) { [weak self] apps in self?.setPlayingApps(apps) }
+        let monitor = AudioActivityMonitor(.playing) { [weak self] apps in
+            self?.setPlayingApps(apps, helpers: self?.mediaMonitor?.helpers ?? [:])
+        }
         mediaMonitor = monitor
-        setPlayingApps(monitor.apps)
+        setPlayingApps(monitor.apps, helpers: monitor.helpers)
     }
 
     /// Called by the media monitor (and by tests). Sound counts unless every
     /// app making it is ignored.
-    func setPlayingApps(_ apps: Set<String>) {
+    ///
+    /// `helpers` are the processes playing for one of `apps`, by their own
+    /// bundle ID with the app's. Up to 2.3.0 they were listed under their
+    /// own ID and could be unchecked under it. That choice moves to the
+    /// app: left where it was it would count for nothing, and the sound
+    /// that was to be ignored would mute ThockBox again.
+    func setPlayingApps(_ apps: Set<String>, helpers: [String: String] = [:]) {
+        let moved = helpers.filter { ignoredMediaApps.contains($0.key) }
+        if !moved.isEmpty {
+            ignoredMediaApps = ignoredMediaApps.subtracting(moved.keys).union(moved.values)
+        }
         if playingApps != apps { playingApps = apps }
         let counting = apps.subtracting(ignoredMediaApps)
         mediaPlaying = !counting.isEmpty
