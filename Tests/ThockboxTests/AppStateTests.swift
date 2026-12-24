@@ -976,11 +976,15 @@ final class AutoMuteTests: XCTestCase {
         state.muteWhenLocked = true
         state.setScreenLocked(true)
         XCTAssertEqual(state.automaticMute, .screenLocked)
+        XCTAssertFalse(state.isPlayingAnyway)
         state.playAnyway()
         XCTAssertNil(state.automaticMute)
+        // A restart would forget it, so no update installs itself meanwhile.
+        XCTAssertTrue(state.isPlayingAnyway)
         state.setScreenLocked(true)
         XCTAssertNil(state.automaticMute, "still the same lock")
         state.setScreenLocked(false)
+        XCTAssertFalse(state.isPlayingAnyway, "the reason ended")
         state.setScreenLocked(true)
         XCTAssertEqual(state.automaticMute, .screenLocked, "a new lock mutes again")
     }

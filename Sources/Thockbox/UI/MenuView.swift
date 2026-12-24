@@ -60,6 +60,9 @@ struct MenuView: View {
         if let release = updater.availableRelease {
             Button("Update to \(release.version)…") { MainWindow.shared.show(.general) }
         }
+        if let notes = updater.unseenNotes {
+            Button("What's New in \(notes.version)…") { WhatsNewWindow.shared.show(notes) }
+        }
         Button("Settings…") { MainWindow.shared.show() }
             .keyboardShortcut(",")
         Divider()

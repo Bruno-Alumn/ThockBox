@@ -109,13 +109,27 @@ final class Updater: ObservableObject {
         case installFailed(Release, String)
     }
 
-    @Published private(set) var status: Status = .idle
+    @Published private(set) var status: Status = .idle {
+        didSet { watchForQuiet() }
+    }
     @Published var checksAutomatically: Bool {
         didSet {
             defaults.set(checksAutomatically, forKey: "checkForUpdates")
             scheduleChecks()
+            watchForQuiet()
         }
     }
+    /// Whether an update that a check finds is installed without asking,
+    /// the next time nobody is using the Mac (see `installIfQuiet`). Off
+    /// unless someone turns it on: until then an update waits in the menu
+    /// and in Settings for a click.
+    @Published var installsAutomatically: Bool {
+        didSet {
+            defaults.set(installsAutomatically, forKey: Self.installsAutomaticallyKey)
+            watchForQuiet()
+        }
+    }
+    nonisolated static let installsAutomaticallyKey = "installUpdatesAutomatically"
 
     var availableRelease: Release? {
         switch status {
@@ -128,6 +142,15 @@ final class Updater: ObservableObject {
     private let session: URLSession
     private let currentVersion: String
     private var timer: Timer?
+    private var quietTimer: Timer?
+    /// A release that isn't installed without asking after all: it has no
+    /// download, its download turned out to need Accessibility access
+    /// allowed again, or this copy isn't an app that can be replaced. The
+    /// release as the check gave it, so one that changes (its download is
+    /// added) gets its try.
+    private var heldBack: Release? {
+        didSet { watchForQuiet() }
+    }
 
     /// The GitHub API. Debug builds can point it elsewhere with the
     /// `updateFeedURL` default, for testing against a local server; release
@@ -148,6 +171,7 @@ final class Updater: ObservableObject {
         self.currentVersion = currentVersion
         defaults.register(defaults: ["checkForUpdates": true])
         checksAutomatically = defaults.bool(forKey: "checkForUpdates")
+        installsAutomatically = defaults.bool(forKey: Self.installsAutomaticallyKey)
     }
 
     func startUp() {
@@ -167,6 +191,8 @@ final class Updater: ObservableObject {
     }
 
     private func checkIfDue() {
+        // Hourly, which is often enough for notes that expire in weeks.
+        refreshUnseenNotes()
         guard Self.isCheckDue(last: defaults.object(forKey: "lastUpdateCheck") as? Date, now: Date()) else { return }
         Task { await check(userInitiated: false) }
     }
@@ -243,12 +269,21 @@ final class Updater: ObservableObject {
         return try JSONDecoder().decode(Release.self, from: data)
     }
 
-    func install(_ release: Release) async {
+    /// `unattended` when nobody asked for it just now (see `installIfQuiet`):
+    /// nothing is then put on screen, and the installed app is only
+    /// replaced if that takes nothing from the person using it.
+    func install(_ release: Release, unattended: Bool = false) async {
+        // One at a time: a second click, or the quiet moment arriving while
+        // a click's install is under way.
+        switch status {
+        case .downloading, .installing: return
+        default: break
+        }
         let target = Bundle.main.bundleURL
         // Without a zip to install, or when not running from an app bundle
         // (`swift run`), send the user to the release page instead.
         guard let archive = release.appArchive, target.pathExtension == "app" else {
-            NSWorkspace.shared.open(release.pageURL)
+            if unattended { heldBack = release } else { NSWorkspace.shared.open(release.pageURL) }
             return
         }
         status = .downloading
@@ -278,6 +313,23 @@ final class Updater: ObservableObject {
                                      runningNotarized: Self.isNotarized(Bundle.main.bundleURL)))
             }.value
             if let refusal { throw UpdateError(refusal) }
+            if unattended {
+                // Sound would stop until access is allowed again, with
+                // nobody there to allow it: this one waits for a click.
+                guard keepsGrant else {
+                    klog.notice("\(release.version, privacy: .public) needs Accessibility access allowed again; it waits to be installed by hand")
+                    heldBack = release
+                    status = .available(release)
+                    return
+                }
+                // Downloading took a while. Someone back at the Mac keeps
+                // their sound and their window; it waits for the next lull.
+                guard isQuietNow else {
+                    klog.notice("the Mac is in use again; \(release.version, privacy: .public) waits")
+                    status = .available(release)
+                    return
+                }
+            }
 
             do {
                 _ = try FileManager.default.replaceItemAt(target, withItemAt: newApp)
@@ -293,7 +345,7 @@ final class Updater: ObservableObject {
                 try? Self.run("/usr/bin/tccutil", ["reset", "Accessibility", id])
                 defaults.set(true, forKey: "showSettingsAfterUpdate")
             }
-            relaunch(target)
+            relaunch(target, afterUnattendedUpdate: unattended)
         } catch {
             let reason = (error as? UpdateError)?.message
             klog.error("update failed: \(reason ?? error.localizedDescription, privacy: .public)")
@@ -548,9 +600,116 @@ final class Updater: ObservableObject {
     }
 
     /// Opens the new copy, then quits.
-    private func relaunch(_ app: URL) {
-        Relaunch.now(app) { [weak self] _ in
+    private func relaunch(_ app: URL, afterUnattendedUpdate: Bool) {
+        Relaunch.now(app, afterUnattendedUpdate: afterUnattendedUpdate) { [weak self] _ in
             self?.status = .failed("Updated. Quit and reopen ThockBox to finish.")
+        }
+    }
+
+    // MARK: - Installing without being asked
+
+    /// What changed in updates that installed themselves, until someone
+    /// opens it: the menu offers it as "What's New in …".
+    @Published private(set) var unseenNotes: WhatsNew?
+
+    func refreshUnseenNotes() {
+        let notes = WhatsNew.unseen(defaults: defaults)
+        if notes != unseenNotes { unseenNotes = notes }
+    }
+
+    /// The What's New window opened.
+    func sawNotes() {
+        WhatsNew.markSeen(defaults: defaults)
+        if unseenNotes != nil { unseenNotes = nil }
+    }
+
+    /// How long nobody must have touched the Mac before an update installs
+    /// itself. Restarting takes under a second, but it's a second without
+    /// key sounds, and the menu bar icon blinks.
+    nonisolated static let quietSeconds: TimeInterval = 300
+    /// How often a waiting update looks whether the Mac is quiet yet.
+    nonisolated static let quietPoll: TimeInterval = 60
+
+    /// Whether this is a moment to restart unasked: nobody at the keyboard
+    /// or mouse for a while, and nothing a restart would take away (see
+    /// `losesSomething`).
+    nonisolated static func isQuiet(idle: TimeInterval, losesSomething: Bool,
+                                    needed: TimeInterval = quietSeconds) -> Bool {
+        !losesSomething && idle >= needed
+    }
+
+    /// Seconds since the last key press, click, mouse move or scroll, in
+    /// any app. Tests replace it.
+    var idleSeconds: () -> TimeInterval = {
+        // "Any input event", which Swift's CGEventType has no case for.
+        guard let any = CGEventType(rawValue: ~0) else { return 0 }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
+    }
+
+    /// Whether a restart would take something away: one of ThockBox's
+    /// windows is open, or a mute is being played through (Play Anyway),
+    /// which the new copy wouldn't know of. Tests replace it.
+    var losesSomething: () -> Bool = { MainWindow.hasOpenWindow || AppState.shared.isPlayingAnyway }
+
+    /// Installs a release nobody asked for just now, for tests to replace;
+    /// nil installs it for real.
+    var installUnattended: ((Release) -> Void)?
+
+    /// Whether this copy is ad-hoc signed. Tests replace it: what signed
+    /// the test runner isn't theirs to say.
+    var signedAdHoc = Updater.isAdHocSigned
+
+    private var neededQuiet: TimeInterval {
+        #if DEBUG
+        if let custom = defaults.object(forKey: "updateQuietSeconds") as? Double { return custom }
+        #endif
+        return Self.quietSeconds
+    }
+
+    private var isQuietNow: Bool {
+        Self.isQuiet(idle: idleSeconds(), losesSomething: losesSomething(), needed: neededQuiet)
+    }
+
+    /// The release to install without asking, if there is one: found by a
+    /// check, with both switches on. Not for an ad-hoc build, whose every
+    /// update loses the Accessibility grant.
+    private var unattendedCandidate: Release? {
+        guard installsAutomatically, checksAutomatically, !signedAdHoc,
+              case .available(let release) = status, release != heldBack else { return nil }
+        return release
+    }
+
+    /// Looks for a quiet moment for as long as a release waits for one, and
+    /// not at all otherwise. One that fails to install is no longer waiting
+    /// (see `Status.installFailed`): the next day's check offers it again,
+    /// so it's tried once a day and not once a minute.
+    private func watchForQuiet() {
+        let waiting = unattendedCandidate != nil
+        guard waiting != (quietTimer != nil) else { return }
+        quietTimer?.invalidate()
+        quietTimer = nil
+        guard waiting else { return }
+        let timer = Timer(timeInterval: Self.quietPoll, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.installIfQuiet() }
+        }
+        timer.tolerance = Self.quietPoll / 2
+        RunLoop.main.add(timer, forMode: .common)
+        quietTimer = timer
+        // The hourly check often finds an update while nobody is there.
+        Task { @MainActor [weak self] in self?.installIfQuiet() }
+    }
+
+    /// Whether a release is waiting for a quiet moment. For tests.
+    var isWaitingForQuiet: Bool { quietTimer != nil }
+
+    /// Installs the waiting release if nobody is using the Mac right now.
+    func installIfQuiet() {
+        guard let release = unattendedCandidate, isQuietNow else { return }
+        klog.notice("nobody is using the Mac: installing \(release.version, privacy: .public)")
+        if let installUnattended {
+            installUnattended(release)
+        } else {
+            Task { await install(release, unattended: true) }
         }
     }
 

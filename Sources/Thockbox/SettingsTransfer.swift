@@ -12,7 +12,7 @@ enum SettingsTransfer {
         "muteWhileMedia", "ignoredMediaApps", "muteWhileGaming", "muteByPlace", "playOnlyAtPlaces", "muteWhileSharing", "muteWhenLocked",
         "headphonesOnly", "idleTimeoutMinutes", "quietHours", "quietStart", "quietEnd", "mutedApps", "playOnlyInListedApps", "showMenuBarIcon", "dimIconWhenOff",
         "showKeystrokesInMenuBar", "showSpeedInMenuBar", "dockIconStyle", "iconClickAction",
-        "notifySetChanges", "checkForUpdates",
+        "notifySetChanges", "checkForUpdates", "installUpdatesAutomatically",
     ]
 
     /// On/off first: an import settles it before the others (see importSettings).

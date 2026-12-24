@@ -135,7 +135,7 @@ final class SettingsTransferTests: XCTestCase {
             "mutedApps": ["com.apple.Safari"], "playOnlyInListedApps": true, "showMenuBarIcon": false,
             "dimIconWhenOff": false, "showKeystrokesInMenuBar": true, "showSpeedInMenuBar": true,
             "dockIconStyle": "graphite", "iconClickAction": "toggleSounds", "notifySetChanges": true,
-            "checkForUpdates": false,
+            "checkForUpdates": false, "installUpdatesAutomatically": true,
         ]
         XCTAssertEqual(Set(settings.keys), SettingsTransfer.keys, "a new key needs a value here and a check below")
         return settings
@@ -270,6 +270,7 @@ final class SettingsTransferTests: XCTestCase {
         XCTAssertEqual(state.iconClickAction, .toggleSounds)
         XCTAssertTrue(state.notifySetChanges)
         XCTAssertFalse(Updater(defaults: other).checksAutomatically)
+        XCTAssertTrue(Updater(defaults: other).installsAutomatically)
     }
 
     /// Sets added on the other Mac don't travel with its settings. The file

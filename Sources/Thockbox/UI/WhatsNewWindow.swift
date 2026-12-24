@@ -111,14 +111,60 @@ struct WhatsNew: Equatable {
     /// launch is the first after an update and the notes cover it.
     /// The version and the changelog are parameters so tests can give
     /// their own: the test runner has neither.
-    static func afterLaunch(defaults: UserDefaults = .standard, usedBefore: Bool,
-                            version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+    ///
+    /// `unattended` when the update installed itself with nobody there
+    /// (see Updater.installIfQuiet). No window opens by itself then, so
+    /// this returns nothing and keeps the notes for the menu to offer (see
+    /// `unseen`). Notes kept that way and still unopened at the next
+    /// update are shown with that one's.
+    static func afterLaunch(defaults: UserDefaults = .standard, usedBefore: Bool, unattended: Bool = false,
+                            now: Date = Date(), version: String? = runningVersion,
                             changelog: String? = bundledChangelog) -> WhatsNew? {
         guard let current = version else { return nil }
         let last = defaults.string(forKey: lastVersionKey)
         defaults.set(current, forKey: lastVersionKey)
         guard isUpdate(lastVersion: last, current: current, usedBefore: usedBefore) else { return nil }
-        return changelog.flatMap { since(changelog: $0, after: last, upTo: current) }
+        let waiting = defaults.object(forKey: unseenDateKey) != nil
+        let from = waiting ? defaults.string(forKey: unseenSinceKey) : last
+        let notes = changelog.flatMap { since(changelog: $0, after: from, upTo: current) }
+        guard unattended, notes != nil else {
+            markSeen(defaults: defaults)
+            return notes
+        }
+        if !waiting, let last { defaults.set(last, forKey: unseenSinceKey) }
+        defaults.set(now, forKey: unseenDateKey)
+        return nil
+    }
+
+    static var runningVersion: String? {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    }
+
+    /// The version before the first update whose notes nobody has opened,
+    /// and when the latest such update started.
+    private static let unseenSinceKey = "whatsNewUnseenSince"
+    private static let unseenDateKey = "whatsNewUnseenDate"
+    /// How long the menu offers notes nobody opens.
+    static let unseenDays = 14.0
+
+    /// The notes of updates that installed themselves and that nobody has
+    /// opened yet, for the menu's "What's New" line. Nil, and forgotten,
+    /// once they are two weeks old.
+    /// The changelog is only read if there are any: this is asked hourly.
+    static func unseen(defaults: UserDefaults = .standard, now: Date = Date(), version: String? = runningVersion,
+                       changelog: @autoclosure () -> String? = bundledChangelog) -> WhatsNew? {
+        guard let kept = defaults.object(forKey: unseenDateKey) as? Date else { return nil }
+        guard now.timeIntervalSince(kept) < unseenDays * 86_400, let current = version else {
+            markSeen(defaults: defaults)
+            return nil
+        }
+        return changelog().flatMap { since(changelog: $0, after: defaults.string(forKey: unseenSinceKey), upTo: current) }
+    }
+
+    /// The notes were opened, or are too old to offer.
+    static func markSeen(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: unseenSinceKey)
+        defaults.removeObject(forKey: unseenDateKey)
     }
 }
 
@@ -131,9 +177,11 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
     /// On screen right now.
     var isUp: Bool { window?.isVisible == true }
 
-    /// The notes for this version, or the newest ones when it has none.
+    /// The notes given; without any, those of updates that installed
+    /// themselves and haven't been opened, or else the newest ones.
     func show(_ notes: WhatsNew? = nil) {
-        guard let notes = notes ?? WhatsNew.bundled() else { return }
+        guard let notes = notes ?? Updater.shared.unseenNotes ?? WhatsNew.bundled() else { return }
+        Updater.shared.sawNotes()
         window?.close()
         let host = NSHostingController(rootView: WhatsNewView(notes: notes) { [weak self] in
             self?.window?.close()

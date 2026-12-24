@@ -123,4 +123,122 @@ final class UpdateCheckTests: XCTestCase {
         await updater.check(userInitiated: true)
         guard case .failed = updater.status else { return XCTFail("got \(updater.status)") }
     }
+
+    // MARK: - Installing without being asked
+
+    /// An updater that installs updates itself, on a Mac nobody has touched
+    /// for `idle` seconds, with what it installed.
+    private func selfInstalling(idle: TimeInterval = 3600) -> (Updater, installed: () -> [String]) {
+        var installed: [String] = []
+        let updater = updater()
+        updater.installsAutomatically = true
+        updater.signedAdHoc = false
+        updater.idleSeconds = { idle }
+        updater.losesSomething = { false }
+        updater.installUnattended = { installed.append($0.version) }
+        return (updater, { installed })
+    }
+
+    /// Lets what the updater put on the main queue for later run.
+    private func settle() async {
+        for _ in 0..<5 { await Task.yield() }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+    }
+
+    /// Until someone turns it on, an update waits for a click, as it always
+    /// has: nothing installs itself on a Mac whose owner never said so.
+    func testNothingInstallsItselfUnlessAskedTo() async {
+        StubGitHub.reply = .success((200, release("v1.1.0")))
+        XCTAssertFalse(self.updater().installsAutomatically, "off on a new install")
+        let (updater, installed) = selfInstalling()
+        updater.installsAutomatically = false
+        await updater.check(userInitiated: false)
+        await settle()
+        XCTAssertEqual(updater.availableRelease?.version, "1.1.0")
+        XCTAssertFalse(updater.isWaitingForQuiet)
+        updater.installIfQuiet()
+        XCTAssertEqual(installed(), [])
+        XCTAssertFalse(Updater(defaults: defaults).installsAutomatically, "and off is what's saved")
+    }
+
+    /// With it on, an update the check finds while nobody is at the Mac is
+    /// installed there and then: the hourly check mostly runs unwatched.
+    func testAnUpdateFoundOnAQuietMacInstallsItself() async {
+        StubGitHub.reply = .success((200, release("v1.1.0")))
+        let (updater, installed) = selfInstalling(idle: 3600)
+        await updater.check(userInitiated: false)
+        await settle()
+        XCTAssertEqual(installed(), ["1.1.0"])
+        XCTAssertTrue(Updater(defaults: defaults).installsAutomatically, "the switch is saved")
+    }
+
+    /// Found while someone is typing, it waits: restarting costs a moment
+    /// without key sounds. It goes in once the Mac has been left alone for
+    /// five minutes, and never while one of ThockBox's windows is open.
+    func testAnUpdateWaitsUntilNobodyIsUsingTheMac() async {
+        StubGitHub.reply = .success((200, release("v1.1.0")))
+        let (updater, installed) = selfInstalling(idle: 2)
+        await updater.check(userInitiated: false)
+        await settle()
+        XCTAssertEqual(installed(), [], "someone is typing")
+        XCTAssertTrue(updater.isWaitingForQuiet)
+
+        updater.idleSeconds = { Updater.quietSeconds - 1 }
+        updater.installIfQuiet()
+        XCTAssertEqual(installed(), [], "not for long enough")
+
+        updater.idleSeconds = { Updater.quietSeconds }
+        updater.losesSomething = { true }
+        updater.installIfQuiet()
+        XCTAssertEqual(installed(), [], "Settings is open")
+
+        updater.losesSomething = { false }
+        updater.installIfQuiet()
+        XCTAssertEqual(installed(), ["1.1.0"])
+    }
+
+    func testAQuietMomentIsFiveIdleMinutesWithNothingToLose() {
+        XCTAssertEqual(Updater.quietSeconds, 300)
+        XCTAssertTrue(Updater.isQuiet(idle: 300, losesSomething: false))
+        XCTAssertFalse(Updater.isQuiet(idle: 299, losesSomething: false))
+        XCTAssertFalse(Updater.isQuiet(idle: 9_000, losesSomething: true))
+        XCTAssertTrue(Updater.isQuiet(idle: 0, losesSomething: false, needed: 0), "a test's own wait")
+    }
+
+    /// Either switch off stops the wait, and so does an ad-hoc build,
+    /// whose every update needs Accessibility access allowed again.
+    func testNothingWaitsWithChecksOffOrAnAdHocBuild() async {
+        StubGitHub.reply = .success((200, release("v1.1.0")))
+        let (updater, installed) = selfInstalling(idle: 2)
+        await updater.check(userInitiated: false)
+        XCTAssertTrue(updater.isWaitingForQuiet)
+        updater.idleSeconds = { 3600 }
+
+        updater.installsAutomatically = false
+        XCTAssertFalse(updater.isWaitingForQuiet)
+        updater.installIfQuiet()
+        updater.installsAutomatically = true
+        XCTAssertTrue(updater.isWaitingForQuiet)
+
+        updater.signedAdHoc = true
+        updater.installIfQuiet()
+        XCTAssertEqual(installed(), [])
+    }
+
+    /// An update that can't be installed where this copy is (run from a
+    /// build folder, here) isn't tried again every minute, and nobody is
+    /// sent to the release page by an install they didn't ask for.
+    func testAnUpdateThatCannotInstallItselfStopsWaiting() async {
+        StubGitHub.reply = .success((200, release("v1.1.0")))
+        let (updater, installed) = selfInstalling(idle: 2)
+        await updater.check(userInitiated: false)
+        let release = try? XCTUnwrap(updater.availableRelease)
+        XCTAssertNotEqual(Bundle.main.bundleURL.pathExtension, "app", "the test runner isn't an app")
+        if let release { await updater.install(release, unattended: true) }
+        XCTAssertEqual(updater.availableRelease?.version, "1.1.0", "still there to install by hand")
+        XCTAssertFalse(updater.isWaitingForQuiet)
+        updater.idleSeconds = { 3600 }
+        updater.installIfQuiet()
+        XCTAssertEqual(installed(), [])
+    }
 }

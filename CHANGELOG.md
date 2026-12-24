@@ -5,6 +5,14 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- ThockBox can install its updates by itself. Turn on **Install updates
+  automatically** in Settings › General, and a new version goes in once
+  nobody has used the Mac for five minutes. No window opens; the menu
+  then has a What's New line that says what changed. It's off until you
+  turn it on, and an update waits in the menu for a click, as before.
+  Either way ThockBox only installs a download that is signed with its
+  Developer ID and notarized by Apple.
+
 - When ThockBox's sound couldn't be started again, say with Bluetooth
   headphones that weren't ready as the Mac woke, it stayed silent until
   sounds were turned off and on. The next key press now starts it again.

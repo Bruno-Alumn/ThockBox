@@ -1764,6 +1764,8 @@ final class AppState: ObservableObject {
     /// often apply at once (a call during a calendar event): with only one
     /// set aside, Play Anyway just swapped which of the two was shown.
     private var overriddenMutes: [AutomaticMute] = []
+    /// Whether a mute is being played through right now.
+    var isPlayingAnyway: Bool { !overriddenMutes.isEmpty }
 
     func playAnyway() {
         guard let mute = automaticMute, mute != .idle else { return }
