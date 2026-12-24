@@ -3,6 +3,12 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## Unreleased
+
+- The volume slider in the menu runs across the whole menu, with the
+  same space at both ends. In a menu wider than the slider, which on
+  macOS 26 and later is every time, it stopped short on the right.
+
 ## 2.3.0
 
 - ThockBox can install its updates by itself. Turn on **Install updates
