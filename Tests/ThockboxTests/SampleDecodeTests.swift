@@ -31,8 +31,14 @@ final class SampleDecodeTests: XCTestCase {
             AVLinearPCMIsFloatKey: false,
             AVLinearPCMIsBigEndianKey: false,
         ]
-        if let layout, let described = AVAudioChannelLayout(layoutTag: layout) {
-            settings[AVChannelLayoutKey] = Data(bytes: described.layout, count: MemoryLayout<AudioChannelLayout>.size)
+        if let layout {
+            // A layout named by its tag alone, in memory that is all its
+            // own: the one AVAudioChannelLayout makes for a tag is shorter
+            // than the struct (it has no channel descriptions), and copying
+            // the struct's size out of it read past its end.
+            var described = AudioChannelLayout()
+            described.mChannelLayoutTag = layout
+            settings[AVChannelLayoutKey] = Data(bytes: &described, count: MemoryLayout<AudioChannelLayout>.size)
         }
         // The file is complete once `file` is released, at the return.
         let file = try AVAudioFile(forWriting: url, settings: settings)
