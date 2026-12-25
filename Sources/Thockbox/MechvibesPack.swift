@@ -174,6 +174,9 @@ enum MechvibesPack {
                 throw UserPacks.ImportError(errorDescription: nil)
             }
             try file.read(into: buffer)
+            // The slices are written as 16-bit files, where a sample that
+            // isn't a number comes out as anything: a bang at full scale.
+            SoundEngine.silenceBrokenSamples(in: buffer)
             return buffer
         } catch {
             throw UserPacks.ImportError(errorDescription:

@@ -16,6 +16,13 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   when an app with a set of its own comes to the front, the first keys
   still played at the other set's level.
 
+- A recording with damaged samples no longer spoils its set. A
+  floating-point WAV can hold values that aren't sound at all ("not a
+  number", or one far beyond full scale). One such sample made every key
+  of the set silent, or was sent to the speakers with each press of its
+  key. They are now played as silence, in sets of your own and in
+  Mechvibes packs.
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS

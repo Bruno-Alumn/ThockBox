@@ -629,6 +629,9 @@ final class SoundEngine {
         let capacity = AVAudioFrameCount(min(Double(file.length), longest))
         guard var src = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: capacity),
               (try? file.read(into: src)) != nil else { return nil }
+        // Before it's converted, which spreads one bad sample over those
+        // around it.
+        silenceBrokenSamples(in: src)
         if srcFormat == format { return src }
         // The converter turns more than two channels (a field recorder's
         // four, a 5.1 export) into silence without reporting an error, so
@@ -655,6 +658,37 @@ final class SoundEngine {
             return src
         }
         return error == nil ? dst : nil
+    }
+
+    /// The most a sample can be and still be sound: a hundred times full
+    /// scale, 40 dB over. A recording made hot in floating point goes a
+    /// few times over, and is turned down with its set.
+    static let wildestSample: Float = 100
+
+    /// Puts silence where a recording holds something that isn't sound:
+    /// "not a number", "infinite", or a value beyond `wildestSample`. A
+    /// floating-point file can hold any of them, where the tool that wrote
+    /// it went wrong or the file was damaged. Returns how many there were.
+    ///
+    /// They used to be played as they were. What isn't a number went out
+    /// to the sound device with every press of that key. A single sample
+    /// at 1e30 was taken for the set's loudest, and to keep it from
+    /// clipping the whole set was turned down to nothing.
+    @discardableResult
+    static func silenceBrokenSamples(in buffer: AVAudioPCMBuffer) -> Int {
+        guard let data = buffer.floatChannelData else { return 0 }
+        var broken = 0
+        for channel in 0..<Int(buffer.format.channelCount) {
+            let samples = UnsafeMutableBufferPointer(start: data[channel], count: Int(buffer.frameLength))
+            // "Not a number" compares false with everything, so it fails
+            // this as the others do.
+            for i in samples.indices where !(abs(samples[i]) <= wildestSample) {
+                samples[i] = 0
+                broken += 1
+            }
+        }
+        if broken > 0 { klog.notice("a recording had \(broken, privacy: .public) samples that aren't sound; they're played as silence") }
+        return broken
     }
 
     /// Strip the recorded room noise before and after the keystroke. Most
