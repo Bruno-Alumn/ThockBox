@@ -3,6 +3,14 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.2
+
+- Switching to another app costs ThockBox far less. Each switch made macOS
+  draw the menu bar icon again, several times over, though nothing about
+  it had changed: about 10 ms of work at every switch, measured on
+  macOS 27. The icon is now drawn again only when it changes, and a switch
+  takes a fifth of that.
+
 ## 2.3.1
 
 - Under **Other apps playing sound**, a web page's sound counts as the
