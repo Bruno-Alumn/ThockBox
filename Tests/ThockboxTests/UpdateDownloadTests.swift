@@ -29,14 +29,28 @@ private final class StubDownload: URLProtocol {
 private final class EndlessDownload: URLProtocol {
     static var statedSize: Int?
     static var firstBytes = 0
-    static var stopped: XCTestExpectation?
+
+    /// Fulfilled once, when the download is stopped. It's set by the test
+    /// and taken on the thread URLSession loads on, so both go through a
+    /// lock, and it's taken before it's fulfilled: fulfilling lets the test
+    /// go on to its next download, whose expectation a later "now it's
+    /// nil" would have thrown away.
+    private static let lock = NSLock()
+    private static var waiting: XCTestExpectation?
+
+    static func tell(_ expectation: XCTestExpectation) {
+        lock.withLock { waiting = expectation }
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func stopLoading() {
-        Self.stopped?.fulfill()
-        Self.stopped = nil
+        let expectation = Self.lock.withLock { () -> XCTestExpectation? in
+            defer { Self.waiting = nil }
+            return Self.waiting
+        }
+        expectation?.fulfill()
     }
 
     override func startLoading() {
@@ -104,7 +118,7 @@ final class UpdateDownloadTests: XCTestCase {
             EndlessDownload.statedSize = statedSize
             EndlessDownload.firstBytes = firstBytes
             let stopped = expectation(description: "the download is stopped")
-            EndlessDownload.stopped = stopped
+            EndlessDownload.tell(stopped)
             let config = URLSessionConfiguration.ephemeral
             config.protocolClasses = [EndlessDownload.self]
             let session = URLSession(configuration: config)
