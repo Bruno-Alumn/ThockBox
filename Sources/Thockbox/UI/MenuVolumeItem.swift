@@ -14,6 +14,11 @@ final class MenuVolumeItem: NSObject {
     /// The SwiftUI menu item the slider goes under.
     static let heading = "Volume"
 
+    /// The space left and right of the slider, and the width it asks the
+    /// menu for at least.
+    static let inset: CGFloat = 18
+    static let narrowest: CGFloat = 220
+
     /// A new item and slider each time the menu opens: one carried over,
     /// whether from a menu that was rebuilt (as turning sounds off and on
     /// does) or from the same menu's last opening, draws in its inactive
@@ -77,9 +82,14 @@ final class MenuVolumeItem: NSObject {
         slider.isContinuous = true
         slider.controlSize = .small
         slider.setAccessibilityLabel("Volume")
-        // The usual menu inset, so the slider lines up with the item titles.
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 26))
-        slider.frame = NSRect(x: 18, y: 3, width: 184, height: 20)
+        // Across the menu with the same space at both ends, like the slider
+        // in the system's Sound menu. The menu is as wide as its longest
+        // line ("Mute in Google Chrome", a count beside the day's speed),
+        // and the view has to be told to follow it: it stayed 220 points
+        // wide, so in a wider menu the slider stopped short on the right.
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: Self.narrowest, height: 26))
+        view.autoresizingMask = [.width]
+        slider.frame = NSRect(x: Self.inset, y: 3, width: Self.narrowest - 2 * Self.inset, height: 20)
         slider.autoresizingMask = [.width]
         view.addSubview(slider)
         item = NSMenuItem()

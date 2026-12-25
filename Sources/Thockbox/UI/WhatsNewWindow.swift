@@ -246,5 +246,6 @@ struct WhatsNewView: View {
             .padding([.horizontal, .bottom], 20)
         }
         .frame(width: 460)
+        .inWholePoints()
     }
 }

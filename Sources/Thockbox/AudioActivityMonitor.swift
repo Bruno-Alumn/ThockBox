@@ -1,5 +1,5 @@
+import AppKit
 import CoreAudio
-import Foundation
 
 /// Reports whether another app is recording from a microphone, as during a
 /// call, or playing audio, as with music or a video. Event-driven: CoreAudio
@@ -41,6 +41,9 @@ final class AudioActivityMonitor {
     /// The other apps doing it now, by bundle ID ("process:<name>" for a
     /// process without one), so the user can see and ignore them.
     private(set) var apps: Set<String> = []
+    /// The processes among them that work for those apps, by their own
+    /// bundle ID with the apps' (see `Found`).
+    private(set) var helpers: [String: Set<String>] = [:]
     var inUse: Bool { !apps.isEmpty }
     private let onChange: (Set<String>) -> Void
     private var processList: SystemAudioListener?
@@ -79,10 +82,11 @@ final class AudioActivityMonitor {
     }
 
     private func refresh() {
-        let now = Self.others(activity)
-        guard now != apps else { return }
-        apps = now
-        onChange(now)
+        let now = Self.found(activity)
+        guard now.apps != apps || now.helpers != helpers else { return }
+        apps = now.apps
+        helpers = now.helpers
+        onChange(now.apps)
     }
 
     @available(macOS 14.2, *)
@@ -93,11 +97,25 @@ final class AudioActivityMonitor {
         }
     }
 
+    /// What's recording or playing right now, apart from ThockBox.
+    struct Found: Equatable {
+        /// The apps, by bundle ID ("process:<name>" for a process without one).
+        var apps: Set<String> = []
+        /// The processes counted as another app, by their own bundle ID
+        /// with the app's: "com.apple.WebKit.GPU" with the browser's, and
+        /// with the mail app's too while a message plays a video.
+        var helpers: [String: Set<String>] = [:]
+    }
+
     /// Bundle IDs of the other apps recording or playing right now.
     static func others(_ activity: Activity) -> Set<String> {
-        guard #available(macOS 14.2, *) else { return [] }
+        found(activity).apps
+    }
+
+    static func found(_ activity: Activity) -> Found {
+        guard #available(macOS 14.2, *) else { return Found() }
         let me = getpid()
-        var found: Set<String> = []
+        var found = Found()
         for process in objects(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) {
             let running: UInt32 = value(process, selector(activity)) ?? 0
             guard running != 0 else { continue }
@@ -109,10 +127,59 @@ final class AudioActivityMonitor {
             case .recording: countsAsCall(recording: true, pid: pid, ownPID: me, bundleID: id)
             case .playing: countsAsMedia(playing: true, pid: pid, ownPID: me, bundleID: id)
             }
-            if counts { found.insert(id ?? Self.processKey(pid)) }
+            guard counts else { continue }
+            let own = id ?? Self.processKey(pid)
+            let name = countedAs(bundleID: id, isApp: isRegularApp(pid), owner: responsibleApp(for: pid)) ?? own
+            found.apps.insert(name)
+            if name != own { found.helpers[own, default: []].insert(name) }
         }
         return found
     }
+
+    /// The bundle ID a process's sound goes by: its own, unless it's a
+    /// helper working for an app, which then counts as that app. A web
+    /// page's sound is played by "com.apple.WebKit.GPU", and many apps
+    /// built on a browser play theirs through a "Helper"; nobody opened
+    /// either, and the list of what's playing said "com.apple.WebKit.GPU"
+    /// where it meant the browser.
+    ///
+    /// An app in its own right keeps its name whoever started it (a game
+    /// from its launcher). So does a process without a bundle ID, which
+    /// gives nil here: a command-line player is "afplay", not "Terminal".
+    static func countedAs(bundleID: String?, isApp: @autoclosure () -> Bool,
+                          owner: @autoclosure () -> String?) -> String? {
+        guard let bundleID, !isApp(), let owner = owner(), owner != bundleID else { return bundleID }
+        return owner
+    }
+
+    /// Whether `pid` is an app someone can open and see: in the Dock, with
+    /// windows of its own.
+    static func isRegularApp(_ pid: pid_t) -> Bool {
+        NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular
+    }
+
+    /// The app macOS holds responsible for `pid`, when that's another
+    /// process: the one whose permissions a helper uses, and whose name
+    /// Activity Monitor files it under.
+    static func responsibleApp(for pid: pid_t) -> String? {
+        guard let owner = responsiblePID?(pid), owner > 0, owner != pid else { return nil }
+        return NSRunningApplication(processIdentifier: owner)?.bundleIdentifier
+    }
+
+    /// Whether macOS can be asked who a helper works for.
+    static var namesHelpersByApp: Bool { responsiblePID != nil }
+
+    private typealias ResponsiblePID = @convention(c) (pid_t) -> pid_t
+
+    /// macOS has no public way to ask, so like ScreenCapture this looks the
+    /// call up at run time: if a future macOS drops it, helpers go by their
+    /// own names again.
+    private static let responsiblePID: ResponsiblePID? = {
+        // Among everything already loaded (RTLD_DEFAULT): it's in libSystem.
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
+                                 "responsibility_get_pid_responsible_for_pid") else { return nil }
+        return unsafeBitCast(symbol, to: ResponsiblePID.self)
+    }()
 
     /// Whether one audio process means a call or recording: it's taking
     /// input, it isn't ThockBox, and it isn't a system service that listens

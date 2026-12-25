@@ -131,6 +131,7 @@ struct WelcomeView: View {
             .padding([.horizontal, .bottom], 20)
         }
         .frame(width: 460)
+        .inWholePoints()
         .onAppear { state.refreshOnOpen() }
     }
 }
