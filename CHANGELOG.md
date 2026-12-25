@@ -3,7 +3,7 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
-## Unreleased
+## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS
   draw the menu bar icon again, several times over, though nothing about
