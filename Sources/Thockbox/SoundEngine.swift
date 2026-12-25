@@ -93,11 +93,27 @@ final class SoundEngine {
     private(set) var buffers: [String: AVAudioPCMBuffer] = [:]
     /// Recently used sets, decoded and leveled, so switching between apps
     /// with their own sets is instant. Keyed by the set's folder.
-    private var decodedSets: [URL: [String: AVAudioPCMBuffer]] = [:]
+    private var decodedSets: [URL: DecodedSet] = [:]
     private var decodedOrder: [URL] = []
     private static let decodedSetLimit = 4
     private var currentPack: SoundPack?
-    private var packGain: Float = 1
+
+    /// A set's sounds as they play, with the set's trim (its pack.json's
+    /// "gainDb", as a factor) already in them.
+    ///
+    /// What differs from one sound to the next is in the samples, not in a
+    /// voice's volume. The mixer doesn't jump to a new volume: it moves
+    /// there at about 1.0 in 22 ms (measured), and a key's sound starts a
+    /// millisecond after its volume is set and is over in a few. A sound
+    /// whose level was far from the one before it on its voice played
+    /// close to that one's instead: the first key after an app with a
+    /// trimmed set came to the front, a scroll tick after typing (see
+    /// `playExtra`). A voice's volume is left with the little that can't
+    /// be known beforehand: how hard the key was struck, and its release.
+    private struct DecodedSet {
+        var buffers: [String: AVAudioPCMBuffer]
+        var trim: Float
+    }
     /// The loaded set's sounds for each kind of key, pressed and released,
     /// found once when the set loads. Each key used to find its own: the
     /// set's list for its kind, then "<set>/<file>" built and hashed for
@@ -467,10 +483,17 @@ final class SoundEngine {
 
     func load(pack: SoundPack) {
         monoBuffers.removeAll()
-        if let cached = decodedSets[pack.url] {
-            buffers = cached
+        let trim = pow(10, (pack.manifest.gainDb ?? 0) / 20)
+        if var cached = decodedSets[pack.url] {
+            // The trim is read with the set each time, so one that was
+            // changed since these were decoded is put right here.
+            if cached.trim != trim {
+                cached.buffers.values.forEach { Self.scale($0, by: trim / cached.trim) }
+                cached.trim = trim
+                decodedSets[pack.url] = cached
+            }
+            buffers = cached.buffers
             currentPack = pack
-            packGain = pow(10, (pack.manifest.gainDb ?? 0) / 20)
             findKeySounds(in: pack)
             decodedOrder.removeAll { $0 == pack.url }
             decodedOrder.append(pack.url)
@@ -496,18 +519,17 @@ final class SoundEngine {
         // untouched.
         let typical = (pack.manifest.keys["default"]?.down ?? []).compactMap { newBuffers["\(pack.id)/\($0)"] }
         let gain = Self.normalizingGain(for: typical, allPeaks: newBuffers.values.map(Self.samplePeak))
-        if gain != 1 {
-            newBuffers.values.forEach { Self.scale($0, by: gain) }
+        if gain * trim != 1 {
+            newBuffers.values.forEach { Self.scale($0, by: gain * trim) }
         }
         buffers = newBuffers
-        decodedSets[pack.url] = newBuffers
+        decodedSets[pack.url] = DecodedSet(buffers: newBuffers, trim: trim)
         decodedOrder.removeAll { $0 == pack.url }
         decodedOrder.append(pack.url)
         while decodedOrder.count > Self.decodedSetLimit {
             decodedSets[decodedOrder.removeFirst()] = nil
         }
         currentPack = pack
-        packGain = pow(10, (pack.manifest.gainDb ?? 0) / 20)
         findKeySounds(in: pack)
         klog.notice("pack \(pack.id, privacy: .public): loudness gain \(20 * log10(gain), format: .fixed(precision: 1), privacy: .public) dB")
     }
@@ -575,6 +597,19 @@ final class SoundEngine {
         for ch in 0..<Int(buf.format.channelCount) {
             vDSP_vsmul(data[ch], 1, &gain, data[ch], 1, vDSP_Length(buf.frameLength))
         }
+    }
+
+    /// The same sound at `gain` times the level, or nil if there's no
+    /// memory for it.
+    static func copy(_ buf: AVAudioPCMBuffer, scaledBy gain: Float) -> AVAudioPCMBuffer? {
+        guard let out = AVAudioPCMBuffer(pcmFormat: buf.format, frameCapacity: max(buf.frameLength, 1)),
+              let from = buf.floatChannelData, let to = out.floatChannelData else { return nil }
+        out.frameLength = buf.frameLength
+        var gain = gain
+        for ch in 0..<Int(buf.format.channelCount) {
+            vDSP_vsmul(from[ch], 1, &gain, to[ch], 1, vDSP_Length(buf.frameLength))
+        }
+        return out
     }
 
     /// Reads a recording as `format`, or nil if it's empty or isn't audio.
@@ -700,9 +735,19 @@ final class SoundEngine {
 
     private var extras: [String: AVAudioPCMBuffer] = [:]
 
+    private struct Leveled: Hashable {
+        let name: String
+        let gain: Float
+    }
+    /// The extras at the levels they've been played at, each made the
+    /// first time it's wanted: the scroll tick is the mouse button's
+    /// release at a third of the level.
+    private var leveledExtras: [Leveled: AVAudioPCMBuffer] = [:]
+
     /// Load loose samples from Sounds/_extras/<name>.(wav|mp3|caf|aiff).
     func loadExtras(from dir: URL) {
         extras.removeAll()
+        leveledExtras.removeAll()
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
         for url in files where ["wav", "mp3", "caf", "aiff", "m4a"].contains(url.pathExtension) {
@@ -712,9 +757,23 @@ final class SoundEngine {
         }
     }
 
+    /// Plays an extra at `gain` times the level it was recorded at.
+    ///
+    /// The level is in the samples (see `DecodedSet`). As the voice's
+    /// volume, the first scroll tick on each voice after typing came out
+    /// nearly three times as loud as the ticks that followed (+9 dB), and
+    /// the first key on each voice after scrolling 6 dB short of the rest.
     func playExtra(named name: String, gain: Float = 0.7) {
-        guard let buffer = extras[name] else { return }
-        play(buffer: buffer, cents: 0, pan: 0.2, gain: gain)
+        guard let recorded = extras[name] else { return }
+        let key = Leveled(name: name, gain: gain)
+        if let made = leveledExtras[key] {
+            play(buffer: made, cents: 0, pan: 0.2, gain: 1)
+        } else if let made = Self.copy(recorded, scaledBy: gain) {
+            leveledExtras[key] = made
+            play(buffer: made, cents: 0, pan: 0.2, gain: 1)
+        } else {
+            play(buffer: recorded, cents: 0, pan: 0.2, gain: gain)
+        }
     }
 
     // MARK: - Playback
@@ -736,7 +795,7 @@ final class SoundEngine {
         }
 
         let cents = pitchOffsetCents + Float.random(in: -pitchVariationCents...pitchVariationCents)
-        let gain = packGain * (up ? 0.8 : 1.0) * velocity
+        let gain = (up ? 0.8 : 1.0) * velocity
         if spatial {
             playSpatial(buffer: buffer, cents: cents, x: x, gain: gain)
         } else {
@@ -814,6 +873,39 @@ final class SoundEngine {
     /// The output's audio unit. Tests lengthen its I/O cycle under a running
     /// engine, the way a device does when it changes mode.
     var outputUnit: AudioUnit? { engine.outputNode.audioUnit }
+
+    // MARK: - Rendering in memory (tests)
+
+    /// Makes the engine render into memory instead of to a sound device, so
+    /// a test can look at what a sound really comes out as. It's the same
+    /// graph, and nothing depends on the Mac's sound output, on what else
+    /// plays there or on the time of a device's cycles: the tests that
+    /// need a device are skipped where there is none. Before `start()`.
+    func renderInMemory() throws {
+        engine.stop()
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: Self.maxRenderFrames)
+    }
+
+    /// The next `frames` of output, left and right, rendered a cycle at a
+    /// time the way a device asks for them. A sound's end is reported on
+    /// the main queue, as ever: let the run loop turn before counting on
+    /// a voice being free again.
+    func render(frames: Int) throws -> (left: [Float], right: [Float]) {
+        guard let cycle = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat,
+                                           frameCapacity: Self.ioBufferFrames) else { return ([], []) }
+        var left: [Float] = [], right: [Float] = []
+        left.reserveCapacity(frames)
+        right.reserveCapacity(frames)
+        while left.count < frames {
+            let wanted = AVAudioFrameCount(min(frames - left.count, Int(Self.ioBufferFrames)))
+            guard try engine.renderOffline(wanted, to: cycle) == .success, cycle.frameLength > 0,
+                  let data = cycle.floatChannelData else { break }
+            let count = Int(cycle.frameLength)
+            left += UnsafeBufferPointer(start: data[0], count: count)
+            right += UnsafeBufferPointer(start: data[cycle.format.channelCount > 1 ? 1 : 0], count: count)
+        }
+        return (left, right)
+    }
 
     /// The next voice in turn that isn't sounding. Only when every voice is
     /// busy (e.g. under a long ding) does the next one in turn get cut off.

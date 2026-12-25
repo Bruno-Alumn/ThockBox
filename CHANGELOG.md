@@ -3,6 +3,19 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## Unreleased
+
+- With **Scrolling** sounds on, every tick is the same soft tick, and
+  typing after it sounds as it should. The first eight ticks after typing
+  came out nearly three times as loud as the ones that followed, and the
+  first eight keys after scrolling quieter than the rest, by about a
+  third. Mouse clicks were a little off in the same way.
+
+- A set with a trim of its own (`"gainDb"` in its pack.json) plays at
+  that level from its first key. After a switch from another set, as
+  when an app with a set of its own comes to the front, the first keys
+  still played at the other set's level.
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS
