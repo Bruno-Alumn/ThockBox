@@ -1,9 +1,11 @@
+import Combine
 import SwiftUI
 
 @main
 struct ThockboxApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @StateObject private var state = AppState.shared
+    /// Not the app's whole state: see MenuBarItem.
+    @StateObject private var item = MenuBarItem(AppState.shared)
 
     init() {
         if CommandLine.arguments.contains("--test-audio") {
@@ -19,29 +21,76 @@ struct ThockboxApp: App {
         // same-value writes through would publish a change, update the scene
         // again and loop: 94% CPU and over 1 GB of memory within minutes.
         MenuBarExtra(isInserted: Binding(
-            get: { state.showMenuBarIcon },
-            set: { if $0 != state.showMenuBarIcon { state.showMenuBarIcon = $0 } }
+            get: { item.look.isShown },
+            set: { if $0 != item.look.isShown { AppState.shared.showMenuBarIcon = $0 } }
         )) {
-            MenuView(state: state)
+            MenuView(state: AppState.shared)
         } label: {
-            MenuBarLabel(state: state, stats: state.stats)
+            MenuBarLabel(item: item, stats: AppState.shared.stats)
         }
         .menuBarExtraStyle(.menu)
+    }
+}
+
+/// What the menu bar item shows of the app's state: whether it's there at
+/// all, which icon, and whether the day's count and the typing speed sit
+/// beside it.
+struct MenuBarLook: Equatable {
+    var isShown: Bool
+    var playing: Bool
+    var dimWhenOff: Bool
+    var count: Bool
+    var speed: Bool
+}
+
+extension MenuBarLook {
+    init(_ state: AppState) {
+        self.init(isShown: state.showMenuBarIcon, playing: state.status.isPlaying,
+                  dimWhenOff: state.dimIconWhenOff,
+                  count: state.showKeystrokesInMenuBar, speed: state.showSpeedInMenuBar)
+    }
+}
+
+/// The part of the app's state the menu bar item is made from, published
+/// only when it differs.
+///
+/// The scene used to watch the whole state. Every change to any of it, the
+/// app in front among them, then updated the scene, and at each update
+/// macOS drew the menu bar item again along with the copies it keeps of it
+/// (six on macOS 27): about 8 ms of work at every switch to another app,
+/// for an icon that looked the same.
+final class MenuBarItem: ObservableObject {
+    @Published private(set) var look: MenuBarLook
+    private var watch: AnyCancellable?
+
+    init(_ state: AppState) {
+        look = MenuBarLook(state)
+        // The state says so before it changes, so this looks a moment
+        // later, on the main queue, when it has.
+        watch = state.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak state] _ in
+                if let state { self?.show(MenuBarLook(state)) }
+            }
+    }
+
+    /// Publishes `new` unless it's what is shown already.
+    func show(_ new: MenuBarLook) {
+        if new != look { look = new }
     }
 }
 
 /// The menu bar icon, with today's keystrokes beside it if chosen. Only
 /// this label watches the counts, so typing doesn't re-lay out the menu.
 private struct MenuBarLabel: View {
-    @ObservedObject var state: AppState
+    @ObservedObject var item: MenuBarItem
     let stats: StatsStore
 
     var body: some View {
-        let icon = Image(nsImage: MenuBarIcon.image(playing: state.status.isPlaying,
-                                                    dimWhenOff: state.dimIconWhenOff))
-        if state.showKeystrokesInMenuBar || state.showSpeedInMenuBar {
-            KeystrokeLabel(stats: stats, icon: icon,
-                           count: state.showKeystrokesInMenuBar, speed: state.showSpeedInMenuBar)
+        let look = item.look
+        let icon = Image(nsImage: MenuBarIcon.image(playing: look.playing, dimWhenOff: look.dimWhenOff))
+        if look.count || look.speed {
+            KeystrokeLabel(stats: stats, icon: icon, count: look.count, speed: look.speed)
         } else {
             icon
         }
