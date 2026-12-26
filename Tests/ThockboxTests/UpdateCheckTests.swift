@@ -5,6 +5,7 @@ import XCTest
 private final class StubGitHub: URLProtocol {
     static var reply: Result<(status: Int, body: String), URLError> = .success((404, ""))
     static var lastRequest: URLRequest?
+    static var requests = 0
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -12,6 +13,7 @@ private final class StubGitHub: URLProtocol {
 
     override func startLoading() {
         Self.lastRequest = request
+        Self.requests += 1
         switch Self.reply {
         case .success(let reply):
             let response = HTTPURLResponse(url: request.url!, statusCode: reply.status,
@@ -121,6 +123,45 @@ final class UpdateCheckTests: XCTestCase {
         await own.value
         XCTAssertEqual(updater.availableRelease?.version, "1.1.0")
         XCTAssertEqual(said, ["Version 1.1.0 is available."])
+    }
+
+    /// Check Now pressed again and again while one check runs is one
+    /// check, and one answer: each press used to say it over again. The
+    /// next check after it is answered like any other, however the last
+    /// one went.
+    func testOneAnswerHoweverOftenCheckNowIsPressed() async {
+        var said: [String] = []
+        let updater = updater()
+        func press(times: Int) async {
+            await withTaskGroup(of: Void.self) { presses in
+                for _ in 0..<times {
+                    presses.addTask { @MainActor in await UpdateStatusView.checkNow(updater) { said.append($0) } }
+                }
+            }
+        }
+        StubGitHub.reply = .success((200, release("v1.0.0")))
+        StubGitHub.requests = 0
+        await press(times: 3)
+        XCTAssertEqual(said, ["You're up to date."])
+        XCTAssertEqual(StubGitHub.requests, 1, "and one request")
+
+        // After a check that failed.
+        StubGitHub.reply = .failure(URLError(.notConnectedToInternet))
+        await press(times: 2)
+        XCTAssertEqual(said, ["You're up to date.", "Your Mac isn't connected to the internet."])
+        // After that, one that finds an update, pressed while ThockBox is
+        // making a check of its own.
+        StubGitHub.reply = .success((200, release("v1.1.0")))
+        let own = Task { await updater.check(userInitiated: false) }
+        for _ in 0..<1_000 where updater.status != .checking { await Task.yield() }
+        await press(times: 3)
+        await own.value
+        XCTAssertEqual(said.count, 3)
+        XCTAssertEqual(said.last, "Version 1.1.0 is available.")
+        // And once more, with nothing under way.
+        await press(times: 1)
+        XCTAssertEqual(said.count, 4)
+        XCTAssertFalse(updater.answerIsAwaited)
     }
 
     /// The line under the version, for everything a check can come to.

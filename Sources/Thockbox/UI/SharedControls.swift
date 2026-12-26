@@ -204,6 +204,11 @@ struct UpdateStatusView: View {
     /// checks ThockBox makes by itself don't come this way and say nothing.
     @MainActor
     static func checkNow(_ updater: Updater, announce: (String) -> Void) async {
+        // Pressed again while the first press waits: the same check, and
+        // the answer that press will give. Each used to give it again.
+        guard !updater.answerIsAwaited else { return }
+        updater.answerIsAwaited = true
+        defer { updater.answerIsAwaited = false }
         await updater.check(userInitiated: true)
         // One of ThockBox's own may have been under way, and this press
         // started no second one: "Checking…" was all that was said.

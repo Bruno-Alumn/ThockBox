@@ -218,6 +218,10 @@ final class Updater: ObservableObject {
         return since >= 86_400 || since < 0
     }
 
+    /// Whether a press of Check Now is waiting to say how the check under
+    /// way came out, so that pressing it again says nothing more.
+    var answerIsAwaited = false
+
     /// Whether the check under way has been asked for since it started:
     /// Check Now, pressed during one of ThockBox's own.
     private var checkWasAskedFor = false
