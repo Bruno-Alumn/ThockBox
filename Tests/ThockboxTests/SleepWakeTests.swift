@@ -105,6 +105,53 @@ final class SleepWakeTests: XCTestCase {
         XCTAssertNotNil(try press(engine))
     }
 
+    /// Sounds can come back while the Mac sleeps: a mute ends as the lid
+    /// closes (the music stops, a call lets go of the microphone). The
+    /// engine is started there and then, as it is whenever sounds come
+    /// back, and so was running at the wake: it was taken for one that
+    /// needed nothing, and went on as it was, on a device that may not be
+    /// there by morning. It's started afresh, as one that was running
+    /// when sleep came is.
+    func testAnEngineStartedDuringASleepIsStartedAfreshOnWaking() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        let before = try XCTUnwrap(press(engine))
+        engine.stop()
+
+        engine.systemWillSleep()
+        try engine.start()
+        var restarts = engine.restarts
+        engine.systemDidWake()
+        XCTAssertEqual(engine.restarts - restarts, 1, "started afresh")
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertEqual(try XCTUnwrap(press(engine)), before, accuracy: 0.5)
+
+        // Once: a wake that follows no sleep leaves a running engine alone.
+        restarts = engine.restarts
+        engine.systemDidWake()
+        XCTAssertEqual(engine.restarts - restarts, 0)
+        // Nor does it one that sounds coming back started while awake.
+        engine.stop()
+        try engine.start()
+        restarts = engine.restarts
+        engine.systemDidWake()
+        XCTAssertEqual(engine.restarts - restarts, 0)
+
+        // And one turned off again before waking stays off.
+        engine.systemWillSleep()
+        try engine.start()
+        engine.stop()
+        engine.systemDidWake()
+        XCTAssertFalse(engine.isRunning)
+
+        // Sounds turned off and on start it even while it's taken to be
+        // asleep: that's what is left to do if a wake is ever missed.
+        engine.systemWillSleep()
+        try engine.start()
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertNotNil(try press(engine))
+    }
+
     /// Stopped on purpose (sounds off, a mute) stays stopped through a
     /// sleep, a wake and a changed output, and starts when asked.
     func testAnEngineStoppedOnPurposeStaysStopped() throws {

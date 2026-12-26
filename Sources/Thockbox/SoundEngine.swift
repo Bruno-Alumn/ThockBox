@@ -201,16 +201,29 @@ final class SoundEngine {
         engine.stop()
     }
 
+    /// Whether the engine was started during the sleep the Mac is in. A
+    /// mute can end as the lid closes (the music stops, a call lets go of
+    /// the microphone), and sounds come back there and then.
+    private var startedAsleep = false
+
     /// The Mac woke. An engine that should be running is started again,
     /// and one that was stopped on purpose stays stopped.
     func systemDidWake() {
         isSleeping = false
-        guard !engine.isRunning else { return }
+        // One started during the sleep is started again too. It was
+        // running, so it was left as it was: on a device that may not be
+        // there now, with nothing but the check for a stall to notice.
+        let afresh = startedAsleep
+        startedAsleep = false
+        guard !engine.isRunning || afresh else { return }
         restart()
     }
 
     /// Whether the engine is running. For tests.
     var isRunning: Bool { engine.isRunning }
+
+    /// How often the engine was started again. For tests.
+    private(set) var restarts = 0
 
     /// Re-negotiate the mixer→output connection (the hardware format may have
     /// changed) and get every voice playing again.
@@ -218,6 +231,7 @@ final class SoundEngine {
         restartRetry?.cancel()
         restartRetry = nil
         guard shouldRun, !isSleeping else { return }
+        restarts += 1
         isIdlePaused = false
         renderCheck = nil
         engine.stop()
@@ -254,6 +268,10 @@ final class SoundEngine {
         shouldRun = true
         startIdleTimer()
         guard !engine.isRunning else { return }
+        // Started all the same while the Mac sleeps: turning sounds off
+        // and on is what's left to do if a wake is ever missed. Waking
+        // starts it afresh.
+        startedAsleep = isSleeping
         isIdlePaused = false
         // init() already prepared the graph; without a stop and a new
         // prepare the render size set below doesn't reach the nodes.
