@@ -130,7 +130,11 @@ final class MenuVolumeItem: NSObject {
             duePreview = due
             DispatchQueue.main.asyncAfter(deadline: .now() + previewDelay, execute: due)
         case .none:
-            break
+            // The mouse has the knob, and gets its sample when it lets go:
+            // one still due from a step just before isn't played in the
+            // middle of the drag.
+            duePreview?.cancel()
+            duePreview = nil
         }
     }
 

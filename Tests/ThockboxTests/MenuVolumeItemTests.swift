@@ -152,14 +152,30 @@ final class MenuVolumeItemTests: XCTestCase {
                 slider.sendAction(slider.action, to: slider.target)
             }
             XCTAssertEqual(item.previews, 0, "nothing while it's dragged")
+            XCTAssertFalse(item.previewIsDue, "nor the sample the step was due, in the middle of the drag")
             XCTAssertEqual(open.state.engine.volume, 0.4, "though it's heard in what's typed")
             // Let go.
             item.currentEvent = { .leftMouseUp }
             slider.sendAction(slider.action, to: slider.target)
             XCTAssertEqual(item.previews, 1, "at once")
-            XCTAssertFalse(item.previewIsDue, "and the one the step was due isn't played as well")
+            XCTAssertFalse(item.previewIsDue)
         }
         XCTAssertFalse(slider.isDragged)
+    }
+
+    /// When a sample plays, by what moved the knob and the event the app
+    /// is on.
+    func testWhenASamplePlays() {
+        XCTAssertEqual(MenuVolumeItem.preview(dragged: true, event: .leftMouseDragged), .none)
+        XCTAssertEqual(MenuVolumeItem.preview(dragged: true, event: .leftMouseDown), .none)
+        XCTAssertEqual(MenuVolumeItem.preview(dragged: true, event: .leftMouseUp), .now)
+        XCTAssertEqual(MenuVolumeItem.preview(dragged: true, event: nil), .none)
+        // Not dragged: whatever event the app happens to be on, a click
+        // that opened the menu among them.
+        for event in [NSEvent.EventType.leftMouseUp, .leftMouseDown, .keyDown, .scrollWheel] {
+            XCTAssertEqual(MenuVolumeItem.preview(dragged: false, event: event), .soon)
+        }
+        XCTAssertEqual(MenuVolumeItem.preview(dragged: false, event: nil), .soon)
     }
 
     /// The sample is a key's sound, at the new volume: heard here in what
