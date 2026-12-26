@@ -250,16 +250,31 @@ final class ClosedByEscape: NSWindow {
         return plain == "."
     }
 
-    private static func closes(_ event: NSEvent, keyName: Shortcut.KeyName = Shortcut.layoutKeyName) -> Bool {
-        closes(keyCode: event.keyCode, typed: event.characters, plain: event.charactersIgnoringModifiers,
-               alone: event.modifierFlags.contains(.shift) ? keyName(event.keyCode, .command) : nil,
-               flags: event.modifierFlags)
+    /// Caps Lock is no part of Command-period, and changes what the
+    /// event says was typed: with it on, Command and the period's key
+    /// type Ю on a "Russian – PC" layout and ">" or ":" on others, and
+    /// did nothing, while Command-slash types "." on a Kyrgyz one and
+    /// closed the window. With Caps Lock on, the layout is asked what the
+    /// key types without it (`typing`, which holds Command and Shift as
+    /// the event does); where it can't say, the event stands.
+    private static func closes(_ event: NSEvent, keyName: Shortcut.KeyName = Shortcut.layoutKeyName,
+                               typing: Shortcut.KeyName = Shortcut.layoutTyped) -> Bool {
+        let flags = event.modifierFlags
+        var typed = event.characters, plain = event.charactersIgnoringModifiers
+        if flags.contains(.capsLock) {
+            typed = typing(event.keyCode, flags.intersection([.command, .shift])) ?? typed
+            plain = typing(event.keyCode, flags.intersection(.shift)) ?? plain
+        }
+        return closes(keyCode: event.keyCode, typed: typed, plain: plain,
+                      alone: flags.contains(.shift) ? keyName(event.keyCode, .command) : nil, flags: flags)
     }
 
     /// Whether a key offered as a command is one the window takes: the
     /// press of Command-period.
-    static func takesAsCommand(_ event: NSEvent, keyName: Shortcut.KeyName = Shortcut.layoutKeyName) -> Bool {
-        event.type == .keyDown && event.modifierFlags.contains(.command) && closes(event, keyName: keyName)
+    static func takesAsCommand(_ event: NSEvent, keyName: Shortcut.KeyName = Shortcut.layoutKeyName,
+                               typing: Shortcut.KeyName = Shortcut.layoutTyped) -> Bool {
+        event.type == .keyDown && event.modifierFlags.contains(.command)
+            && closes(event, keyName: keyName, typing: typing)
     }
 
     override func keyDown(with event: NSEvent) {

@@ -112,14 +112,27 @@ struct Shortcut: Codable, Equatable {
     /// "Dvorak – QWERTY ⌘" types QWERTY: what menus show for their own
     /// shortcuts. nil off the main thread, where the layout can't be asked.
     static func layoutKeyName(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags) -> String? {
+        layoutTyped(keyCode, flags.intersection(.command))
+    }
+
+    /// What the keyboard layout in use types with a key, with those of ⌘,
+    /// ⇧ and Caps Lock that `flags` hold and no others: Caps Lock is off
+    /// here unless asked for, whatever it is on the keyboard.
+    static func layoutTyped(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags) -> String? {
         guard Thread.isMainThread,
               let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
               let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
-        let layout = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
+        return typed(keyCode, flags, on: Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data)
+    }
+
+    /// The same of a layout given as its data. Internal so tests can ask
+    /// the layouts macOS comes with, without one of them being chosen.
+    static func typed(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags, on layout: Data) -> String? {
         var deadKeys: UInt32 = 0
         var length = 0
         var characters = [UniChar](repeating: 0, count: 4)
-        let modifiers = UInt32(flags.contains(.command) ? cmdKey >> 8 : 0)
+        let held: [(NSEvent.ModifierFlags, Int)] = [(.command, cmdKey), (.shift, shiftKey), (.capsLock, alphaLock)]
+        let modifiers = held.reduce(UInt32(0)) { flags.contains($1.0) ? $0 | UInt32($1.1 >> 8) : $0 }
         let status = layout.withUnsafeBytes { bytes -> OSStatus in
             guard let keys = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return OSStatus(paramErr) }
             return UCKeyTranslate(keys, keyCode, UInt16(kUCKeyActionDisplay), modifiers, UInt32(LMGetKbdType()),

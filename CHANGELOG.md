@@ -187,6 +187,8 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 - Escape closes What's New, and so does Command-period, and Escape
   closes the alert shown when macOS won't let ThockBox open at login.
   No key closed that alert before: only a click on OK did.
+  Command-period is the same key with Caps Lock on, on every keyboard
+  layout.
 
 - While a shortcut is recorded, the Keys page says that Esc cancels.
   VoiceOver is told so too, and what each key came to: recorded,
