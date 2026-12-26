@@ -107,6 +107,14 @@ final class Updater: ObservableObject {
         /// Installing didn't work; the release is kept so the user can
         /// retry or download it by hand.
         case installFailed(Release, String)
+
+        /// The update there is to install, if one has been found.
+        var release: Release? {
+            switch self {
+            case .available(let release), .installFailed(let release, _): return release
+            default: return nil
+            }
+        }
     }
 
     @Published private(set) var status: Status = .idle {
@@ -131,12 +139,7 @@ final class Updater: ObservableObject {
     }
     nonisolated static let installsAutomaticallyKey = "installUpdatesAutomatically"
 
-    var availableRelease: Release? {
-        switch status {
-        case .available(let release), .installFailed(let release, _): return release
-        default: return nil
-        }
-    }
+    var availableRelease: Release? { status.release }
 
     private let defaults: UserDefaults
     private let session: URLSession
@@ -215,13 +218,23 @@ final class Updater: ObservableObject {
         return since >= 86_400 || since < 0
     }
 
+    /// Whether the check under way has been asked for since it started:
+    /// Check Now, pressed during one of ThockBox's own.
+    private var checkWasAskedFor = false
+
     func check(userInitiated: Bool) async {
         switch status {
-        case .checking, .downloading, .installing: return
+        case .checking:
+            // No second one, but the one under way is now somebody's: if
+            // it fails it says so, where it would have said nothing.
+            if userInitiated { checkWasAskedFor = true }
+            return
+        case .downloading, .installing: return
         default: break
         }
         let before = status
         status = .checking
+        checkWasAskedFor = false
         do {
             let release = try await fetchLatest()
             defaults.set(Date(), forKey: "lastUpdateCheck")
@@ -236,8 +249,17 @@ final class Updater: ObservableObject {
             // It changes nothing either: an update found yesterday is still
             // there to install when today's check can't reach GitHub (as
             // when the Mac has just woken and isn't online yet).
-            status = userInitiated ? .failed(Self.checkFailure(error)) : before
+            // Nor does one that was asked for while it was under way take
+            // away an update already found: Install stays where it was.
+            let says = userInitiated || (checkWasAskedFor && before.release == nil)
+            status = says ? .failed(Self.checkFailure(error)) : before
         }
+    }
+
+    /// Returns once no check is under way.
+    func checkEnded() async {
+        guard status == .checking else { return }
+        for await next in $status.values where next != .checking { break }
     }
 
     /// What a failed manual check says, by what actually went wrong.

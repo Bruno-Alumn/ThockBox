@@ -205,6 +205,9 @@ struct UpdateStatusView: View {
     @MainActor
     static func checkNow(_ updater: Updater, announce: (String) -> Void) async {
         await updater.check(userInitiated: true)
+        // One of ThockBox's own may have been under way, and this press
+        // started no second one: "Checking…" was all that was said.
+        await updater.checkEnded()
         announce(text(for: updater.status, waitingForQuiet: updater.isWaitingForQuiet))
     }
 

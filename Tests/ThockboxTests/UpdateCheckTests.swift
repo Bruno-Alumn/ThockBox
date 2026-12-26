@@ -69,6 +69,60 @@ final class UpdateCheckTests: XCTestCase {
         XCTAssertEqual(said.count, 3, "one line for each check")
     }
 
+    /// Check Now pressed while ThockBox is making a check of its own
+    /// starts no second one. It said "Checking…" and nothing after: now it
+    /// waits for the one under way and says how that came out.
+    func testACheckAskedForDuringAnotherSaysHowThatOneCameOut() async {
+        var said: [String] = []
+        let updater = updater()
+        StubGitHub.reply = .success((200, release("v1.1.0")))
+        let own = Task { await updater.check(userInitiated: false) }
+        for _ in 0..<1_000 where updater.status != .checking { await Task.yield() }
+        XCTAssertEqual(updater.status, .checking)
+        await UpdateStatusView.checkNow(updater) { said.append($0) }
+        await own.value
+        XCTAssertEqual(said, ["Version 1.1.0 is available."])
+    }
+
+    /// One of ThockBox's own checks that fails says nothing. Once Check Now
+    /// has been pressed it's a check that was asked for, and says why.
+    func testACheckAskedForDuringOneThatFailsSaysWhy() async {
+        var said: [String] = []
+        let updater = updater()
+        StubGitHub.reply = .failure(URLError(.notConnectedToInternet))
+        let own = Task { await updater.check(userInitiated: false) }
+        for _ in 0..<1_000 where updater.status != .checking { await Task.yield() }
+        XCTAssertEqual(updater.status, .checking)
+        await UpdateStatusView.checkNow(updater) { said.append($0) }
+        await own.value
+        XCTAssertEqual(said, ["Your Mac isn't connected to the internet."])
+        XCTAssertEqual(updater.status, .failed("Your Mac isn't connected to the internet."))
+        // And the next of its own is quiet again.
+        StubGitHub.reply = .failure(URLError(.timedOut))
+        await updater.check(userInitiated: false)
+        XCTAssertEqual(updater.status, .failed("Your Mac isn't connected to the internet."), "left as it was")
+    }
+
+    /// An update already found stays found. Asked for, a check under way
+    /// that failed would have put its failure where the update was: no
+    /// Install button, and nothing installed by itself, until a later
+    /// check got through.
+    func testACheckAskedForDuringOneThatFailsKeepsTheUpdateFound() async {
+        var said: [String] = []
+        let updater = updater()
+        StubGitHub.reply = .success((200, release("v1.1.0")))
+        await updater.check(userInitiated: false)
+        XCTAssertEqual(updater.availableRelease?.version, "1.1.0")
+        StubGitHub.reply = .failure(URLError(.timedOut))
+        let own = Task { await updater.check(userInitiated: false) }
+        for _ in 0..<1_000 where updater.status != .checking { await Task.yield() }
+        XCTAssertEqual(updater.status, .checking)
+        await UpdateStatusView.checkNow(updater) { said.append($0) }
+        await own.value
+        XCTAssertEqual(updater.availableRelease?.version, "1.1.0")
+        XCTAssertEqual(said, ["Version 1.1.0 is available."])
+    }
+
     /// The line under the version, for everything a check can come to.
     func testWhatTheUpdateRowSays() throws {
         let found = try JSONDecoder().decode(Release.self, from: Data(release("v1.1.0").utf8))
@@ -83,6 +137,12 @@ final class UpdateCheckTests: XCTestCase {
                        "Version 1.1.0 installs itself once nobody is using the Mac.")
         XCTAssertEqual(text(.failed("No."), quiet: true), "No.")
         XCTAssertEqual(text(.installFailed(found, "It didn't fit.")), "It didn't fit.")
+        // And the update there is to install, while there is one.
+        XCTAssertEqual(Updater.Status.available(found).release, found)
+        XCTAssertEqual(Updater.Status.installFailed(found, "It didn't fit.").release, found)
+        for none in [Updater.Status.idle, .checking, .upToDate, .downloading, .installing, .failed("No.")] {
+            XCTAssertNil(none.release)
+        }
     }
 
     func testNewerReleaseIsOffered() async {
