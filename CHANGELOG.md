@@ -5,6 +5,11 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- Two counts under Muting are written in your region's digits, like
+  the numbers beside them: how many calendars count ("2 of 3") and how
+  many apps are playing ("2 apps"). They were in Western digits
+  wherever the Mac was set up.
+
 - VoiceOver is given words where it was given abbreviations and
   symbols: the day and month in full when sounds are off until a later
   day ("Wednesday", "June 8") in the sidebar and under the switch in

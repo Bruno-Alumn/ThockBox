@@ -27,12 +27,14 @@ enum MediaApps {
     }
 
     /// What the menu's label says: the apps that count now, by name if one.
-    static func summary(playing: Set<String>, ignored: Set<String>, name: (String) -> String) -> String {
+    static func summary(playing: Set<String>, ignored: Set<String>, locale: Locale = .current,
+                        name: (String) -> String) -> String {
         let counting = playing.subtracting(ignored)
         switch counting.count {
         case 0: return "None"
         case 1: return name(counting.first!)
-        default: return "\(counting.count) apps"
+        // In the region's digits, like the numbers beside it.
+        default: return "\(counting.count.formatted(.number.locale(locale))) apps"
         }
     }
 }

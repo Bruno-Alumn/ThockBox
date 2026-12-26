@@ -2,8 +2,22 @@ import XCTest
 @testable import Thockbox
 
 final class MediaAppsTests: XCTestCase {
-    private func summary(_ playing: Set<String>, ignoring ignored: Set<String> = []) -> String {
-        MediaApps.summary(playing: playing, ignored: ignored) { $0 == "com.spotify.client" ? "Spotify" : $0 }
+    private func summary(_ playing: Set<String>, ignoring ignored: Set<String> = [],
+                         locale: Locale = Locale(identifier: "en_US")) -> String {
+        MediaApps.summary(playing: playing, ignored: ignored, locale: locale) { $0 == "com.spotify.client" ? "Spotify" : $0 }
+    }
+
+    /// The count is in the region's digits, as the numbers beside it are.
+    /// It was in Western ones wherever the Mac was set up.
+    func testTheCountIsInTheRegionsDigits() {
+        let two: Set<String> = ["com.spotify.client", "us.zoom.xos"]
+        XCTAssertEqual(summary(two, locale: Locale(identifier: "en@numbers=arab")), "٢ apps")
+        XCTAssertEqual(summary(two, locale: Locale(identifier: "hi_IN@numbers=deva")), "२ apps")
+        XCTAssertEqual(summary(two, locale: Locale(identifier: "ar_SA")), 2.formatted(.number.locale(Locale(identifier: "ar_SA"))) + " apps")
+        XCTAssertEqual(summary(two, locale: Locale(identifier: "de_DE")), "2 apps")
+        let many = Set((0..<1_234).map { "app.\($0)" })
+        XCTAssertEqual(summary(many), "1,234 apps")
+        XCTAssertEqual(summary(many, locale: Locale(identifier: "de_DE")), "1.234 apps")
     }
 
     func testLabelNamesWhatCounts() {
