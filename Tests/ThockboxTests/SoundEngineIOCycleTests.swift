@@ -183,9 +183,14 @@ final class SoundEngineIOCycleTests: XCTestCase {
 }
 
 /// Lengthens the I/O cycle to the frame count passed as its context the
-/// moment the output starts. Called on the thread that starts the engine,
-/// from inside engine.start().
+/// moment the output starts. That is told on the thread that starts the
+/// engine, from inside engine.start(), and there the cycle is lengthened.
+/// The output also tells of its running from its own I/O thread, and a
+/// call into the unit from there waits for a lock that a stop() on the main
+/// thread holds while it waits for that very thread: the test then never
+/// ended. Nothing is asked of the unit from any thread but the main one.
 private let lengthenCycleOnStart: AudioUnitPropertyListenerProc = { context, unit, _, _, _ in
+    guard Thread.isMainThread else { return }
     var size = UInt32(MemoryLayout<UInt32>.size)
     var running: UInt32 = 0
     AudioUnitGetProperty(unit, kAudioOutputUnitProperty_IsRunning, kAudioUnitScope_Global, 0, &running, &size)
