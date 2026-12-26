@@ -42,19 +42,41 @@ struct TryItField: View {
     }
 }
 
+/// How the app icon shows that it's pressed.
+struct IconPress: Equatable {
+    var scale: CGFloat = 1
+    var opacity: Double = 1
+    /// How it gets there and back; nil is at once.
+    var animation: Animation?
+
+    /// It sinks, as a key does. With Reduce Motion on in System Settings ›
+    /// Accessibility › Motion nothing moves: it dims instead, at once.
+    init(pressed: Bool, reduceMotion: Bool) {
+        if reduceMotion {
+            opacity = pressed ? 0.75 : 1
+        } else {
+            scale = pressed ? 0.92 : 1
+            animation = .easeOut(duration: 0.08)
+        }
+    }
+}
+
 /// The app icon, pressable like a key: it sinks and plays the current set's
 /// space bar on press and release. A small thing for idle clicks.
 struct TappableAppIcon: View {
     @ObservedObject var state: AppState
     var size: CGFloat = 64
     @State private var pressed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let look = IconPress(pressed: pressed, reduceMotion: reduceMotion)
         Image(nsImage: NSApp.applicationIconImage)
             .resizable()
             .frame(width: size, height: size)
-            .scaleEffect(pressed ? 0.92 : 1)
-            .animation(.easeOut(duration: 0.08), value: pressed)
+            .scaleEffect(look.scale)
+            .opacity(look.opacity)
+            .animation(look.animation, value: pressed)
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { _ in
                     guard !pressed else { return }

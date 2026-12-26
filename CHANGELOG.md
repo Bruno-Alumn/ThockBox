@@ -58,6 +58,9 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   Display, the menu bar icon is drawn solid while sounds are off or
   muted. Dimmed, as it is otherwise, it was hard to find at all.
 
+- With **Reduce Motion** on, the app icon in the Welcome window dims
+  when pressed and no longer sinks.
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS
