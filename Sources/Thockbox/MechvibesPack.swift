@@ -39,27 +39,35 @@ enum MechvibesPack {
         if let definitions = config["definitions"] as? [String: Any],
            definitions.values.contains(where: { $0 is [String: Any] }) {
             let shared = config["audio_file"] as? String
+            // What each key says: its recording, and which parts of it are
+            // its press and its release.
+            var keys: [(keyClass: KeyClass, file: String, timing: [[Double]])] = []
             for (code, value) in inOrder(definitions) {
-                guard let definition = value as? [String: Any] else { continue }
-                let own = definition["audio_file"] as? String
-                guard let file = own ?? shared else { continue }
-                let keyClass = keyClass(forCode: code)
-                // Each of the two by its place, the second being the
-                // release: one that can't be read left the other unread
-                // too, and the key with no timing at all.
-                let timing = ((definition["timing"] as? [Any]) ?? []).prefix(2).map { $0 as? [Double] }
-                let spans = timing.enumerated().compactMap { index, pair -> (up: Bool, span: ClosedRange<Double>)? in
-                    guard let pair, pair.count == 2, pair[1] > pair[0] else { return nil }
-                    return (index == 1, pair[0]...pair[1])
+                guard let definition = value as? [String: Any],
+                      let file = definition["audio_file"] as? String ?? shared else { continue }
+                keys.append((keyClass(forCode: code), file, (definition["timing"] as? [[Double]]) ?? []))
+            }
+            func parts(_ timing: [[Double]]) -> [(up: Bool, span: ClosedRange<Double>)] {
+                timing.prefix(2).enumerated().compactMap { index, pair in
+                    pair.count == 2 && pair[1] > pair[0] ? (index == 1, pair[0]...pair[1]) : nil
                 }
-                // No timing is the whole file, for a key with a file of its
-                // own. Of the recording every key shares it was every key
-                // in it, played for this one.
-                if spans.isEmpty, own != nil, timing.allSatisfy({ $0 == nil }) {
-                    clips.append(Clip(keyClass: keyClass, up: false, file: file, span: nil))
+            }
+            // By the file, however it's spelled ("a.wav", "./a.wav").
+            func path(_ file: String) -> String {
+                URL(fileURLWithPath: "/").appendingPathComponent(file).standardizedFileURL.path
+            }
+            // A recording that keys are cut from holds more than one key.
+            let cutFrom = Set(keys.filter { !parts($0.timing).isEmpty }.map { path($0.file) })
+            for key in keys {
+                // No timing, or none that can be read, is the whole file:
+                // one click for every key, or a file of the key's own. Not
+                // the whole of a recording other keys are cut from, which
+                // is every key in it, played for this one.
+                if key.timing.isEmpty, !cutFrom.contains(path(key.file)) {
+                    clips.append(Clip(keyClass: key.keyClass, up: false, file: key.file, span: nil))
                 }
-                for (up, span) in spans {
-                    clips.append(Clip(keyClass: keyClass, up: up, file: file, span: span))
+                for (up, span) in parts(key.timing) {
+                    clips.append(Clip(keyClass: key.keyClass, up: up, file: key.file, span: span))
                 }
             }
         } else if let defines = config["defines"] as? [String: Any] {
@@ -104,7 +112,8 @@ enum MechvibesPack {
     /// app while it was read, and an hour would take six times that.
     static let mostSamples = 10 * 60 * 48_000 * 2
 
-    static func importPack(from folder: URL, into directory: URL, mostSamples: Int = mostSamples) throws -> String {
+    static func importPack(from folder: URL, into directory: URL, mostSamples: Int = mostSamples,
+                           mostSeconds: TimeInterval = UserPacks.mostSeconds) throws -> String {
         let config = folder.appendingPathComponent("config.json")
         guard (UserPacks.size(of: config) ?? .max) <= UserPacks.largestManifest else {
             throw UserPacks.ImportError(errorDescription: "This pack's config.json is larger than a pack's can be.")
@@ -128,6 +137,10 @@ enum MechvibesPack {
             // short recording cut into hundreds of long keys that overlap
             // came to far more than the recording.
             var cut = 0
+            // And in seconds, which is what a set's sounds are held by
+            // once it plays, whatever they were recorded at: a set that
+            // was added here can be exported and added again.
+            var seconds: TimeInterval = 0
             // Many keys share one recording, often across rows; write each
             // slice once and point every key that uses it at the same file.
             struct Slice: Hashable { let file: String; let span: ClosedRange<Double>?; let up: Bool }
@@ -160,7 +173,8 @@ enum MechvibesPack {
                     var name: String?
                     if let slice = slice(source, clip.span) {
                         cut += Int(slice.frameLength) * Int(slice.format.channelCount)
-                        guard cut <= mostSamples else {
+                        seconds += Double(slice.frameLength) / slice.format.sampleRate
+                        guard cut <= mostSamples, UserPacks.fits(seconds, in: mostSeconds) else {
                             throw UserPacks.ImportError(errorDescription:
                                 "This pack's sounds come to more than about ten minutes in all.")
                         }

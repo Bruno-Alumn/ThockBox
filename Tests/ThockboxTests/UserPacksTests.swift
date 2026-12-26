@@ -239,9 +239,27 @@ final class UserPacksTests: XCTestCase {
         for (sources, named) in [([desk, loft], "Desk"), ([loose, loft], "Loft"), ([loose, mechvibes], "Mech"),
                                  ([loose, desk.appendingPathComponent("pack.json")], "Desk")] {
             XCTAssertThrowsError(try UserPacks.importPack(from: sources, into: library), "\(sources.map(\.lastPathComponent))") { error in
-                XCTAssertEqual(error.localizedDescription, "“\(named)” is a switch set of its own. Add switch sets one at a time.")
+                XCTAssertEqual(error.localizedDescription,
+                               "“\(named)” is a switch set of its own. Add it by itself, one switch set at a time.")
             }
         }
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0)
+        // Everything in a set's folder, selected, is that set: so are its
+        // folder and its pack.json together.
+        let stray = try recordings("Stray", ["z.mp3": "press/SPACE.mp3"])
+        for sources in [[desk.appendingPathComponent("x.mp3"), desk.appendingPathComponent("y.mp3"), desk.appendingPathComponent("pack.json")],
+                        [desk, desk.appendingPathComponent("pack.json")],
+                        [mechvibes.appendingPathComponent("sound.mp3"), mechvibes.appendingPathComponent("config.json")]] {
+            let id = try UserPacks.importPack(from: sources, into: library)
+            let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+            let isDesk = sources[0].path.hasPrefix(desk.path)
+            XCTAssertEqual(added.name, isDesk ? "Desk" : "Mech")
+            if isDesk { XCTAssertEqual(added.samples(for: .enter, up: false), ["y.mp3"], "as its pack.json says") }
+            try FileManager.default.removeItem(at: added.url)
+        }
+        // With anything from somewhere else, it isn't.
+        XCTAssertThrowsError(try UserPacks.importPack(from: [desk.appendingPathComponent("x.mp3"), desk.appendingPathComponent("pack.json"),
+                                                             stray.appendingPathComponent("z.mp3")], into: library))
         XCTAssertEqual(SoundPack.discover(in: library).count, 0)
         // One at a time, each as its pack.json says.
         for set in [desk, loft] {
@@ -283,6 +301,21 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(SoundPack.discover(in: library).map(\.id), ["user-big"])
         try Data(manifest.utf8).write(to: set.appendingPathComponent("pack.json"))
         XCTAssertNoThrow(try UserPacks.importPack(from: [set], into: library))
+
+        // One within the limit as it's read can be over it as it's
+        // written, an entry to a line: added so, it was passed over each
+        // time the sets were listed, and its folder stayed, unlisted.
+        let before = SoundPack.discover(in: library).map(\.id)
+        let often = Array(repeating: #""a.mp3""#, count: 300_000).joined(separator: ",")
+        let compact = #"{"id":"user-often","name":"Often","keys":{"default":{"down":["# + often + "]}}}"
+        XCTAssertLessThan(compact.utf8.count, UserPacks.largestManifest)
+        try Data(compact.utf8).write(to: set.appendingPathComponent("pack.json"))
+        XCTAssertThrowsError(try UserPacks.importPack(from: [set], into: library)) { error in
+            XCTAssertEqual(error.localizedDescription, "This folder's pack.json is larger than a switch set's can be.")
+        }
+        XCTAssertEqual(SoundPack.discover(in: library).map(\.id), before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.path).filter { !$0.hasPrefix(".") }.sorted(), before.sorted(),
+                       "and no folder left among the sets")
     }
 
     /// A set kept somewhere else, with a link to it among the sets, was
@@ -311,6 +344,19 @@ final class UserPacksTests: XCTestCase {
         try UserPacks.export(again, as: target, moveToTrash: moveToTestTrash)
         XCTAssertEqual(lstat(target.path, &info), 0)
         XCTAssertEqual(info.st_mode & S_IFMT, S_IFDIR)
+
+        // Not into the set's own folder, where the copy went on into its
+        // own copy until the path was too long: through the link, that
+        // is the folder it leads to.
+        for inside in [again.url.appendingPathComponent("Shared"), elsewhere.appendingPathComponent(other).appendingPathComponent("Shared"),
+                       elsewhere.appendingPathComponent(other).appendingPathComponent("press/Shared")] {
+            XCTAssertThrowsError(try UserPacks.export(again, as: inside), inside.path) { error in
+                XCTAssertEqual(error.localizedDescription, "A set can't be exported into its own folder. Choose another place for it.")
+            }
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: elsewhere.appendingPathComponent(other).path).sorted(),
+                       ["a.mp3", "pack.json"], "nothing was put there")
+        XCTAssertNoThrow(try UserPacks.export(again, as: elsewhere.appendingPathComponent("Beside")), "beside it is another place")
     }
 
     /// The first copy of a recording is under its own name, which fits

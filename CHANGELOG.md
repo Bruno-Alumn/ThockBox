@@ -36,29 +36,32 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   given keys by their file names, under the first one's name; sets
   with their sounds in folders weren't added at all, with "No audio
   files found". ThockBox now says which is a set of its own, and to
-  add them one at a time. Folders of plain recordings still go
-  together into one set.
+  add it by itself. Folders of plain recordings still go together
+  into one set, and everything in one set's folder, selected, is that
+  set.
 
-- A Mechvibes pack that keeps every key in one recording no longer
+- A Mechvibes pack that cuts its keys from one recording no longer
   gives a key the whole recording when the key's timing is missing or
   can't be read: that key played every key in it. It's left to the
-  pack's other sounds. And where one of a key's two timings can't be
-  read, the other is kept: both were dropped.
+  pack's other sounds. A recording no key is cut from is a key's
+  sound whole, as before.
 
 - A set kept somewhere else, with a link to it among your sets, is
   exported as the set. It was exported as the link, which leads
-  nowhere on another Mac.
+  nowhere on another Mac. And a set can't be exported into its own
+  folder, where the copy went on into its own copy until the path was
+  too long.
 
-- A set's recordings can come to ten minutes in all, as a Mechvibes
-  pack's can. Each could be ten seconds and there could be five
+- A set's recordings can come to ten minutes in all, whichever way
+  it's added. Each could be ten seconds and there could be five
   hundred, read whole when the set was chosen and at every launch
   (about 1.9 GB). And a pack.json or config.json of more than 4 MB
   isn't read: one of any size was, into memory.
 
-- A recording's name is cut to fit when it's longer here than on the
-  disk it came from (a USB stick keeps accents in one piece that a
-  Mac's disk writes apart). The set wasn't added, and the reason given
-  was the disk's.
+- In a folder of recordings, a recording's name is cut to fit when
+  it's longer here than on the disk it came from (a USB stick keeps
+  accents in one piece that a Mac's disk writes apart). The set wasn't
+  added, and the reason given was the disk's.
 
 - Recordings with one name in two folders are both added when the name
   is as long as a file's name can be. The second is kept as "2-" and

@@ -48,6 +48,12 @@ enum UserPacks {
     /// after, and held (about 1.9 GB).
     static let mostSeconds = TimeInterval(MechvibesPack.mostSamples) / (48_000 * 2)
 
+    /// Whether recordings of `seconds` in all are within `limit`: to a
+    /// hundredth, since five hundred lengths added up don't come out even.
+    static func fits(_ seconds: TimeInterval, in limit: TimeInterval) -> Bool {
+        seconds - limit <= 0.01
+    }
+
     /// The most bytes read as a set's pack.json, or a Mechvibes pack's
     /// config.json. Five hundred sounds under the longest names a file
     /// can have, each listed for several kinds of key, come to half of
@@ -177,14 +183,29 @@ enum UserPacks {
             let name = source.lastPathComponent
             return name == "config.json" || name == "pack.json" ? source.deletingLastPathComponent() : source
         }
-        if sets.count == 1 {
-            if isThockBoxPack(sets[0]) { return try importThockBoxPack(from: sets[0], into: directory, mostSeconds: mostSeconds) }
-            if MechvibesPack.isPack(sets[0]) { return try MechvibesPack.importPack(from: sets[0], into: directory) }
-        } else if let set = sets.first(where: { isThockBoxPack($0) || MechvibesPack.isPack($0) }) {
+        var oneSet = sets.count == 1 ? sets[0] : nil
+        if sets.count > 1, let set = sets.first(where: { isThockBoxPack($0) || MechvibesPack.isPack($0) }) {
+            // Several things that are one set: its folder, its pack.json,
+            // the recordings in it (everything in the folder, selected).
+            let folder = set.standardizedFileURL.path
+            let isOneSet = zip(sources, sets).allSatisfy { source, stoodFor in
+                stoodFor.standardizedFileURL.path == folder
+                    || source.deletingLastPathComponent().standardizedFileURL.path == folder
+            }
             // Chosen or dropped with others, it was taken for a folder of
             // recordings: its pack.json passed over, and its sounds given
             // keys by their names, in one set with the rest.
-            throw ImportError(errorDescription: "“\(set.lastPathComponent)” is a switch set of its own. Add switch sets one at a time.")
+            guard isOneSet else {
+                throw ImportError(errorDescription:
+                    "“\(set.lastPathComponent)” is a switch set of its own. Add it by itself, one switch set at a time.")
+            }
+            oneSet = set
+        }
+        if let oneSet {
+            if isThockBoxPack(oneSet) { return try importThockBoxPack(from: oneSet, into: directory, mostSeconds: mostSeconds) }
+            if MechvibesPack.isPack(oneSet) {
+                return try MechvibesPack.importPack(from: oneSet, into: directory, mostSeconds: mostSeconds)
+            }
         }
         let found = sources.flatMap { source -> [URL] in
             var isFolder: ObjCBool = false
@@ -226,7 +247,7 @@ enum UserPacks {
             throw refused ?? ImportError(errorDescription:
                 "These files couldn't be read as audio. This version of macOS may not support their format.")
         }
-        guard inAll <= mostSeconds else { throw ImportError.tooMuch }
+        guard fits(inAll, in: mostSeconds) else { throw ImportError.tooMuch }
 
         // Named after the chosen folder, or the folder the files are in.
         let single = sources.count == 1 ? sources[0] : nil
@@ -340,7 +361,7 @@ enum UserPacks {
             throw ImportError.tooLong(long.0)
         }
         // And the limit they have in all.
-        guard lengths.reduce(0, +) <= mostSeconds else { throw ImportError.tooMuch }
+        guard fits(lengths.reduce(0, +), in: mostSeconds) else { throw ImportError.tooMuch }
         // The name is a row in every list of sets: not a blank one.
         let name = manifest.name.trimmingCharacters(in: .whitespacesAndNewlines)
         manifest.name = name.isEmpty ? source.lastPathComponent : name
@@ -472,6 +493,13 @@ enum UserPacks {
         // else, with a link among the sets, was exported as the link,
         // which leads nowhere on another Mac.
         let source = pack.url.resolvingSymlinksInPath()
+        // Not into itself: the copy went on into its own copy, a hundred
+        // and more deep, until the path was too long to go further.
+        let place = target.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(target.lastPathComponent).path
+        guard place != source.path, !place.hasPrefix(source.path + "/") else {
+            throw ImportError(errorDescription: "A set can't be exported into its own folder. Choose another place for it.")
+        }
         guard fm.fileExists(atPath: target.path) else {
             // Whether anything at all has the name: a link to nowhere
             // isn't there to be replaced, and is there to be left alone.
@@ -586,7 +614,14 @@ enum UserPacks {
     static func write(_ manifest: SoundPackManifest, to folder: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(manifest).write(to: folder.appendingPathComponent("pack.json"))
+        let listing = try encoder.encode(manifest)
+        // As it's written, which is longer than as it was read: one that
+        // was within the limit and came out over it was added, and then
+        // passed over each time the sets were listed.
+        guard listing.count <= largestManifest else {
+            throw ImportError(errorDescription: "This folder's pack.json is larger than a switch set's can be.")
+        }
+        try listing.write(to: folder.appendingPathComponent("pack.json"))
     }
 
     /// Sorts files by name: "space", "enter"/"return" and "backspace"/

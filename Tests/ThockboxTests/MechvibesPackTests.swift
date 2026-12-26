@@ -207,12 +207,11 @@ final class MechvibesPackTests: XCTestCase {
     }
 
     /// A key whose timing is missing, or isn't one, was given the whole
-    /// recording: with one recording for the whole keyboard, that key
-    /// played every key in it. The whole file is a key's sound only where
-    /// the key names a file of its own. And a timing with one of its two
-    /// parts unreadable keeps the other, in its place: the second is the
-    /// release.
-    func testAKeyWithoutItsTimingIsNotGivenTheWholeSharedRecording() throws {
+    /// recording: with one recording that keys are cut from, that key
+    /// played every key in it. It goes without, and plays the pack's
+    /// other sounds. A recording no key is cut from is still a key's
+    /// sound, whole: a file of the key's own, or one click for every key.
+    func testAKeyWithoutItsTimingIsNotGivenTheWholeOfARecordingKeysAreCutFrom() throws {
         let config = Data(#"""
         {"audio_file":"sound.wav","definitions":{
           "KeyA":{"timing":[[0,100]]},
@@ -223,18 +222,63 @@ final class MechvibesPackTests: XCTestCase {
           "KeyF":{"audio_file":"f.wav"},
           "KeyG":{"audio_file":"g.wav","timing":[[5,60],[60,90]]},
           "KeyH":{"timing":[]},
-          "KeyI":{"audio_file":"i.wav","timing":[["a","b"]]}}}
+          "KeyI":{"audio_file":"i.wav","timing":[["a","b"]]},
+          "KeyJ":{"audio_file":"sound.wav"},
+          "KeyK":{"audio_file":"./g.wav"},
+          "KeyL":{"audio_file":"l.wav","timing":[[50,50]]},
+          "Space":{"audio_file":"space.wav","timing":[null,[60,90]]}}}
         """#.utf8)
         let clips = try MechvibesPack.plan(config: config).clips
-        let shared = clips.filter { $0.file == "sound.wav" }
-        XCTAssertFalse(shared.contains { $0.span == nil }, "never the whole of it")
-        XCTAssertEqual(Set(shared.map { "\($0.up ? "up" : "down") \($0.span?.lowerBound ?? -1) \($0.span?.upperBound ?? -1)" }),
-                       ["down 0.0 100.0", "down 100.0 200.0", "up 300.0 400.0"])
-        XCTAssertEqual(clips.filter { $0.file == "f.wav" }.map(\.span), [nil], "a file of its own, whole")
-        XCTAssertEqual(clips.filter { $0.file == "f.wav" }.map(\.up), [false])
-        XCTAssertEqual(clips.filter { $0.file == "g.wav" }.map(\.span), [5...60, 60...90])
-        XCTAssertEqual(clips.filter { $0.file == "g.wav" }.map(\.up), [false, true])
-        XCTAssertEqual(clips.filter { $0.file == "i.wav" }.map(\.span), [nil], "its own file, with no timing that can be read")
+        func parts(_ file: String) -> [String] {
+            clips.filter { $0.file == file }.map { clip in
+                (clip.up ? "up " : "down ") + (clip.span.map { "\($0.lowerBound)-\($0.upperBound)" } ?? "whole")
+            }.sorted()
+        }
+        XCTAssertEqual(parts("sound.wav"), ["down 0.0-100.0"], "the one key whose timing can be read, and never the whole")
+        XCTAssertEqual(parts("f.wav"), ["down whole"], "a file of its own")
+        XCTAssertEqual(parts("g.wav"), ["down 5.0-60.0", "up 60.0-90.0"])
+        XCTAssertEqual(parts("./g.wav"), [], "the same recording under another spelling")
+        XCTAssertEqual(parts("i.wav"), ["down whole"], "its own file, with no timing that can be read")
+        XCTAssertEqual(parts("l.wav"), [], "a timing that can be read and holds nothing: as before")
+        XCTAssertEqual(parts("space.wav"), ["down whole"], "as before: not a release alone, which left the key its press")
+        XCTAssertEqual(clips.first { $0.file == "space.wav" }?.keyClass, .space)
+
+        // One click for every key: no key is cut from it.
+        let click = Data(#"{"audio_file":"click.wav","definitions":{"KeyA":{},"KeyB":{},"Space":{"timing":"none"}}}"#.utf8)
+        let all = try MechvibesPack.plan(config: click).clips
+        XCTAssertEqual(all.map(\.file), ["click.wav", "click.wav", "click.wav"])
+        XCTAssertEqual(all.map(\.span), [nil, nil, nil])
+        XCTAssertTrue(all.contains { $0.keyClass == .space }, "Space among them")
+    }
+
+    /// A pack's sounds come to ten minutes in all at most, in seconds as
+    /// well as in what they hold: the set made of them plays at one rate
+    /// whatever they were recorded at, and a set of slow, one-channel
+    /// recordings that was added could not be added again once exported.
+    func testAPacksSoundsComeToWhatASetCanHold() throws {
+        let folder = work.appendingPathComponent("Many")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["a.mp3", "b.mp3", "c.mp3"] {
+            try FileManager.default.copyItem(at: Self.cream.appendingPathComponent("press/GENERIC_R1.mp3"),
+                                             to: folder.appendingPathComponent(name))
+        }
+        try Data(#"{"name":"Many","definitions":{"KeyA":{"audio_file":"a.mp3"},"KeyB":{"audio_file":"b.mp3"},"KeyC":{"audio_file":"c.mp3"}}}"#.utf8)
+            .write(to: folder.appendingPathComponent("config.json"))
+        let each = try XCTUnwrap(UserPacks.duration(of: folder.appendingPathComponent("a.mp3")))
+        XCTAssertThrowsError(try MechvibesPack.importPack(from: folder, into: library, mostSeconds: each * 2.5)) { error in
+            XCTAssertEqual(error.localizedDescription, "This pack's sounds come to more than about ten minutes in all.")
+        }
+        XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library, mostSeconds: each * 2.5), "and asked the usual way")
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
+        // What is added can be exported and added again, under the same limit.
+        let id = try MechvibesPack.importPack(from: folder, into: library, mostSeconds: each * 3.5)
+        let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        let exported = work.appendingPathComponent("Exported")
+        try UserPacks.export(added, as: exported)
+        XCTAssertNoThrow(try UserPacks.importPack(from: [exported], into: library, mostSeconds: each * 3.5))
+        // To a hundredth of a second: lengths added up don't come out even.
+        XCTAssertTrue(UserPacks.fits(600.004, in: 600))
+        XCTAssertFalse(UserPacks.fits(600.02, in: 600))
     }
 
     /// The name is the set's row in every list of sets. A config.json with
