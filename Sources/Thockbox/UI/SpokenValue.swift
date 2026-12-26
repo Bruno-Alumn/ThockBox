@@ -40,8 +40,9 @@ extension Shortcut {
         // Accents with a width of their own, and the apostrophes and
         // primes beside them, are letters to Unicode (ˇ ˆ ʼ) and nothing
         // a voice says: by name, without "modifier letter" before it.
-        // Not the letters written small and high before them (ʷ).
-        if ("\u{02B9}"..."\u{02FF}").contains(scalars[0]) {
+        // Not the letters written small and high, before them (ʷ) and
+        // among them (ˢ), nor the two marks that lengthen a sound (ː).
+        if ("\u{02B9}"..."\u{02FF}").contains(scalars[0]), !Self.raisedLetters.contains(scalars[0]) {
             return name.replacingOccurrences(of: "MODIFIER LETTER ", with: "").replacingOccurrences(of: "-", with: " ").capitalized
         }
         switch scalars[0].properties.generalCategory {
@@ -52,6 +53,9 @@ extension Shortcut {
             return name.replacingOccurrences(of: "-", with: " ").capitalized
         }
     }
+
+    /// Letters, in among the accents of U+02B9 to U+02FF: ː ˑ ˠ ˡ ˢ ˣ ˤ.
+    private static let raisedLetters: Set<Unicode.Scalar> = ["\u{02D0}", "\u{02D1}", "\u{02E0}", "\u{02E1}", "\u{02E2}", "\u{02E3}", "\u{02E4}"]
 
     private static let keyNames = ["↩": "Return", "⇥": "Tab", "⌫": "Delete", "⌦": "Forward Delete",
                                    "←": "Left Arrow", "→": "Right Arrow", "↓": "Down Arrow", "↑": "Up Arrow",

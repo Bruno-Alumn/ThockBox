@@ -70,8 +70,11 @@ struct Shortcut: Codable, Equatable {
     /// empty box, and is the key's number like one recorded now.
     func named(by keyName: KeyName = Shortcut.layoutKeyName) -> Shortcut {
         guard let name = Self.specialKeys[keyCode] ?? Self.name(keyCode, typing: keyName(keyCode, flags)) else {
-            let blank = key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || key.unicodeScalars.contains(where: Self.unseen.contains)
+            // Nothing of it, and not only some: a letter and the joiner
+            // after it is a name there is to see.
+            let blank = key.unicodeScalars.allSatisfy {
+                Self.unseen.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0)
+            }
             return blank ? Shortcut(keyCode: keyCode, flags: flags, key: "Key \(keyCode)") : self
         }
         return Shortcut(keyCode: keyCode, flags: flags, key: name)
@@ -168,7 +171,7 @@ struct Shortcut: Codable, Equatable {
         // stands for such a letter. By what it does there, not by its
         // class: Thai's and Lao's "am" join the same way, and are letters.
         // And by its class as well: a few marks stand apart from the
-        // letter before them (three of a Myanmar layout's vowel signs),
+        // letter before them (three of a Myanmar layout's signs),
         // and have nothing to stand on alone either.
         let marks: [Unicode.GeneralCategory] = [.nonspacingMark, .spacingMark, .enclosingMark]
         let isMark = characters.unicodeScalars.first.map { marks.contains($0.properties.generalCategory) } ?? false

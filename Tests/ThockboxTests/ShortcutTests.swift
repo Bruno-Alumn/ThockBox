@@ -334,8 +334,8 @@ final class ShortcutTests: XCTestCase {
             XCTAssertEqual(joined.spoken, "Control " + am, "said without the circle it's shown on")
         }
         // A mark by its class is one too, whether or not it joins: three
-        // of a Myanmar layout's vowel signs stand apart from what's before
-        // them, and were shown bare.
+        // of a Myanmar layout's signs stand apart from what's before them,
+        // and were shown bare.
         for mark in ["\u{102B}", "\u{102C}", "\u{1038}"] {
             XCTAssertEqual(Shortcut.shown(mark), "\u{25CC}" + mark)
         }
@@ -368,7 +368,7 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(Shortcut(keyCode: 10, flags: [.control], key: "\u{F8FF}").named(by: unnamed).display, "⌃Key 10")
         XCTAssertEqual(Shortcut(keyCode: 10, flags: [.control], key: "").named(by: unnamed).display, "⌃Key 10")
         XCTAssertEqual(Shortcut(keyCode: 10, flags: [.control], key: " ").named(by: unnamed).display, "⌃Key 10")
-        for kept in ["K", "Keypad 1", "Key 50", "§", "\u{25CC}\u{0E31}", "ß"] {
+        for kept in ["K", "Keypad 1", "Key 50", "§", "\u{25CC}\u{0E31}", "ß", "क\u{200D}", "x\u{AD}", "👨\u{200D}👩", "₹"] {
             XCTAssertEqual(Shortcut(keyCode: 10, flags: [.control], key: kept).named(by: unnamed).key, kept)
         }
         XCTAssertEqual(Shortcut(keyCode: 110, flags: [.control], key: "\u{10}").named(by: { _, _ in "x" }).display, "⌃X",

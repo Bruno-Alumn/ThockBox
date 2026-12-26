@@ -72,7 +72,7 @@ final class SpokenValueTests: XCTestCase {
         for (key, name) in names {
             XCTAssertEqual(Shortcut(keyCode: 0, flags: [.control, .command], key: key).spoken, "Control Command \(name)")
         }
-        for key in ["ʷ", "ʰ", "ー", "ـ", "ๆ", "々"] {
+        for key in ["ʷ", "ʰ", "ー", "ـ", "ๆ", "々", "ː", "ˑ", "ˠ", "ˡ", "ˢ", "ˣ", "ˤ"] {
             XCTAssertEqual(Shortcut(keyCode: 0, flags: [.control], key: key).spoken, "Control \(key)")
         }
     }

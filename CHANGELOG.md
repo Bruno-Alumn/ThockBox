@@ -119,7 +119,7 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   of a Thai or Devanagari layout, shows it on a dotted circle, where it
   sat on the ⌃ before it; so does one that types a letter that joins
   the same way (Thai's and Lao's "am"), and a mark that stands apart
-  (three of a Myanmar layout's vowel signs). And VoiceOver names the
+  (three of a Myanmar layout's signs). And VoiceOver names the
   punctuation of other layouts (§ ´ ¨ ¡ ¥) as it does a comma.
 
 - With **Scrolling** sounds on, every tick is the same soft tick, and
