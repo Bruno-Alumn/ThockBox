@@ -42,6 +42,16 @@ final class KeyListenerTests: XCTestCase {
         return event
     }
 
+    /// The modifiers an NSEvent made from `event` reports, without the "not
+    /// coalesced" marker. AppKit leaves the marker out in a process that
+    /// has made no window yet and keeps it in one that has, the app among
+    /// them: compared with it, these tests passed or failed by which test
+    /// ran before them.
+    private func modifiers(ofNSEventFrom event: CGEvent) -> NSEvent.ModifierFlags? {
+        NSEvent(cgEvent: event)?.modifierFlags
+            .subtracting(NSEvent.ModifierFlags(rawValue: UInt(CGEventFlags.maskNonCoalesced.rawValue)))
+    }
+
     /// The tap reads keys from the CGEvent itself; they come out as an
     /// NSEvent made from it would report them.
     func testTappedKeysReportWhatNSEventWould() throws {
@@ -54,7 +64,7 @@ final class KeyListenerTests: XCTestCase {
         guard case let .keyDown(code, isRepeat, flags)? = heard.last else { return XCTFail("no key down") }
         XCTAssertEqual(code, Shortcut.standard.keyCode)
         XCTAssertFalse(isRepeat)
-        XCTAssertEqual(flags, NSEvent(cgEvent: press)?.modifierFlags)
+        XCTAssertEqual(flags, modifiers(ofNSEventFrom: press))
         XCTAssertTrue(Shortcut.standard.matches(keyCode: code, flags: flags))
 
         press.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
@@ -79,7 +89,7 @@ final class KeyListenerTests: XCTestCase {
         XCTAssertEqual(down.type, .flagsChanged)
         listener.tapped(down.type, down)
         guard case let .keyDown(56, false, flags)? = heard.last else { return XCTFail("shift went down") }
-        XCTAssertEqual(flags, NSEvent(cgEvent: down)?.modifierFlags)
+        XCTAssertEqual(flags, modifiers(ofNSEventFrom: down))
 
         let up = try keyEvent(leftShift, down: false, flags: [])
         listener.tapped(up.type, up)
