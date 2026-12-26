@@ -113,9 +113,9 @@ page. ThockBox reads [Mechvibes](https://github.com/hainguyents13/mechvibes)
 packs, sets exported from ThockBox, and plain folders of recordings: files
 named with *space*, *return* or *backspace* play for those keys, files named
 with *up* or *release* play when a key is let go. Your own recordings can be
-WAV, MP3, CAF, AIFF or M4A; ones longer than 10 seconds are left out. Added
-sets are trimmed and loudness-matched like the built-in ones, and survive
-updates.
+WAV, MP3, CAF, AIFF or M4A; ones longer than 10 seconds are left out. Sets
+are added one at a time. Added sets are trimmed and loudness-matched like
+the built-in ones, and survive updates.
 
 <details>
 <summary><strong>Settings, page by page</strong></summary>
@@ -373,7 +373,8 @@ least one `down` file; `space`, `enter`, `backspace` and `row0` to `row4`
 (top to bottom) fall back to it. `up`, the release sounds, is optional, and
 so is a top-level `"gainDb"`, the gain trim in decibels, from −24 to +12.
 Several files in a list are picked at random. WAV, MP3, CAF, AIFF and M4A
-all work, and a set takes up to 500 recordings. A pack with an invalid
+all work, and a set takes up to 500 recordings that come to ten minutes
+in all. A pack with an invalid
 `pack.json` is skipped and the reason logged.
 
 </details>

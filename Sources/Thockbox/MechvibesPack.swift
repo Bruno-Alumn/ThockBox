@@ -40,15 +40,26 @@ enum MechvibesPack {
            definitions.values.contains(where: { $0 is [String: Any] }) {
             let shared = config["audio_file"] as? String
             for (code, value) in inOrder(definitions) {
-                guard let definition = value as? [String: Any],
-                      let file = definition["audio_file"] as? String ?? shared else { continue }
+                guard let definition = value as? [String: Any] else { continue }
+                let own = definition["audio_file"] as? String
+                guard let file = own ?? shared else { continue }
                 let keyClass = keyClass(forCode: code)
-                let timing = (definition["timing"] as? [[Double]]) ?? []
-                if timing.isEmpty {
+                // Each of the two by its place, the second being the
+                // release: one that can't be read left the other unread
+                // too, and the key with no timing at all.
+                let timing = ((definition["timing"] as? [Any]) ?? []).prefix(2).map { $0 as? [Double] }
+                let spans = timing.enumerated().compactMap { index, pair -> (up: Bool, span: ClosedRange<Double>)? in
+                    guard let pair, pair.count == 2, pair[1] > pair[0] else { return nil }
+                    return (index == 1, pair[0]...pair[1])
+                }
+                // No timing is the whole file, for a key with a file of its
+                // own. Of the recording every key shares it was every key
+                // in it, played for this one.
+                if spans.isEmpty, own != nil, timing.allSatisfy({ $0 == nil }) {
                     clips.append(Clip(keyClass: keyClass, up: false, file: file, span: nil))
                 }
-                for (index, pair) in timing.prefix(2).enumerated() where pair.count == 2 && pair[1] > pair[0] {
-                    clips.append(Clip(keyClass: keyClass, up: index == 1, file: file, span: pair[0]...pair[1]))
+                for (up, span) in spans {
+                    clips.append(Clip(keyClass: keyClass, up: up, file: file, span: span))
                 }
             }
         } else if let defines = config["defines"] as? [String: Any] {
@@ -94,7 +105,11 @@ enum MechvibesPack {
     static let mostSamples = 10 * 60 * 48_000 * 2
 
     static func importPack(from folder: URL, into directory: URL, mostSamples: Int = mostSamples) throws -> String {
-        let plan = try plan(config: Data(contentsOf: folder.appendingPathComponent("config.json")))
+        let config = folder.appendingPathComponent("config.json")
+        guard (UserPacks.size(of: config) ?? .max) <= UserPacks.largestManifest else {
+            throw UserPacks.ImportError(errorDescription: "This pack's config.json is larger than a pack's can be.")
+        }
+        let plan = try plan(config: Data(contentsOf: config))
         // Each sound is a slice written out as a file of its own. A pack
         // has a press and a release for each key at most; a config.json
         // with thousands isn't a keyboard (see UserPacks.mostSounds).

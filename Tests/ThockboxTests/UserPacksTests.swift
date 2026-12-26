@@ -122,7 +122,218 @@ final class UserPacksTests: XCTestCase {
         let copy = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
         XCTAssertEqual(copy.name, "Desk Board")
         XCTAssertEqual(copy.manifest.keys.mapValues(\.down), original.manifest.keys.mapValues(\.down))
+        XCTAssertEqual(copy.manifest.keys.mapValues(\.up), original.manifest.keys.mapValues(\.up))
         XCTAssertEqual(copy.samples(for: .space, up: false), ["space.mp3"])
+
+        // As its pack.json says, where the names say otherwise: the
+        // recording called "space" plays for Return, and the one called
+        // "up" is a press.
+        var edited = original.manifest
+        edited.keys = ["default": .init(down: ["a.mp3", "up.mp3"], up: nil), "enter": .init(down: ["space.mp3"], up: ["a.mp3"])]
+        try UserPacks.write(edited, to: exported)
+        let again = try UserPacks.importPack(from: [exported], into: library)
+        let changed = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == again })
+        XCTAssertEqual(changed.manifest.keys.mapValues(\.down), ["default": ["a.mp3", "up.mp3"], "enter": ["space.mp3"]])
+        XCTAssertEqual(changed.manifest.keys.mapValues(\.up), ["default": nil, "enter": ["a.mp3"]])
+        XCTAssertEqual(changed.samples(for: .enter, up: false), ["space.mp3"])
+    }
+
+    /// A CAF file whose header promises `frames` of sound, with none of it
+    /// written after the header: it opens, says how long it is, and holds
+    /// nothing to play.
+    private func headerOnly(at url: URL, promising frames: Int64 = 1_000) throws {
+        var header = Data()
+        func bigEndian<T: FixedWidthInteger>(_ value: T) {
+            withUnsafeBytes(of: value.bigEndian) { header.append(contentsOf: $0) }
+        }
+        header.append(contentsOf: Array("caff".utf8)); bigEndian(UInt16(1)); bigEndian(UInt16(0))
+        header.append(contentsOf: Array("desc".utf8)); bigEndian(Int64(32))
+        bigEndian(Double(8_000).bitPattern)
+        header.append(contentsOf: Array("lpcm".utf8)); bigEndian(UInt32(0))
+        bigEndian(UInt32(1)); bigEndian(UInt32(1)); bigEndian(UInt32(1)); bigEndian(UInt32(8))
+        header.append(contentsOf: Array("data".utf8)); bigEndian(frames + 4); bigEndian(UInt32(0))
+        try header.write(to: url)
+    }
+
+    /// A recording that opens and says how long it is, with nothing in it
+    /// to play (a copy that stopped part-way), was taken for its word:
+    /// the set was added and selected, and its keys were silent.
+    func testARecordingWithNothingToPlayIsNotTaken() throws {
+        let damaged = work.appendingPathComponent("damaged.caf")
+        try headerOnly(at: damaged)
+        XCTAssertEqual(try AVAudioFile(forReading: damaged).length, 1_000, "it says it holds sound")
+        XCTAssertNil(UserPacks.duration(of: damaged))
+        XCTAssertThrowsError(try UserPacks.importPack(from: [damaged], into: library)) { error in
+            XCTAssertTrue(error.localizedDescription.hasPrefix("These files couldn't be read as audio."), error.localizedDescription)
+        }
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0)
+
+        // Among recordings that play, it's left out like any other that doesn't.
+        let folder = try recordings("Stick", ["key.mp3": "press/GENERIC_R1.mp3"])
+        try headerOnly(at: folder.appendingPathComponent("damaged.caf"))
+        let id = try UserPacks.importPack(from: [folder], into: library)
+        let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        XCTAssertEqual(added.manifest.keys["default"]?.down, ["key.mp3"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: added.url.path).sorted(), ["key.mp3", "pack.json"])
+
+        // And a set that lists it is refused, naming it.
+        let made = try recordings("Made", ["a.mp3": "press/GENERIC_R1.mp3"])
+        try headerOnly(at: made.appendingPathComponent("b.caf"))
+        try UserPacks.write(SoundPackManifest(id: "made", name: "Made", attribution: nil, license: nil,
+                                              keys: ["default": .init(down: ["a.mp3", "b.caf"], up: nil)], gainDb: nil), to: made)
+        XCTAssertThrowsError(try UserPacks.importPack(from: [made], into: library)) { error in
+            XCTAssertEqual(error.localizedDescription, "This set lists sounds that are missing or can't be played: b.caf.")
+        }
+        XCTAssertEqual(SoundPack.discover(in: library).count, 1)
+        // What plays is still taken for what it is.
+        XCTAssertEqual(try XCTUnwrap(UserPacks.duration(of: folder.appendingPathComponent("key.mp3"))), 0.2, accuracy: 0.19)
+    }
+
+    /// Each recording can be as long as a key, and there can be hundreds:
+    /// five hundred of ten seconds are read whole at every launch and held
+    /// (about 1.9 GB). A set's recordings come to ten minutes in all at
+    /// most, as a Mechvibes pack's do.
+    func testRecordingsThatComeToMoreThanASetHoldsAreRefused() throws {
+        XCTAssertEqual(UserPacks.mostSeconds, 600)
+        XCTAssertEqual(UserPacks.mostSeconds, Double(MechvibesPack.mostSamples) / (48_000 * 2), "what a Mechvibes pack may hold")
+        let folder = try recordings("Many", ["a.mp3": "press/GENERIC_R1.mp3", "b.mp3": "press/GENERIC_R1.mp3",
+                                             "c.mp3": "press/GENERIC_R1.mp3"])
+        let each = try XCTUnwrap(UserPacks.duration(of: folder.appendingPathComponent("a.mp3")))
+        XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library, mostSeconds: each * 2.5)) { error in
+            XCTAssertEqual(error.localizedDescription, UserPacks.ImportError.tooMuch.errorDescription)
+        }
+        XCTAssertEqual(UserPacks.ImportError.tooMuch.errorDescription,
+                       "These recordings come to more than 10 minutes in all. Add recordings of single key presses.")
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
+        XCTAssertNoThrow(try UserPacks.importPack(from: [folder], into: library, mostSeconds: each * 3.5))
+
+        // The same for a set with a pack.json, by what it lists.
+        try UserPacks.write(SoundPackManifest(id: "many", name: "Many", attribution: nil, license: nil,
+                                              keys: ["default": .init(down: ["a.mp3", "b.mp3"], up: ["c.mp3"])], gainDb: nil), to: folder)
+        XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library, mostSeconds: each * 2.5)) { error in
+            XCTAssertEqual(error.localizedDescription, UserPacks.ImportError.tooMuch.errorDescription)
+        }
+        XCTAssertEqual(SoundPack.discover(in: library).count, 1)
+        XCTAssertNoThrow(try UserPacks.importPack(from: [folder], into: library, mostSeconds: each * 3.5))
+        XCTAssertNoThrow(try UserPacks.importPack(from: [folder], into: library), "and far within the real limit")
+    }
+
+    /// Two sets chosen or dropped together were added as one: their
+    /// pack.json files were passed over, and the recordings of both were
+    /// given keys by their file names under the first one's name. Each is
+    /// a set of its own, and is added alone.
+    func testTwoSetsAreNotAddedAsOne() throws {
+        func exported(_ name: String, enterPlays file: String) throws -> URL {
+            let folder = try recordings(name, ["x.mp3": "press/GENERIC_R1.mp3", "y.mp3": "press/SPACE.mp3"])
+            try UserPacks.write(SoundPackManifest(id: "user-\(name.lowercased())", name: name, attribution: nil, license: nil,
+                                                  keys: ["default": .init(down: ["x.mp3"], up: nil),
+                                                         "enter": .init(down: [file], up: nil)], gainDb: nil), to: folder)
+            return folder
+        }
+        let desk = try exported("Desk", enterPlays: "y.mp3")
+        let loft = try exported("Loft", enterPlays: "y.mp3")
+        let loose = try recordings("Loose", ["key.mp3": "press/GENERIC_R1.mp3"])
+        let mechvibes = try recordings("Mech", ["sound.mp3": "press/GENERIC_R1.mp3"])
+        try Data(#"{"name":"Mech","defines":{"30":"sound.mp3"}}"#.utf8).write(to: mechvibes.appendingPathComponent("config.json"))
+
+        for (sources, named) in [([desk, loft], "Desk"), ([loose, loft], "Loft"), ([loose, mechvibes], "Mech"),
+                                 ([loose, desk.appendingPathComponent("pack.json")], "Desk")] {
+            XCTAssertThrowsError(try UserPacks.importPack(from: sources, into: library), "\(sources.map(\.lastPathComponent))") { error in
+                XCTAssertEqual(error.localizedDescription, "“\(named)” is a switch set of its own. Add switch sets one at a time.")
+            }
+        }
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0)
+        // One at a time, each as its pack.json says.
+        for set in [desk, loft] {
+            let id = try UserPacks.importPack(from: [set], into: library)
+            let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+            XCTAssertEqual(added.samples(for: .enter, up: false), ["y.mp3"])
+        }
+        // Folders of recordings still go together into one.
+        let more = try recordings("More", ["other.mp3": "press/SPACE.mp3"])
+        let id = try UserPacks.importPack(from: [loose, more], into: library)
+        XCTAssertEqual(try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id }).manifest.keys["default"]?.down,
+                       ["key.mp3", "other.mp3"])
+    }
+
+    /// A pack.json or config.json is read whole. One of any size was: a
+    /// file of gigabytes with that name took the memory it asked for.
+    func testAPackJSONLargerThanASetsCanBeIsNotRead() throws {
+        let padding = String(repeating: " ", count: UserPacks.largestManifest)
+        let set = try recordings("Big", ["a.mp3": "press/GENERIC_R1.mp3"])
+        let manifest = #"{"id":"user-big","name":"Big","keys":{"default":{"down":["a.mp3"]}}}"#
+        try Data((manifest + padding).utf8).write(to: set.appendingPathComponent("pack.json"))
+        XCTAssertThrowsError(try UserPacks.importPack(from: [set], into: library)) { error in
+            XCTAssertEqual(error.localizedDescription, "This folder's pack.json is larger than a switch set's can be.")
+        }
+        let pack = try recordings("Mech", ["sound.mp3": "press/GENERIC_R1.mp3"])
+        try Data((#"{"name":"Mech","defines":{"30":"sound.mp3"}}"# + padding).utf8).write(to: pack.appendingPathComponent("config.json"))
+        XCTAssertThrowsError(try UserPacks.importPack(from: [pack], into: library)) { error in
+            XCTAssertEqual(error.localizedDescription, "This pack's config.json is larger than a pack's can be.")
+        }
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0)
+
+        // Nor one put among the sets by hand, which is read each time the
+        // menu opens.
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: set, to: library.appendingPathComponent("user-big"))
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0)
+        // Within the limit, both are read as before.
+        try Data(manifest.utf8).write(to: library.appendingPathComponent("user-big/pack.json"))
+        XCTAssertEqual(SoundPack.discover(in: library).map(\.id), ["user-big"])
+        try Data(manifest.utf8).write(to: set.appendingPathComponent("pack.json"))
+        XCTAssertNoThrow(try UserPacks.importPack(from: [set], into: library))
+    }
+
+    /// A set kept somewhere else, with a link to it among the sets, was
+    /// exported as the link: on another Mac it leads nowhere.
+    func testASetThatIsALinkIsExportedAsItsFolder() throws {
+        let elsewhere = work.appendingPathComponent("Drive")
+        let folder = try recordings("Loft", ["a.mp3": "press/GENERIC_R1.mp3"])
+        let id = try UserPacks.importPack(from: [folder], into: elsewhere)
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: library.appendingPathComponent(id),
+                                                   withDestinationURL: elsewhere.appendingPathComponent(id))
+        let linked = try XCTUnwrap(SoundPack.discover(in: library).first)
+        let target = work.appendingPathComponent("Shared Loft")
+        try UserPacks.export(linked, as: target)
+        var info = stat()
+        XCTAssertEqual(lstat(target.path, &info), 0)
+        XCTAssertEqual(info.st_mode & S_IFMT, S_IFDIR, "a folder, not a link to one")
+        try FileManager.default.removeItem(at: elsewhere)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: target.path).sorted(), ["a.mp3", "pack.json"])
+        // And over a folder that's there.
+        let other = try UserPacks.importPack(from: [folder], into: elsewhere)
+        try FileManager.default.removeItem(at: library.appendingPathComponent(id))
+        try FileManager.default.createSymbolicLink(at: library.appendingPathComponent(other),
+                                                   withDestinationURL: elsewhere.appendingPathComponent(other))
+        let again = try XCTUnwrap(SoundPack.discover(in: library).first)
+        try UserPacks.export(again, as: target, moveToTrash: moveToTestTrash)
+        XCTAssertEqual(lstat(target.path, &info), 0)
+        XCTAssertEqual(info.st_mode & S_IFMT, S_IFDIR)
+    }
+
+    /// The first copy of a recording is under its own name, which fits
+    /// the disk it came from and not always this one: a name from a USB
+    /// stick with its accents written in one piece is longer here, where
+    /// they're written apart. It was copied uncut, and the set refused in
+    /// the disk's words. Cut to fit, like a second copy's.
+    func testAFirstCopysNameIsCutToFitToo() throws {
+        let long = String(repeating: "\u{E9}", count: 200) + " release.wav"
+        XCTAssertGreaterThan(long.decomposedStringWithCanonicalMapping.utf16.count, 255)
+        let name = UserPacks.targetName(for: long) { _ in false }
+        XCTAssertLessThanOrEqual(name.decomposedStringWithCanonicalMapping.utf16.count, 255)
+        XCTAssertTrue(name.hasSuffix(".wav"))
+        XCTAssertTrue(name.hasPrefix("\u{E9}\u{E9}"))
+        XCTAssertNoThrow(try Data("x".utf8).write(to: work.appendingPathComponent(name)), "a name the disk takes")
+        let second = UserPacks.targetName(for: long) { $0 == name }
+        XCTAssertTrue(second.hasPrefix("2-\u{E9}"))
+        XCTAssertLessThanOrEqual(second.decomposedStringWithCanonicalMapping.utf16.count, 255)
+        XCTAssertNoThrow(try Data("x".utf8).write(to: work.appendingPathComponent(second)))
+        // Names that fit are as they were.
+        XCTAssertEqual(UserPacks.targetName(for: "key.wav") { _ in false }, "key.wav")
+        XCTAssertEqual(UserPacks.targetName(for: "key.wav") { $0 == "key.wav" }, "2-key.wav")
+        XCTAssertEqual(UserPacks.targetName(for: "key.wav") { ["key.wav", "2-key.wav"].contains($0) }, "3-key.wav")
     }
 
     /// The name offered in the save panel when a set is exported is the

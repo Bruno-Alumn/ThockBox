@@ -206,6 +206,37 @@ final class MechvibesPackTests: XCTestCase {
         XCTAssertEqual(try MechvibesPack.plan(config: config).clips.map(\.keyClass), [.row2])
     }
 
+    /// A key whose timing is missing, or isn't one, was given the whole
+    /// recording: with one recording for the whole keyboard, that key
+    /// played every key in it. The whole file is a key's sound only where
+    /// the key names a file of its own. And a timing with one of its two
+    /// parts unreadable keeps the other, in its place: the second is the
+    /// release.
+    func testAKeyWithoutItsTimingIsNotGivenTheWholeSharedRecording() throws {
+        let config = Data(#"""
+        {"audio_file":"sound.wav","definitions":{
+          "KeyA":{"timing":[[0,100]]},
+          "KeyB":{"timing":[[100,200],null]},
+          "KeyC":{},
+          "KeyD":{"timing":"soon"},
+          "KeyE":{"timing":[null,[300,400]]},
+          "KeyF":{"audio_file":"f.wav"},
+          "KeyG":{"audio_file":"g.wav","timing":[[5,60],[60,90]]},
+          "KeyH":{"timing":[]},
+          "KeyI":{"audio_file":"i.wav","timing":[["a","b"]]}}}
+        """#.utf8)
+        let clips = try MechvibesPack.plan(config: config).clips
+        let shared = clips.filter { $0.file == "sound.wav" }
+        XCTAssertFalse(shared.contains { $0.span == nil }, "never the whole of it")
+        XCTAssertEqual(Set(shared.map { "\($0.up ? "up" : "down") \($0.span?.lowerBound ?? -1) \($0.span?.upperBound ?? -1)" }),
+                       ["down 0.0 100.0", "down 100.0 200.0", "up 300.0 400.0"])
+        XCTAssertEqual(clips.filter { $0.file == "f.wav" }.map(\.span), [nil], "a file of its own, whole")
+        XCTAssertEqual(clips.filter { $0.file == "f.wav" }.map(\.up), [false])
+        XCTAssertEqual(clips.filter { $0.file == "g.wav" }.map(\.span), [5...60, 60...90])
+        XCTAssertEqual(clips.filter { $0.file == "g.wav" }.map(\.up), [false, true])
+        XCTAssertEqual(clips.filter { $0.file == "i.wav" }.map(\.span), [nil], "its own file, with no timing that can be read")
+    }
+
     /// The name is the set's row in every list of sets. A config.json with
     /// an empty one used to add a blank row; the folder's name stands in.
     func testAPackWithoutANameIsNamedAfterItsFolder() throws {

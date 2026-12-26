@@ -24,6 +24,42 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   And a file that isn't a settings file at all is refused as "not a
   ThockBox settings file", like any other that isn't one.
 
+- A recording with nothing in it to play isn't taken into a set. One
+  that opens and says how long it is, with no sound after that (a copy
+  that stopped part-way), was taken at its word: alone, it made a set
+  that was added, selected, and silent on every key. It's left out
+  like any file that isn't audio, and a set that lists it is refused
+  by name.
+
+- Two sets chosen or dropped together are no longer added as one. The
+  pack.json of each was passed over and the recordings of both were
+  given keys by their file names, under the first one's name; sets
+  with their sounds in folders weren't added at all, with "No audio
+  files found". ThockBox now says which is a set of its own, and to
+  add them one at a time. Folders of plain recordings still go
+  together into one set.
+
+- A Mechvibes pack that keeps every key in one recording no longer
+  gives a key the whole recording when the key's timing is missing or
+  can't be read: that key played every key in it. It's left to the
+  pack's other sounds. And where one of a key's two timings can't be
+  read, the other is kept: both were dropped.
+
+- A set kept somewhere else, with a link to it among your sets, is
+  exported as the set. It was exported as the link, which leads
+  nowhere on another Mac.
+
+- A set's recordings can come to ten minutes in all, as a Mechvibes
+  pack's can. Each could be ten seconds and there could be five
+  hundred, read whole when the set was chosen and at every launch
+  (about 1.9 GB). And a pack.json or config.json of more than 4 MB
+  isn't read: one of any size was, into memory.
+
+- A recording's name is cut to fit when it's longer here than on the
+  disk it came from (a USB stick keeps accents in one piece that a
+  Mac's disk writes apart). The set wasn't added, and the reason given
+  was the disk's.
+
 - Recordings with one name in two folders are both added when the name
   is as long as a file's name can be. The second is kept as "2-" and
   the name, which was then too long: the set wasn't added, and the
@@ -244,7 +280,7 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   "ThockBox, sounds on, about 1,200 keystrokes today". It read the
   text alone, "1.2K". As much of the count is said as is shown, however
   the region writes it: with India's, 123,456 is "1.2L" and "about
-  120,000".
+  1,20,000".
 
 ## 2.3.2
 

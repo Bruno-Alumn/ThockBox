@@ -40,6 +40,20 @@ enum UserPacks {
     /// a file larger than this holds something besides a key's sound.
     static let largestSound = 64_000_000
 
+    /// The most sound a set's recordings come to, in seconds: ten
+    /// minutes, which is what a Mechvibes pack's may (see
+    /// MechvibesPack.mostSamples). Each recording can be as long as a
+    /// key and there can be hundreds: five hundred of ten seconds were
+    /// taken, read whole when the set was chosen and at every launch
+    /// after, and held (about 1.9 GB).
+    static let mostSeconds = TimeInterval(MechvibesPack.mostSamples) / (48_000 * 2)
+
+    /// The most bytes read as a set's pack.json, or a Mechvibes pack's
+    /// config.json. Five hundred sounds under the longest names a file
+    /// can have, each listed for several kinds of key, come to half of
+    /// this. The file is read whole, whatever its size was.
+    static let largestManifest = 4_000_000
+
     /// Whether `url` is a file with contents, once any link is followed:
     /// not a folder, a device or a named pipe. Asked before a recording is
     /// opened. Opening a pipe waits until something writes to it, and for
@@ -57,9 +71,15 @@ enum UserPacks {
         return stat(file.path, &info) == 0 ? Int(info.st_size) : nil
     }
 
-    /// How long `file` plays, or nil if it's empty or can't be opened as audio.
+    /// How long `file` plays, or nil if it's empty or can't be read as
+    /// audio. Read, and not only opened: a file can open and say how long
+    /// it is with nothing after its header (a copy that stopped part-way).
+    /// Taken at its word, it was a set that was added, selected, and
+    /// silent on every key.
     static func duration(of file: URL) -> TimeInterval? {
-        guard isFile(file), let audio = try? AVAudioFile(forReading: file), audio.length > 0 else { return nil }
+        guard isFile(file), let audio = try? AVAudioFile(forReading: file), audio.length > 0,
+              let start = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 64),
+              (try? audio.read(into: start)) != nil, start.frameLength > 0 else { return nil }
         return Double(audio.length) / audio.fileFormat.sampleRate
     }
 
@@ -85,6 +105,9 @@ enum UserPacks {
             return ImportError(errorDescription: "ThockBox couldn't save the set where it keeps yours, in \(place). "
                 + "Check that it's a folder ThockBox can write to, then add the set again.")
         }
+
+        static let tooMuch = ImportError(errorDescription:
+            "These recordings come to more than \(Int(mostSeconds / 60)) minutes in all. Add recordings of single key presses.")
 
         static let noRoom = ImportError(errorDescription: "There isn't enough room on the disk to add this set.")
 
@@ -136,9 +159,10 @@ enum UserPacks {
     /// Copies the audio files in `sources` (files, or folders of them) into
     /// a new pack and returns its id. A Mechvibes pack folder (one with a
     /// config.json) is converted instead; see MechvibesPack.
-    static func importPack(from sources: [URL], into directory: URL = directory) throws -> String {
+    static func importPack(from sources: [URL], into directory: URL = directory,
+                           mostSeconds: TimeInterval = mostSeconds) throws -> String {
         do {
-            return try add(sources, to: directory)
+            return try add(sources, to: directory, mostSeconds: mostSeconds)
         } catch {
             let said = explained(error, saving: directory)
             if !(error is ImportError) { klog.error("a set wasn't added: \(String(describing: error), privacy: .public)") }
@@ -146,14 +170,21 @@ enum UserPacks {
         }
     }
 
-    private static func add(_ sources: [URL], to directory: URL) throws -> String {
+    private static func add(_ sources: [URL], to directory: URL, mostSeconds: TimeInterval) throws -> String {
         let fm = FileManager.default
-        if sources.count == 1 {
-            // A dropped config.json or pack.json stands for its folder.
-            let name = sources[0].lastPathComponent
-            let source = name == "config.json" || name == "pack.json" ? sources[0].deletingLastPathComponent() : sources[0]
-            if isThockBoxPack(source) { return try importThockBoxPack(from: source, into: directory) }
-            if MechvibesPack.isPack(source) { return try MechvibesPack.importPack(from: source, into: directory) }
+        // A dropped config.json or pack.json stands for its folder.
+        let sets = sources.map { source -> URL in
+            let name = source.lastPathComponent
+            return name == "config.json" || name == "pack.json" ? source.deletingLastPathComponent() : source
+        }
+        if sets.count == 1 {
+            if isThockBoxPack(sets[0]) { return try importThockBoxPack(from: sets[0], into: directory, mostSeconds: mostSeconds) }
+            if MechvibesPack.isPack(sets[0]) { return try MechvibesPack.importPack(from: sets[0], into: directory) }
+        } else if let set = sets.first(where: { isThockBoxPack($0) || MechvibesPack.isPack($0) }) {
+            // Chosen or dropped with others, it was taken for a folder of
+            // recordings: its pack.json passed over, and its sounds given
+            // keys by their names, in one set with the rest.
+            throw ImportError(errorDescription: "“\(set.lastPathComponent)” is a switch set of its own. Add switch sets one at a time.")
         }
         let found = sources.flatMap { source -> [URL] in
             var isFolder: ObjCBool = false
@@ -178,6 +209,7 @@ enum UserPacks {
         // be a key that sometimes stays silent, and a long one isn't a key.
         // Nor is one that holds more than a key's sound can come to.
         var refused: ImportError?
+        var inAll: TimeInterval = 0
         let files = found.filter { file in
             guard let seconds = duration(of: file) else { return false }
             if seconds > longestSound {
@@ -185,6 +217,7 @@ enum UserPacks {
             } else if isTooLarge(file) {
                 refused = refused ?? .tooLarge(file.lastPathComponent)
             } else {
+                inAll += seconds
                 return true
             }
             return false
@@ -193,6 +226,7 @@ enum UserPacks {
             throw refused ?? ImportError(errorDescription:
                 "These files couldn't be read as audio. This version of macOS may not support their format.")
         }
+        guard inAll <= mostSeconds else { throw ImportError.tooMuch }
 
         // Named after the chosen folder, or the folder the files are in.
         let single = sources.count == 1 ? sources[0] : nil
@@ -206,11 +240,8 @@ enum UserPacks {
                 // Two folders can hold files with the same name. The disk is
                 // asked, not the list: to a Mac's disk "Key.wav" and "key.wav"
                 // are one name, and the second copy failed the whole import.
-                var target = file.lastPathComponent
-                var suffix = 2
-                while fm.fileExists(atPath: folder.appendingPathComponent(target).path) {
-                    target = fitting(file.lastPathComponent, after: "\(suffix)-")
-                    suffix += 1
+                let target = targetName(for: file.lastPathComponent) {
+                    fm.fileExists(atPath: folder.appendingPathComponent($0).path)
                 }
                 try copySound(file, to: folder.appendingPathComponent(target))
                 copied.append(target)
@@ -233,6 +264,21 @@ enum UserPacks {
     /// 83 of "한" are, 84 aren't). Counted in bytes it cut names that fit:
     /// a hundred 鍵 lost seventeen.
     private static let longestName = 255
+
+    /// The name a recording called `name` is copied under: its own, or
+    /// with "2-", "3-" and so on before it while `isTaken` says that one
+    /// is. Cut to fit either way: its own name fits the disk it came
+    /// from, and a USB stick's holds accents in one piece that are
+    /// written apart, and so longer, here.
+    static func targetName(for name: String, isTaken: (String) -> Bool) -> String {
+        var target = fitting(name, after: "")
+        var suffix = 2
+        while isTaken(target) {
+            target = fitting(name, after: "\(suffix)-")
+            suffix += 1
+        }
+        return target
+    }
 
     /// `name` with `prefix` before it, cut before its extension to the
     /// length a file's name can have. A name as long as that already was
@@ -259,8 +305,12 @@ enum UserPacks {
     /// id of its own so it never replaces a set you already have: the one
     /// it has, if it's one given here and nothing has it, and else one made
     /// from its name.
-    private static func importThockBoxPack(from source: URL, into directory: URL) throws -> String {
-        let data = try Data(contentsOf: source.appendingPathComponent("pack.json"))
+    private static func importThockBoxPack(from source: URL, into directory: URL, mostSeconds: TimeInterval) throws -> String {
+        let listing = source.appendingPathComponent("pack.json")
+        guard (size(of: listing) ?? .max) <= largestManifest else {
+            throw ImportError(errorDescription: "This folder's pack.json is larger than a switch set's can be.")
+        }
+        let data = try Data(contentsOf: listing)
         // With what's wrong, for a pack.json written by hand: "isn't valid"
         // alone left its writer to guess which entry.
         let invalid = "This folder's pack.json isn't a valid ThockBox switch set"
@@ -285,9 +335,12 @@ enum UserPacks {
         // The limit loose recordings have. A set is loaded whole when it's
         // chosen and again at every launch, so one long file made each of
         // those slow, or with a length only its header claims, crashed them.
-        if let long = sounds.first(where: { (duration(of: source.appendingPathComponent($0)) ?? 0) > longestSound }) {
-            throw ImportError.tooLong(long)
+        let lengths = sounds.map { duration(of: source.appendingPathComponent($0)) ?? 0 }
+        if let long = zip(sounds, lengths).first(where: { $0.1 > longestSound }) {
+            throw ImportError.tooLong(long.0)
         }
+        // And the limit they have in all.
+        guard lengths.reduce(0, +) <= mostSeconds else { throw ImportError.tooMuch }
         // The name is a row in every list of sets: not a blank one.
         let name = manifest.name.trimmingCharacters(in: .whitespacesAndNewlines)
         manifest.name = name.isEmpty ? source.lastPathComponent : name
@@ -415,13 +468,17 @@ enum UserPacks {
     static func export(_ pack: SoundPack, as target: URL,
                        moveToTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
         let fm = FileManager.default
+        // The set's folder, and not a link to it: a set kept somewhere
+        // else, with a link among the sets, was exported as the link,
+        // which leads nowhere on another Mac.
+        let source = pack.url.resolvingSymlinksInPath()
         guard fm.fileExists(atPath: target.path) else {
             // Whether anything at all has the name: a link to nowhere
             // isn't there to be replaced, and is there to be left alone.
             var info = stat()
             let isNew = lstat(target.path, &info) != 0
             do {
-                try fm.copyItem(at: pack.url, to: target)
+                try fm.copyItem(at: source, to: target)
             } catch {
                 // Not half a set, which a copy that stops leaves: under
                 // the set's name it looks like the whole of it.
@@ -436,7 +493,7 @@ enum UserPacks {
                                  appropriateFor: target, create: true)
         defer { try? fm.removeItem(at: staging) }
         let copy = staging.appendingPathComponent(target.lastPathComponent)
-        try fm.copyItem(at: pack.url, to: copy)
+        try fm.copyItem(at: source, to: copy)
         do {
             try moveToTrash(target)
         } catch {
