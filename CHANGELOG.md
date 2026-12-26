@@ -84,6 +84,11 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   darker coral in the light appearance, where the usual coral is hard
   to make out against white.
 
+- With the day's count or the typing speed beside the menu bar icon,
+  VoiceOver still says whose icon it is and whether sounds are on:
+  "ThockBox, sounds on, 1,234 keystrokes today". It read the text
+  alone, "1.2K".
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS

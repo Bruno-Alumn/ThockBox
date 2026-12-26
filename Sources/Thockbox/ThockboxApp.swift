@@ -118,7 +118,8 @@ private struct MenuBarLabel: View {
         let look = item.look
         let icon = Image(nsImage: look.icon)
         if look.count || look.speed {
-            KeystrokeLabel(stats: stats, icon: icon, count: look.count, speed: look.speed)
+            KeystrokeLabel(stats: stats, icon: icon, name: look.icon.accessibilityDescription ?? "ThockBox",
+                           count: look.count, speed: look.speed)
         } else {
             icon
         }
@@ -130,18 +131,24 @@ private struct MenuBarLabel: View {
 private struct KeystrokeLabel: View {
     @ObservedObject var stats: StatsStore
     let icon: Image
+    /// What the icon alone is called: "ThockBox, sounds on".
+    let name: String
     let count: Bool
     let speed: Bool
 
     var body: some View {
+        let today = count ? stats.shown.today : nil
+        let wordsPerMinute = speed ? stats.shown.wordsPerMinute : nil
         Label {
-            Text(MenuBarText.text(today: count ? stats.shown.today : nil,
-                                  wordsPerMinute: speed ? stats.shown.wordsPerMinute : nil))
+            Text(MenuBarText.text(today: today, wordsPerMinute: wordsPerMinute))
                 .monospacedDigit()
         } icon: {
             icon
         }
         .labelStyle(.titleAndIcon)
+        // With text beside it the item was called by the text alone,
+        // "1.2K": not whose it is, nor whether sounds are on.
+        .accessibilityLabel(MenuBarText.spoken(name: name, today: today, wordsPerMinute: wordsPerMinute))
     }
 }
 
@@ -152,6 +159,18 @@ enum MenuBarText {
         if let today { parts.append(today.formatted(.number.notation(.compactName))) }
         if let wordsPerMinute { parts.append("\(wordsPerMinute.formatted()) wpm") }
         return parts.joined(separator: " · ")
+    }
+
+    /// The same for VoiceOver, after the icon's own name: "ThockBox, sounds
+    /// on, 1,234 keystrokes today, 62 words per minute". The count in
+    /// full: "1.2K" is spoken as it's spelled.
+    static func spoken(name: String, today: Int?, wordsPerMinute: Int?) -> String {
+        var parts = [name]
+        if let today { parts.append("\(KeystrokeChart.spoken(today)) today") }
+        if let wordsPerMinute {
+            parts.append(wordsPerMinute == 1 ? "1 word per minute" : "\(wordsPerMinute.formatted()) words per minute")
+        }
+        return parts.joined(separator: ", ")
     }
 }
 
