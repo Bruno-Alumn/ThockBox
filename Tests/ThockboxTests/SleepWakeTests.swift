@@ -281,6 +281,68 @@ final class SleepWakeTests: XCTestCase {
         XCTAssertFalse(engine.isRunning)
     }
 
+    /// A mouse click or a scroll tick finds a stopped engine as a key does,
+    /// and starts it as a key does. Only keys did: with the mouse alone in
+    /// use, clicks and scrolling stayed silent until something was typed.
+    /// No more often than keys do, and the two count together.
+    func testAClickStartsAStoppedEngineAgainAsAKeyDoes() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.loadExtras(from: Self.sounds.appendingPathComponent("_extras"))
+        var now: TimeInterval = 1_000
+        engine.uptime = { now }
+
+        engine.stopUnderneath()
+        engine.playExtra(named: "click_down", gain: 0.9)
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertEqual(engine.revivals, 1)
+        XCTAssertNotNil(try heard(engine), "and the click that found it stopped is heard")
+        engine.playExtra(named: "click_up", gain: 0.7)
+        XCTAssertEqual(engine.revivals, 1, "running again: nothing more to do")
+        XCTAssertNotNil(try heard(engine))
+
+        engine.stopUnderneath()
+        now += SoundEngine.revivalInterval - 1
+        engine.playExtra(named: "click_up", gain: 0.3)
+        XCTAssertFalse(engine.isRunning, "too soon after the last try")
+        XCTAssertNil(try press(engine), "for a key as well")
+        XCTAssertEqual(engine.revivals, 1)
+        now += 1
+        engine.playExtra(named: "click_up", gain: 0.3)
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertEqual(engine.revivals, 2)
+        XCTAssertNotNil(try heard(engine))
+
+        // A key's try counts against a click's.
+        engine.stopUnderneath()
+        now += SoundEngine.revivalInterval
+        XCTAssertNotNil(try press(engine))
+        XCTAssertEqual(engine.revivals, 3)
+        engine.stopUnderneath()
+        now += 1
+        engine.playExtra(named: "click_down", gain: 0.9)
+        XCTAssertFalse(engine.isRunning)
+        XCTAssertEqual(engine.revivals, 3)
+
+        // A sound there isn't starts nothing.
+        now += 100
+        engine.playExtra(named: "no such sound")
+        XCTAssertFalse(engine.isRunning)
+        XCTAssertEqual(engine.revivals, 3)
+
+        // Nor does a click while the Mac sleeps, or with sounds off.
+        engine.systemWillSleep()
+        engine.playExtra(named: "click_down", gain: 0.9)
+        XCTAssertFalse(engine.isRunning)
+        engine.systemDidWake()
+        XCTAssertTrue(engine.isRunning)
+        engine.stop()
+        now += 100
+        engine.playExtra(named: "click_down", gain: 0.9)
+        XCTAssertFalse(engine.isRunning)
+        XCTAssertEqual(engine.revivals, 3)
+    }
+
     /// An engine started during a sleep runs through it, and nothing is
     /// rendered then. The check for a stall counted each look as a try,
     /// though no restart is made while the Mac sleeps: its three were gone

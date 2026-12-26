@@ -5,6 +5,12 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- Mouse clicks and scrolling bring a stopped sound engine back, as a
+  key does. If the engine had stopped though sounds were on (sound that
+  wasn't ready after a wake, with nothing else to play through), only a
+  key started it again: with the mouse alone in use, clicks and
+  scrolling stayed silent until something was typed.
+
 - A set exported from one Mac and added on another keeps its place in
   the settings brought with it. The second of two sets with one name is
   "…-2" behind the scenes, and arrived on the other Mac without the

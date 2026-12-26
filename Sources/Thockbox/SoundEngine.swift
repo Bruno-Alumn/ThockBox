@@ -859,6 +859,12 @@ final class SoundEngine {
     /// the first key on each voice after scrolling 6 dB short of the rest.
     func playExtra(named name: String, gain: Float = 0.7) {
         guard let recorded = extras[name] else { return }
+        // A click or a scroll tick finds a stopped engine as a key does,
+        // and starts it under the same rule. With the mouse alone in use
+        // they stayed silent until something was typed.
+        if !engine.isRunning && !isIdlePaused {
+            guard reviveForKey() else { return }
+        }
         let key = Leveled(name: name, gain: gain)
         if let made = leveledExtras[key] {
             play(buffer: made, cents: 0, pan: 0.2, gain: 1)
@@ -916,7 +922,7 @@ final class SoundEngine {
         guard restartRetry == nil, now - lastRevival >= Self.revivalInterval else { return false }
         lastRevival = now
         revivals += 1
-        klog.error("a key found the engine stopped; starting it again")
+        klog.error("a key or a click found the engine stopped; starting it again")
         restart()
         return engine.isRunning
     }
