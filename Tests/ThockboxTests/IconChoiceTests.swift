@@ -28,6 +28,16 @@ final class IconChoiceTests: XCTestCase {
         XCTAssertTrue(MenuBarIcon.image(playing: false, dimWhenOff: false) === MenuBarIcon.off)
     }
 
+    /// With Increase Contrast on in System Settings the off icon is drawn
+    /// solid whatever the dimming setting says.
+    func testTheMenuBarIconIsNeverDimmedWithIncreaseContrast() {
+        XCTAssertTrue(MenuBarIcon.image(playing: false, dimWhenOff: true, moreContrast: true) === MenuBarIcon.off)
+        XCTAssertTrue(MenuBarIcon.image(playing: false, dimWhenOff: false, moreContrast: true) === MenuBarIcon.off)
+        XCTAssertTrue(MenuBarIcon.image(playing: true, dimWhenOff: true, moreContrast: true) === MenuBarIcon.on)
+        XCTAssertTrue(MenuBarIcon.image(playing: false, dimWhenOff: true, moreContrast: false) === MenuBarIcon.offDimmed,
+                      "and dimmed as before without it")
+    }
+
     /// How dark each pixel of an icon is drawn, 0 to 1, at twice its size.
     private func ink(_ image: NSImage) throws -> [Double] {
         let side = 36

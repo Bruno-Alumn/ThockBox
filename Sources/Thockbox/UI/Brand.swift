@@ -19,9 +19,11 @@ enum MenuBarIcon {
     static let offDimmed = make(soundsOn: false, alpha: 0.4)
 
     /// The icon for the menu bar: on only while keys make a sound, and
-    /// otherwise the off icon, dimmed if the user wants that.
-    static func image(playing: Bool, dimWhenOff: Bool) -> NSImage {
-        playing ? on : dimWhenOff ? offDimmed : off
+    /// otherwise the off icon, dimmed if the user wants that. With Increase
+    /// Contrast on it's never dimmed: at 40% it is hard to find at all, and
+    /// the missing waves still tell it from the on icon.
+    static func image(playing: Bool, dimWhenOff: Bool, moreContrast: Bool = false) -> NSImage {
+        playing ? on : dimWhenOff && !moreContrast ? offDimmed : off
     }
 
     private static func make(soundsOn: Bool, alpha: CGFloat = 1) -> NSImage {

@@ -41,13 +41,22 @@ struct MenuBarLook: Equatable {
     var dimWhenOff: Bool
     var count: Bool
     var speed: Bool
+    /// Increase Contrast is on in System Settings › Accessibility › Display:
+    /// the icon is never drawn faint.
+    var moreContrast = false
 }
 
 extension MenuBarLook {
-    init(_ state: AppState) {
+    init(_ state: AppState, moreContrast: Bool = false) {
         self.init(isShown: state.showMenuBarIcon, playing: state.status.isPlaying,
                   dimWhenOff: state.dimIconWhenOff,
-                  count: state.showKeystrokesInMenuBar, speed: state.showSpeedInMenuBar)
+                  count: state.showKeystrokesInMenuBar, speed: state.showSpeedInMenuBar,
+                  moreContrast: moreContrast)
+    }
+
+    /// The icon this look is drawn with.
+    var icon: NSImage {
+        MenuBarIcon.image(playing: playing, dimWhenOff: dimWhenOff, moreContrast: moreContrast)
     }
 }
 
@@ -62,16 +71,35 @@ extension MenuBarLook {
 final class MenuBarItem: ObservableObject {
     @Published private(set) var look: MenuBarLook
     private var watch: AnyCancellable?
+    private var displayWatch: AnyCancellable?
+    private weak var state: AppState?
+    private let moreContrast: () -> Bool
 
-    init(_ state: AppState) {
-        look = MenuBarLook(state)
+    /// `displayOptions` is where macOS says that an Accessibility display
+    /// setting changed, and `moreContrast` whether Increase Contrast is on:
+    /// asked then and at the start, never while the icon is drawn.
+    init(_ state: AppState,
+         displayOptions: NotificationCenter = NSWorkspace.shared.notificationCenter,
+         moreContrast: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }) {
+        self.state = state
+        self.moreContrast = moreContrast
+        look = MenuBarLook(state, moreContrast: moreContrast())
         // The state says so before it changes, so this looks a moment
         // later, on the main queue, when it has.
         watch = state.objectWillChange
             .receive(on: DispatchQueue.main)
-            .sink { [weak self, weak state] _ in
-                if let state { self?.show(MenuBarLook(state)) }
-            }
+            .sink { [weak self] _ in self?.lookAgain() }
+        displayWatch = displayOptions
+            .publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.lookAgain(askingForContrast: true) }
+    }
+
+    /// The setting is read only when macOS says one changed: a look made
+    /// for any other reason keeps the answer it has.
+    private func lookAgain(askingForContrast: Bool = false) {
+        guard let state else { return }
+        show(MenuBarLook(state, moreContrast: askingForContrast ? moreContrast() : look.moreContrast))
     }
 
     /// Publishes `new` unless it's what is shown already.
@@ -88,7 +116,7 @@ private struct MenuBarLabel: View {
 
     var body: some View {
         let look = item.look
-        let icon = Image(nsImage: MenuBarIcon.image(playing: look.playing, dimWhenOff: look.dimWhenOff))
+        let icon = Image(nsImage: look.icon)
         if look.count || look.speed {
             KeystrokeLabel(stats: stats, icon: icon, count: look.count, speed: look.speed)
         } else {

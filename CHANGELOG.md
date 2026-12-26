@@ -54,6 +54,10 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   recording that takes a pack past ten minutes is passed over, like one
   that's missing.
 
+- With **Increase Contrast** on in System Settings › Accessibility ›
+  Display, the menu bar icon is drawn solid while sounds are off or
+  muted. Dimmed, as it is otherwise, it was hard to find at all.
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS
