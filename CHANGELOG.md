@@ -166,11 +166,12 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   made before were counted on, so the first one after the wake could
   send sound to the Mac's own output with the device there again. They
   are counted afresh as the Mac goes to sleep, when sounds are turned
-  off, and when another output is picked, too: a try left waiting as
-  sounds were turned off was made once they were back, and started a
-  running engine over. And keys that find nothing to start ask less
-  and less often, up to once a minute. They asked every five seconds,
-  six tries each time, for as long as the output stayed away.
+  off or on, and when another output is picked, too: a try left
+  waiting as sounds were turned off, or on again, was made once the
+  engine was running, and started it over. And keys that find nothing
+  to start ask less and less often, up to once a minute. They made six
+  more tries as soon as the last six were over, some fifteen seconds
+  each time, for as long as the output stayed away.
 
 - With sounds for headphones only, a picked output that stops
   answering doesn't play on the speakers. Sound goes to the Mac's own

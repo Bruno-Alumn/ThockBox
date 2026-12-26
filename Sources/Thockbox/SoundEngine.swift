@@ -311,6 +311,10 @@ final class SoundEngine {
         engine.stop()
         prepareForLongCycles()
         try startEngine()
+        // It runs: a try left waiting by a start that failed would stop
+        // it and start it over, and the next key to find it stopped would
+        // wait as long as the last that found nothing to start.
+        forgetTries()
         reviveVoices()
         lastSound = Date()
         klog.notice("engine started (output latency \(self.outputLatency * 1000, privacy: .public) ms)")
@@ -967,8 +971,9 @@ final class SoundEngine {
         restart()
         // Nothing to start: the next key to try waits twice as long. With
         // no device that answers (and, the Mac taken to be asleep, with a
-        // picked one that doesn't, which isn't given up then) every five
-        // seconds of typing made six more tries, for as long as it lasted.
+        // picked one that doesn't, which isn't given up then) typing made
+        // six more tries as soon as the last six were over, some fifteen
+        // seconds each time, for as long as it lasted.
         if !engine.isRunning { revivalWait = min(revivalWait * 2, Self.longestRevivalWait) }
         return engine.isRunning
     }
@@ -1121,13 +1126,15 @@ final class SoundEngine {
 
     // MARK: - Output device
 
-    /// Route audio to a specific output device (nil = system default).
-    /// An engine that sounds are off for is pointed there and left
-    /// stopped: this used to start it. The device has tries of its own:
-    /// those that failed on the last one were counted against it.
+    /// Route audio to a specific output device (nil = system default),
+    /// and start there: ThockBox points the engine only while sounds are
+    /// on, and at launch this is what starts it, with the tries a start
+    /// has. The device has tries of its own: those that failed on the
+    /// last one were counted against it.
     func setOutputDevice(_ deviceID: AudioDeviceID?) {
         outputDeviceChanges += 1
         outputDeviceID = deviceID
+        shouldRun = true
         forgetTries()
         engine.stop()
         var id = deviceID ?? AudioDevices.defaultOutputDevice()
