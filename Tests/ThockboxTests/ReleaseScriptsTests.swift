@@ -929,6 +929,20 @@ final class ReleaseScriptsTests: XCTestCase {
         }
     }
 
+    /// The script fails with diskutil's own exit status, which is what
+    /// tells one failure from another to whatever ran it, and not always
+    /// with 1.
+    func testAFailedImageFailsWithDiskutilsOwnStatus() throws {
+        let other = try makingAnImage(failing: "No space left on device", times: 1, exit: 7)
+        XCTAssertEqual(other.status, 7, other.output)
+        XCTAssertEqual(other.runs, 1)
+
+        let busy = try makingAnImage(failing: "Disk image operation failed with error code 156", times: 9, exit: 3)
+        XCTAssertEqual(busy.status, 3, busy.output)
+        XCTAssertEqual(busy.runs, 3)
+        XCTAssertNil(busy.image)
+    }
+
     /// With hdiutil making the image, diskutil isn't asked at all.
     func testDiskutilIsLeftAloneWhereHdiutilMakesTheImage() throws {
         let runs = work.appendingPathComponent("runs")

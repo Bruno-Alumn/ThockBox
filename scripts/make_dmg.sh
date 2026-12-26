@@ -25,20 +25,22 @@ if ! hdiutil create -volname ThockBox -srcfolder "$stage" -fs HFS+ -format UDZO 
     # diskutil then gives up an image it had all but made. Nothing is wrong
     # with the app or with this script, so the image is made again a little
     # later, twice at most. An eject still refused then, and anything else
-    # that goes wrong, fails as it did, with nothing left where the image
-    # was to be.
+    # that goes wrong, fails as it did, with diskutil's own exit status and
+    # nothing left where the image was to be.
     tries=0
     while :; do
         rm -f "$DMG"
         tries=$((tries + 1))
-        if said=$(diskutil image create from --format UDZO --volumeName ThockBox "$stage" "$DMG" 2>&1 >/dev/null); then
+        rc=0
+        said=$(diskutil image create from --format UDZO --volumeName ThockBox "$stage" "$DMG" 2>&1 >/dev/null) || rc=$?
+        if [ "$rc" -eq 0 ]; then
             [ -z "$said" ] || printf '%s\n' "$said" >&2
             break
         fi
         printf '%s\n' "$said" >&2
         rm -f "$DMG"
-        printf '%s\n' "$said" | grep -q 'Disk image operation failed with error code 156$' || exit 1
-        [ "$tries" -lt 3 ] || exit 1
+        printf '%s\n' "$said" | grep -q 'Disk image operation failed with error code 156$' || exit "$rc"
+        [ "$tries" -lt 3 ] || exit "$rc"
         echo "note: macOS wouldn't eject the scratch disk image; making the image again" >&2
         sleep $((tries * 5))
     done
