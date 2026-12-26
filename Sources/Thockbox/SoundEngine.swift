@@ -220,6 +220,11 @@ final class SoundEngine {
     /// and one that was stopped on purpose stays stopped.
     func systemDidWake() {
         isSleeping = false
+        // Tries at a start that failed before the sleep, or during it,
+        // say nothing about the device now. Counted on, they left the
+        // first try after the wake as the last: the engine went over to
+        // the Mac's own output with the picked device there again.
+        restartAttempts = 0
         // One started during the sleep is started again too. It was
         // running, so it was left as it was: on a device that may not be
         // there now, with nothing but the check for a stall to notice.

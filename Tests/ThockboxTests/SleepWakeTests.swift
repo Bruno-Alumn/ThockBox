@@ -559,4 +559,38 @@ final class SleepWakeTests: XCTestCase {
         XCTAssertEqual(engine.restarts, restarts)
         XCTAssertNotNil(try heard(engine))
     }
+
+    /// Tries at starting on a picked device that failed before or during
+    /// a sleep were counted on after the wake: with five of them made (the
+    /// device was going away as the lid closed), the first try on waking
+    /// was the sixth, and the engine went over to the Mac's own output at
+    /// once, though the device was there again. Settings still named the
+    /// device. A sleep and a wake each start the count afresh.
+    func testTriesSpentBeforeTheWakeArentCountedAfterIt() throws {
+        for asleep in [true, false] {
+            let engine = asleep ? try engineStartedAsleep() : try self.engine()
+            defer { engine.stop() }
+            engine.retryDelay = 3_600
+            var fallbacks = 0
+            engine.onFallbackToDefault = { fallbacks += 1 }
+            var tries = 0
+            engine.startFailure = {
+                tries += 1
+                return NotReady()
+            }
+            engine.setOutputDevice(42)
+            for _ in 0..<4 { engine.outputConfigurationChanged() }
+            XCTAssertEqual(tries, 5)
+            if !asleep { engine.systemWillSleep() }
+            engine.systemDidWake()
+            XCTAssertEqual(tries, 6, "tried on waking")
+            XCTAssertEqual(fallbacks, 0, asleep ? "tries made asleep" : "tries made before the sleep")
+            XCTAssertEqual(engine.outputDeviceID, 42)
+
+            // And given up after six of its own, as ever.
+            for _ in 0..<5 { engine.outputConfigurationChanged() }
+            XCTAssertEqual(fallbacks, 1)
+            XCTAssertNil(engine.outputDeviceID)
+        }
+    }
 }
