@@ -1,12 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// The coral of the logo's center key and sound waves (#FF7952), from
-/// art/logo-source.png. Everything else uses system colors.
-extension Color {
-    static let thockCoral = Paint.coral.color
-}
-
 /// A color by its parts, 0 to 1, so that how it stands out from another
 /// can be worked out.
 struct Paint: Equatable {
@@ -16,6 +10,8 @@ struct Paint: Equatable {
 
     var color: Color { Color(red: red, green: green, blue: blue) }
 
+    /// The coral of the logo's center key and sound waves (#FF7952), from
+    /// art/logo-source.png. Everything else uses system colors.
     static let coral = Paint(red: 1, green: 0.475, blue: 0.322)
     /// The same hue, darker: 5.5 to 1 against white, where coral is 2.6.
     static let deepCoral = Paint(red: 0.72, green: 0.26, blue: 0.13)
