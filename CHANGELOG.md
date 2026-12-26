@@ -36,6 +36,12 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   that isn't a file is now passed over like a recording that can't be
   read.
 
+- A set with a very long name can be added. A set's folder is named
+  after it, and a name longer than a folder's can be (some 250 letters
+  in a pack.json or a Mechvibes pack, or a folder of your own named in
+  84 Chinese or Japanese characters) was refused with an error about
+  the file name. The set keeps its whole name.
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS

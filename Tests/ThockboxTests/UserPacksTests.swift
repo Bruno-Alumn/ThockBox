@@ -432,6 +432,44 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(SoundPack.discover(in: library).first?.name, "Nameless Board")
     }
 
+    /// A set's folder is named after the set, and a folder's name holds
+    /// 255 bytes. A name longer than that (a pack.json's can be anything,
+    /// and a folder's own gets "user-" put before it) was refused with
+    /// the disk's words, "The file name is too long". The folder's name
+    /// is now cut to fit, and the set keeps its whole name.
+    func testASetWithAVeryLongNameIsAdded() throws {
+        let long = String(repeating: "Cherry MX Brown, lubed. ", count: 14)
+        XCTAssertGreaterThan(long.utf8.count, 300)
+        let folder = try recordings("Long", ["a.mp3": "press/GENERIC_R1.mp3"])
+        let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: nil)]
+        try UserPacks.write(SoundPackManifest(id: "x", name: long, keys: keys), to: folder)
+        let first = try UserPacks.importPack(from: [folder], into: library)
+        let second = try UserPacks.importPack(from: [folder], into: library)
+        XCTAssertNotEqual(first, second, "added twice, both kept")
+        for id in [first, second] {
+            XCTAssertLessThanOrEqual(id.utf8.count, 120, id)
+            XCTAssertFalse(id.hasSuffix("-"), id)
+        }
+        let trimmed = long.trimmingCharacters(in: .whitespaces)
+        XCTAssertEqual(SoundPack.discover(in: library).map(\.name), [trimmed, trimmed], "under its whole name")
+
+        // 84 characters of three bytes each: a name a folder can have,
+        // until "user-" goes before it.
+        let wide = String(repeating: "\u{9375}", count: 84)
+        let dropped = try recordings(wide, ["a.mp3": "press/GENERIC_R1.mp3"])
+        let third = try UserPacks.importPack(from: [dropped], into: library)
+        XCTAssertLessThanOrEqual(third.utf8.count, 120)
+        XCTAssertEqual(SoundPack.discover(in: library).first { $0.id == third }?.name, wide)
+
+        // And a Mechvibes pack's name, which goes the same way.
+        let mechvibes = try recordings("Mechvibes", ["a.mp3": "press/GENERIC_R1.mp3"])
+        try JSONSerialization.data(withJSONObject: ["name": long, "key_define_type": "multi", "defines": ["30": "a.mp3"]])
+            .write(to: mechvibes.appendingPathComponent("config.json"))
+        let fourth = try UserPacks.importPack(from: [mechvibes], into: library)
+        XCTAssertLessThanOrEqual(fourth.utf8.count, 120)
+        XCTAssertEqual(SoundPack.discover(in: library).first { $0.id == fourth }?.name, trimmed)
+    }
+
     /// A folder put among the sets by hand keeps the id in its pack.json,
     /// whatever the folder is called. A set added later mustn't get the same
     /// id: it was skipped as a duplicate from then on, added and never listed.

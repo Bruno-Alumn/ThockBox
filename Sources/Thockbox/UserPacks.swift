@@ -289,13 +289,23 @@ enum UserPacks {
         try fm.moveItem(at: copy, to: target)
     }
 
+    /// The most bytes of a set's name that go into its id, and so into its
+    /// folder's name: room to spare under a folder name's 255.
+    static let longestID = 100
+
     /// A new, empty pack folder with an id made from `name` ("My Board" →
     /// "user-my-board", then "user-my-board-2" if that's taken).
     static func makeFolder(named name: String, in directory: URL) throws -> (id: String, url: URL) {
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        let slug = String(name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" })
+        var slug = String(name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" })
             .split(separator: "-").joined(separator: "-")
+        // A folder's name holds 255 bytes and a set's name can be longer
+        // (a pack.json's can be anything; a folder's own, once "user-" is
+        // before it). The folder was refused, in the disk's words. Its
+        // name is cut to fit; the set's own name is in its pack.json.
+        while slug.utf8.count > longestID { slug.removeLast() }
+        while slug.hasSuffix("-") { slug.removeLast() }
         let base = "user-" + (slug.isEmpty ? "switches" : slug)
         var id = base
         var suffix = 2
