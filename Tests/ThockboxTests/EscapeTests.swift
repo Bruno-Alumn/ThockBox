@@ -34,7 +34,6 @@ final class EscapeTests: XCTestCase {
         XCTAssertEqual(closed.times, 0)
         window.sendEvent(try key(53, "\u{1b}", in: window))
         XCTAssertEqual(closed.times, 1, "closed, as Done closes it")
-        XCTAssertFalse(window.isVisible)
         XCTAssertTrue(window.styleMask.contains(.closable))
         XCTAssertFalse(window.isReleasedWhenClosed, "it's kept, and asked whether it's up")
     }

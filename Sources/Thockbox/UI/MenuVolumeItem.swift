@@ -32,8 +32,16 @@ final class MenuVolumeItem: NSObject {
     private var unsaved: Float?
     /// A sample that's due once the knob has stopped being stepped.
     private var duePreview: DispatchWorkItem?
+    var previewIsDue: Bool { duePreview != nil }
     /// How many samples were played for a new volume (for tests).
     private(set) var previews = 0
+    /// How long after a step its sample plays: long enough that a run of
+    /// steps is one sample. (A variable so tests need not wait for it.)
+    var previewDelay: TimeInterval = 0.3
+    /// The event the app is on as the slider sends its action, and the
+    /// trackpad's tap at each tenth: here so tests can stand in for them.
+    var currentEvent: () -> NSEvent.EventType? = { NSApp.currentEvent?.type }
+    var tap: () -> Void = { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
     /// Where the knob was, for a trackpad tap at each 10% (as in Settings).
     private var lastValue: Double = 0.55
 
@@ -101,16 +109,14 @@ final class MenuVolumeItem: NSObject {
     }
 
     @objc private func slid(_ sender: NSSlider) {
-        if SliderDetents.crossed(from: lastValue, to: sender.doubleValue, in: 0...1, step: 0.1) {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        }
+        if SliderDetents.crossed(from: lastValue, to: sender.doubleValue, in: 0...1, step: 0.1) { tap() }
         lastValue = sender.doubleValue
         unsaved = sender.floatValue
         // VoiceOver says "55%", as it does for the slider in Settings. A
         // slider that runs from 0 to 1 otherwise gives it the number, 0.55.
         sender.setAccessibilityValueDescription(SpokenValue.percent(sender.floatValue))
         state?.engine.volume = sender.floatValue
-        switch Self.preview(dragged: (sender as? VolumeSlider)?.isDragged == true, event: NSApp.currentEvent?.type) {
+        switch Self.preview(dragged: (sender as? VolumeSlider)?.isDragged == true, event: currentEvent()) {
         case .now:
             duePreview?.cancel()
             duePreview = nil
@@ -122,7 +128,7 @@ final class MenuVolumeItem: NSObject {
                 self?.playPreview()
             }
             duePreview = due
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.previewDelay, execute: due)
+            DispatchQueue.main.asyncAfter(deadline: .now() + previewDelay, execute: due)
         case .none:
             break
         }
@@ -137,9 +143,6 @@ final class MenuVolumeItem: NSObject {
     enum Preview: Equatable {
         case now, soon, none
     }
-
-    /// How long after a step: long enough that a run of them is one sample.
-    static let previewDelay: TimeInterval = 0.3
 
     /// With the mouse, once the knob is let go. Moved any other way, a
     /// moment after it stops: by VoiceOver, which steps it a tenth at a
@@ -170,8 +173,13 @@ final class VolumeSlider: NSSlider {
     /// Returns when the button is let go: the slider follows the mouse
     /// from in here, sending its action as it goes and once more at the end.
     override func mouseDown(with event: NSEvent) {
+        held { super.mouseDown(with: event) }
+    }
+
+    /// Runs `follow` with the slider saying the mouse has hold of it.
+    func held(_ follow: () -> Void) {
         isDragged = true
         defer { isDragged = false }
-        super.mouseDown(with: event)
+        follow()
     }
 }
