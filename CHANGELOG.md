@@ -5,6 +5,11 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- VoiceOver says as much of the day's count as the menu bar shows in
+  any language. In Japanese, which counts in ten thousands, "12万" was
+  said as "about 123,000" and "123万" as "about 1,200,000"; in Hindi
+  "1.2 लाख" as "about 123,000". Each is now what the text stands for.
+
 - Two counts under Muting are written in your region's digits, like
   the numbers beside them: how many calendars count ("2 of 3") and how
   many apps are playing ("2 apps"). They were in Western digits

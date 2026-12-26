@@ -175,7 +175,7 @@ enum MenuBarText {
         if let today {
             let shown = shown ?? today.formatted(.number.notation(.compactName))
             parts.append(showsEveryDigit(of: today, in: shown) ? "\(KeystrokeChart.spoken(today)) today"
-                         : "about \(KeystrokeChart.spoken(shownCount(today))) today")
+                         : "about \(KeystrokeChart.spoken(shownCount(today, in: shown))) today")
         }
         if let wordsPerMinute {
             parts.append("\(wordsPerMinute.formatted()) \(wordsPerMinute == 1 ? "word" : "words") per minute")
@@ -193,20 +193,37 @@ enum MenuBarText {
     }
 
     /// The count that the text beside the icon stands for: 1,234 is shown
-    /// as "1.2K", which is 1,200. Two digits while there's one before the
-    /// K (or the M, and so on) and whole thousands after that, to the
-    /// nearest, and to the even one from halfway: 1,050 is "1K" and 1,150
-    /// "1.2K".
-    static func shownCount(_ count: Int) -> Int {
-        guard count >= 1_000 else { return count }
-        var unit = 1_000
-        // Up to the T: past that it's written in thousands of them.
-        while count / unit >= 1_000, unit < 1_000_000_000_000 { unit *= 1_000 }
-        let step = count / unit < 10 ? unit / 10 : unit
-        let (whole, rest) = count.quotientAndRemainder(dividingBy: step)
-        let up = rest > step / 2 || (rest == step / 2 && whole % 2 == 1)
-        // Never past the most a count can be: that one goes down.
-        return (whole + (up ? 1 : 0)) * step
+    /// as "1.2K", which is 1,200. Read from the text itself: its digits,
+    /// at the power of ten that comes nearest the count. "1.2K" is 12 and
+    /// 1,234 is nearest 12 hundreds; "12万" is 12 and 123,456 is nearest
+    /// 12 ten-thousands.
+    ///
+    /// It was worked out as English writes it, in thousands, millions and
+    /// so on. Japanese counts in ten thousands and Hindi in hundred
+    /// thousands: "12万" was said as "about 123,000", a digit more than is
+    /// there to see, and "123万" as "about 1,200,000", a digit less.
+    static func shownCount(_ count: Int, in shown: String) -> Int {
+        var digits = 0
+        for scalar in shown.unicodeScalars where scalar.properties.numericType == .decimal {
+            guard let digit = scalar.properties.numericValue.map({ Int($0) }) else { continue }
+            let (tens, tooMany) = digits.multipliedReportingOverflow(by: 10)
+            let (sum, tooMuch) = tens.addingReportingOverflow(digit)
+            guard !tooMany, !tooMuch else { return count }
+            digits = sum
+        }
+        // No number in it, or none to go by.
+        guard digits > 0, count > 0 else { return count }
+        var nearest = digits
+        var next = digits
+        while true {
+            let (larger, over) = next.multipliedReportingOverflow(by: 10)
+            // Never past the most a count can be.
+            guard !over else { break }
+            next = larger
+            guard next.distance(to: count).magnitude < nearest.distance(to: count).magnitude else { break }
+            nearest = next
+        }
+        return nearest
     }
 }
 
