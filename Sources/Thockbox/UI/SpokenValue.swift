@@ -20,12 +20,34 @@ extension Shortcut {
     var spoken: String {
         let names: [(NSEvent.ModifierFlags, String)] = [(.control, "Control"), (.option, "Option"),
                                                          (.shift, "Shift"), (.command, "Command")]
-        let keyNames = ["↩": "Return", "⇥": "Tab", "⌫": "Delete", "⌦": "Forward Delete",
-                        "←": "Left Arrow", "→": "Right Arrow", "↓": "Down Arrow", "↑": "Up Arrow",
-                        "↖": "Home", "↘": "End", "⇞": "Page Up", "⇟": "Page Down"]
-        return (names.filter { flags.contains($0.0) }.map(\.1) + [keyNames[key] ?? Self.punctuationNames[key] ?? key])
-            .joined(separator: " ")
+        return (names.filter { flags.contains($0.0) }.map(\.1) + [Self.spokenKey(key)]).joined(separator: " ")
     }
+
+    /// A key's name as words. A key shown as a symbol has a name here,
+    /// and so has punctuation. A number pad's key is said to be one, and
+    /// then named like the rest.
+    private static func spokenKey(_ key: String) -> String {
+        if key.hasPrefix(keypad), key.count > keypad.count { return keypad + spokenKey(String(key.dropFirst(keypad.count))) }
+        if let name = keyNames[key] ?? punctuationNames[key] { return name }
+        // Punctuation of other layouts (§ ´ ¨ ¡ ¥) went to the voice as it
+        // was, like the comma once did. Each has a name in Unicode, and a
+        // mark shown on a dotted circle has the mark's. Letters and digits
+        // are for the voice to read.
+        var scalars = Array(key.unicodeScalars)
+        if scalars.count == 2, scalars[0] == "\u{25CC}", isMark(scalars[1]) { scalars.removeFirst() }
+        guard scalars.count == 1, let name = scalars[0].properties.name else { return key }
+        switch scalars[0].properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+             .decimalNumber, .letterNumber, .otherNumber:
+            return key
+        default:
+            return name.replacingOccurrences(of: "-", with: " ").capitalized
+        }
+    }
+
+    private static let keyNames = ["↩": "Return", "⇥": "Tab", "⌫": "Delete", "⌦": "Forward Delete",
+                                   "←": "Left Arrow", "→": "Right Arrow", "↓": "Down Arrow", "↑": "Up Arrow",
+                                   "↖": "Home", "↘": "End", "⇞": "Page Up", "⇟": "Page Down"]
 
     /// Punctuation keys by name. A lone comma or period is a pause to a
     /// speaking voice, not a word, which left a shortcut on one of these

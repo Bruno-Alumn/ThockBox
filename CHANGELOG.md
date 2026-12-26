@@ -11,6 +11,15 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   named a key that did nothing (⌃⌘Y from a Dvorak layout is ⌃⌘T on a
   U.S. one). The shortcut itself is the same keys as before.
 
+- A shortcut names its key so it can be told from the others. The
+  number pad's keys are "Keypad 1" and so on, where ⌃ with the pad's 1
+  and ⌃1 both showed as ⌃1. A Greek layout's ς and a Turkish one's ı
+  keep their own letter, where each showed as the capital it shares
+  with another key (Σ, I). A key that types a mark, like the vowel signs
+  of a Thai or Devanagari layout, shows it on a dotted circle, where it
+  sat on the ⌃ before it. And VoiceOver names the punctuation of other
+  layouts (§ ´ ¨ ¡ ¥) as it does a comma.
+
 - With **Scrolling** sounds on, every tick is the same soft tick, and
   typing after it sounds as it should. The first eight ticks after typing
   came out nearly three times as loud as the ones that followed, and the

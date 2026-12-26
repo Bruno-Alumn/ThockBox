@@ -36,4 +36,24 @@ final class SpokenValueTests: XCTestCase {
             XCTAssertGreaterThan(spoken.count, "Control ".count, "\(key) has a name")
         }
     }
+
+    /// The same for the keys of other layouts: § on a British keyboard, ´
+    /// and ¨ on a German or a Nordic one, ¡ on a Spanish one, ¥ on a
+    /// Japanese one. They went to the voice as they were. Each has a name
+    /// in Unicode, and that is what's said.
+    func testPunctuationOfOtherLayoutsIsSpokenByName() {
+        let names = ["§": "Section Sign", "´": "Acute Accent", "¨": "Diaeresis", "¡": "Inverted Exclamation Mark",
+                     "¥": "Yen Sign", "€": "Euro Sign", "£": "Pound Sign", "¿": "Inverted Question Mark", "°": "Degree Sign",
+                     "«": "Left Pointing Double Angle Quotation Mark", "·": "Middle Dot", "¬": "Not Sign"]
+        for (key, name) in names {
+            XCTAssertEqual(Shortcut(keyCode: 0, flags: [.control], key: key).spoken, "Control \(name)")
+        }
+        // The names already given stay as they were, and letters, digits
+        // and keys with names of their own are said as they are.
+        XCTAssertEqual(Shortcut(keyCode: 47, flags: [.control], key: ".").spoken, "Control Period")
+        XCTAssertEqual(Shortcut(keyCode: 27, flags: [.control], key: "-").spoken, "Control Hyphen")
+        for key in ["K", "Л", "ς", "ß", "5", "٣", "F12", "Space", "Enter", "Key 50", "あ"] {
+            XCTAssertEqual(Shortcut(keyCode: 0, flags: [.control], key: key).spoken, "Control \(key)")
+        }
+    }
 }

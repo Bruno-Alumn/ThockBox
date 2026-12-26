@@ -65,7 +65,7 @@ struct Shortcut: Codable, Equatable {
     /// from a Dvorak layout is ⌃⌘T on a U.S. one). A key with one name
     /// everywhere keeps it, and so does one the layout can't name.
     func named(by keyName: KeyName = Shortcut.layoutKeyName) -> Shortcut {
-        guard Self.specialKeys[keyCode] == nil, let name = Self.shown(keyName(keyCode, flags)) else { return self }
+        guard Self.specialKeys[keyCode] == nil, let name = Self.name(keyCode, typing: keyName(keyCode, flags)) else { return self }
         return Shortcut(keyCode: keyCode, flags: flags, key: name)
     }
 
@@ -92,6 +92,13 @@ struct Shortcut: Codable, Equatable {
         // The same for these three on a full-size keyboard.
         76: "Enter", 71: "Clear", 114: "Help",
     ]
+
+    /// The number pad's keys that type something. They type what keys of
+    /// the main block do, and are named apart from those.
+    private static let keypadKeys: Set<UInt16> = [65, 67, 69, 75, 78, 81, 82, 83, 84, 85, 86, 87, 88, 89, 91, 92, 95]
+
+    /// What comes before the character in the name of a number pad's key.
+    static let keypad = "Keypad "
 
     /// The character a key types on a keyboard layout, given the key and
     /// the shortcut's modifiers; nil if the layout can't say.
@@ -130,8 +137,31 @@ struct Shortcut: Codable, Equatable {
         let invisible = CharacterSet.whitespacesAndNewlines.union(.controlCharacters).union(.illegalCharacters)
             .union(CharacterSet(charactersIn: "\u{E000}"..."\u{F8FF}"))
         guard !characters.unicodeScalars.contains(where: invisible.contains) else { return nil }
+        // A mark that goes on the letter before it (the vowel signs of a
+        // Thai or a Devanagari layout have keys of their own) went on the
+        // last modifier's symbol: it's shown on the dotted circle that
+        // stands for such a letter.
+        if let first = characters.unicodeScalars.first, isMark(first) { return "\u{25CC}" + characters }
+        // In capitals if the capital is this letter's alone. ς and σ share
+        // Σ on a Greek layout, and ı and i share I on a Turkish one: two
+        // keys were shown as one.
         let capitals = characters.uppercased()
-        return capitals.count == characters.count ? capitals : characters
+        return capitals.count == characters.count && capitals.lowercased() == characters.lowercased() ? capitals : characters
+    }
+
+    static func isMark(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark: true
+        default: false
+        }
+    }
+
+    /// A key's name from what it types: as it's shown, and "Keypad 1" for
+    /// the number pad's 1. Both ⌃1 and ⌃ with the pad's 1 can be recorded,
+    /// and both were shown as ⌃1.
+    private static func name(_ keyCode: UInt16, typing characters: String?) -> String? {
+        guard let shown = shown(characters) else { return nil }
+        return keypadKeys.contains(keyCode) ? keypad + shown : shown
     }
 
     /// The key's name: what the layout types with it, without ⇧. The event's
@@ -140,7 +170,7 @@ struct Shortcut: Codable, Equatable {
     /// It's still the name when the layout can't be asked.
     private static func name(for event: NSEvent, flags: NSEvent.ModifierFlags, keyName: KeyName) -> String {
         if let special = specialKeys[event.keyCode] { return special }
-        return shown(keyName(event.keyCode, flags)) ?? shown(event.charactersIgnoringModifiers)
-            ?? "Key \(event.keyCode)"
+        return name(event.keyCode, typing: keyName(event.keyCode, flags))
+            ?? name(event.keyCode, typing: event.charactersIgnoringModifiers) ?? "Key \(event.keyCode)"
     }
 }

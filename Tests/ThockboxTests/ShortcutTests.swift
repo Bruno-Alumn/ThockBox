@@ -148,6 +148,88 @@ final class ShortcutTests: XCTestCase {
         wait(for: [asked], timeout: 5)
     }
 
+    /// Two keys with the same capital are still two keys. A Greek layout
+    /// has ς on one and σ on another, and a Turkish one ı and i: each pair
+    /// was shown as one letter (Σ, I), so two shortcuts looked the same and
+    /// neither said which key it was. (What the layouts type, as they say
+    /// themselves: Greek without Command, Turkish with it too.)
+    func testKeysThatShareACapitalKeepTheirOwnNames() {
+        XCTAssertEqual(Shortcut.shown("σ"), "Σ")
+        XCTAssertEqual(Shortcut.shown("ς"), "ς")
+        XCTAssertEqual(Shortcut.shown("i"), "I")
+        XCTAssertEqual(Shortcut.shown("ı"), "ı")
+        XCTAssertEqual(Shortcut.shown("µ"), "µ", "the micro sign, whose capital is a Greek letter's")
+        for same in ["K", "Л", "Σ", "İ", "5"] { XCTAssertEqual(Shortcut.shown(same), same) }
+        XCTAssertEqual(Shortcut.shown("ά"), "Ά")
+        XCTAssertEqual(Shortcut.shown("ǆ"), "Ǆ")
+
+        let greek: Shortcut.KeyName = { code, _ in [13: "ς", 1: "σ"][code] }
+        XCTAssertEqual(Shortcut(event: event(13, "ς", [.control]), keyName: greek)?.display, "⌃ς")
+        XCTAssertEqual(Shortcut(event: event(1, "σ", [.control]), keyName: greek)?.display, "⌃Σ")
+        let turkish: Shortcut.KeyName = { code, _ in [34: "ı", 39: "i"][code] }
+        XCTAssertEqual(Shortcut(event: event(34, "ı", [.control, .command]), keyName: turkish)?.display, "⌃⌘ı")
+        XCTAssertEqual(Shortcut(event: event(39, "i", [.control, .command]), keyName: turkish)?.display, "⌃⌘I")
+    }
+
+    /// The number pad's keys type what the main ones do, and were named
+    /// like them: ⌃ with the pad's 1 and ⌃1 are two shortcuts, both could
+    /// be recorded, and both showed as ⌃1. By the key and not the event's
+    /// number pad flag, which the arrow keys carry too.
+    func testTheNumberPadsKeysAreNamedApartFromTheMainOnes() {
+        let us: Shortcut.KeyName = { code, _ in [83: "1", 18: "1", 65: ".", 47: ".", 67: "*", 81: "=", 78: "-"][code] }
+        XCTAssertEqual(Shortcut(event: event(83, "1", [.control, .numericPad]), keyName: us)?.display, "⌃Keypad 1")
+        XCTAssertEqual(Shortcut(event: event(83, "1", [.control]), keyName: us)?.display, "⌃Keypad 1", "whatever the flag")
+        XCTAssertEqual(Shortcut(event: event(18, "1", [.control]), keyName: us)?.display, "⌃1")
+        XCTAssertEqual(Shortcut(event: event(18, "1", [.control, .numericPad]), keyName: us)?.display, "⌃1")
+        XCTAssertEqual(recorded(event(123, "\u{F702}", [.control, .numericPad, .function]))?.display, "⌃←")
+        // Named by the event where the layout can't be asked.
+        XCTAssertEqual(recorded(event(83, "1", [.control, .numericPad]))?.display, "⌃Keypad 1")
+        // Its period is a comma on a German layout.
+        XCTAssertEqual(Shortcut(event: event(65, ",", [.control]), keyName: { _, _ in "," })?.display, "⌃Keypad ,")
+        // The two that had names keep them.
+        XCTAssertEqual(recorded(event(76, "\u{3}", [.control]))?.key, "Enter")
+        XCTAssertEqual(recorded(event(71, "\u{F739}", [.control]))?.key, "Clear")
+        // Every key of the pad that types something.
+        for code: UInt16 in [65, 67, 69, 75, 78, 81, 82, 83, 84, 85, 86, 87, 88, 89, 91, 92, 95] {
+            XCTAssertEqual(Shortcut(event: event(code, "x", [.control]), keyName: { _, _ in "x" })?.key, "Keypad X", "\(code)")
+        }
+        for code: UInt16 in [18, 47, 0, 50, 10, 93, 94] {
+            XCTAssertEqual(Shortcut(event: event(code, "x", [.control]), keyName: { _, _ in "x" })?.key, "X", "\(code)")
+        }
+
+        // One saved under the main key's name is named again at the next
+        // start, as for a change of layout.
+        let saved = Shortcut(keyCode: 83, flags: [.control], key: "1")
+        XCTAssertEqual(saved.named(by: us).key, "Keypad 1")
+        XCTAssertEqual(saved.named(by: us), saved, "the same keys")
+        XCTAssertEqual(Shortcut(keyCode: 95, flags: [.control], key: "Keypad ,").named(by: us).key, "Keypad ,", "no such key here")
+
+        // And said so.
+        XCTAssertEqual(saved.named(by: us).spoken, "Control Keypad 1")
+        XCTAssertEqual(Shortcut(keyCode: 65, flags: [.control], key: "1").named(by: us).spoken, "Control Keypad Period")
+        XCTAssertEqual(Shortcut(keyCode: 67, flags: [.control, .command], key: "1").named(by: us).spoken, "Control Command Keypad Asterisk")
+        XCTAssertEqual(Shortcut(keyCode: 78, flags: [.control], key: "1").named(by: us).spoken, "Control Keypad Hyphen")
+    }
+
+    /// A key can type a mark that joins the letter before it: the vowel
+    /// signs of a Thai or a Devanagari layout have keys of their own. In a
+    /// shortcut the mark joined the last modifier's symbol, and ⌃ with it
+    /// was one character with no key to see. It's shown on the dotted
+    /// circle that stands for the letter such a mark goes on.
+    func testAMarkIsShownOnADottedCircle() throws {
+        XCTAssertEqual(Shortcut.shown("\u{0E31}"), "\u{25CC}\u{0E31}", "Thai, a mark above")
+        XCTAssertEqual(Shortcut.shown("\u{094B}"), "\u{25CC}\u{094B}", "Devanagari, a mark beside")
+        XCTAssertEqual(Shortcut.shown("\u{094D}"), "\u{25CC}\u{094D}")
+        XCTAssertEqual(Shortcut.shown("\u{20DD}"), "\u{25CC}\u{20DD}", "one that goes around")
+        XCTAssertEqual(Shortcut.shown("e\u{301}"), "E\u{301}", "a letter with its own mark is a letter")
+        let thai: Shortcut.KeyName = { code, _ in [16: "\u{0E31}"][code] }
+        let shortcut = try XCTUnwrap(Shortcut(event: event(16, "\u{0E31}", [.control]), keyName: thai))
+        XCTAssertEqual(shortcut.display.count, 2, "⌃ and the key")
+        XCTAssertEqual(shortcut.display, "⌃\u{25CC}\u{0E31}")
+        XCTAssertEqual(shortcut.named(by: thai).key, shortcut.key, "named the same again")
+        XCTAssertEqual(shortcut.spoken, "Control Thai Character Mai Han Akat")
+    }
+
     /// A key is shown in capitals, unless it has no single capital (ß), and
     /// not at all if it types nothing to see.
     func testWhatAKeyShowsAs() {
