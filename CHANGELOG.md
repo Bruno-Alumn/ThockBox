@@ -23,6 +23,12 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   key. They are now played as silence, in sets of your own and in
   Mechvibes packs.
 
+- Keystroke counts that no keyboard has reached, in settings written by
+  hand or damaged, no longer crash ThockBox. Counted on from, or added
+  up for the menu and the Activity page, they came to more than a number
+  holds: it quit at the next key, or as the page opened. Each is now
+  taken as the most a count can be.
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS

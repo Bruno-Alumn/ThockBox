@@ -13,6 +13,17 @@ struct KeystrokeStats {
     private(set) var todayByHour: [Int]
     private var lastPress: Date?
     static let pauseSeconds = 2.0
+    /// The most a saved count is taken to be: a thousand keys a second for
+    /// thirty years. The counts are added up and averaged, and ones from a
+    /// settings file written by hand, each near the largest number there
+    /// is, came to more than a number holds.
+    static let mostKeys = 1_000_000_000_000
+
+    /// A saved count as one that can be counted on from: none below zero,
+    /// and none over `mostKeys`.
+    private static func saved(_ count: Int) -> Int {
+        min(max(count, 0), mostKeys)
+    }
     static let saveEvery = 100
     /// Finished days, "yyyy-MM-dd" → count. Kept for 30 days.
     private var history: [String: Int]
@@ -29,17 +40,17 @@ struct KeystrokeStats {
 
     init(defaults: UserDefaults, now: Date = Date()) {
         self.defaults = defaults
-        today = defaults.integer(forKey: "statsToday")
-        total = defaults.integer(forKey: "statsTotal")
+        today = Self.saved(defaults.integer(forKey: "statsToday"))
+        total = Self.saved(defaults.integer(forKey: "statsTotal"))
         stamp = defaults.string(forKey: "statsTodayStamp") ?? ""
         typingSeconds = defaults.double(forKey: "statsTypingSeconds")
         let hours = defaults.array(forKey: "statsTodayByHour") as? [Int] ?? []
-        todayByHour = hours.count == 24 ? hours : Array(repeating: 0, count: 24)
+        todayByHour = hours.count == 24 ? hours.map(Self.saved) : Array(repeating: 0, count: 24)
         // Typing time saved without the hours (by a version before 1.8) has
         // no keys to go with it: start it again rather than show a speed.
         if hours.count != 24 { typingSeconds = 0 }
-        history = defaults.dictionary(forKey: "statsHistory") as? [String: Int] ?? [:]
-        leaving = defaults.dictionary(forKey: "statsHistoryLeaving") as? [String: Int] ?? [:]
+        history = (defaults.dictionary(forKey: "statsHistory") as? [String: Int] ?? [:]).mapValues(Self.saved)
+        leaving = (defaults.dictionary(forKey: "statsHistoryLeaving") as? [String: Int] ?? [:]).mapValues(Self.saved)
         rollOver(now: now)
     }
 
