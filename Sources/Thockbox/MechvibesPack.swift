@@ -39,7 +39,7 @@ enum MechvibesPack {
         if let definitions = config["definitions"] as? [String: Any],
            definitions.values.contains(where: { $0 is [String: Any] }) {
             let shared = config["audio_file"] as? String
-            for (code, value) in definitions {
+            for (code, value) in inOrder(definitions) {
                 guard let definition = value as? [String: Any],
                       let file = definition["audio_file"] as? String ?? shared else { continue }
                 let keyClass = keyClass(forCode: code)
@@ -53,7 +53,7 @@ enum MechvibesPack {
             }
         } else if let defines = config["defines"] as? [String: Any] {
             let sprite = config["sound"] as? String
-            for (code, value) in defines {
+            for (code, value) in inOrder(defines) {
                 let keyClass = Int(code).map(keyClass(forScancode:)) ?? .default
                 if let file = value as? String {
                     clips.append(Clip(keyClass: keyClass, up: false, file: file, span: nil))
@@ -68,6 +68,21 @@ enum MechvibesPack {
             throw UserPacks.ImportError(errorDescription: "The pack doesn't define any key sounds.")
         }
         return (name?.isEmpty == false ? name : nil, clips)
+    }
+
+    /// A config.json's keys in the order of their names ("9" before "10").
+    /// As they come out of the file they're in a different order at each
+    /// launch, and the order decides which sounds are numbered first and
+    /// which recordings there's still room for: the same pack was added
+    /// one time and refused the next.
+    static func inOrder(_ keys: [String: Any]) -> [(key: String, value: Any)] {
+        keys.sorted { one, other in
+            switch one.key.compare(other.key, options: .numeric) {
+            case .orderedAscending: return true
+            case .orderedDescending: return false
+            case .orderedSame: return one.key < other.key
+            }
+        }
     }
 
     /// The most sound a pack's recordings come to, in samples as they're

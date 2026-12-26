@@ -311,9 +311,40 @@ final class MechvibesPackTests: XCTestCase {
         ]]).write(to: two.appendingPathComponent("config.json"))
         let both = try MechvibesPack.importPack(from: two, into: library, mostSamples: 2 * room)
         XCTAssertEqual(SoundPack.discover(in: library).first { $0.id == both }?.manifest.keys["space"]?.down.count, 1)
-        let one = try? MechvibesPack.importPack(from: two, into: library, mostSamples: 2 * room - 1)
-        XCTAssertNil(one.flatMap { id in SoundPack.discover(in: library).first { $0.id == id }?.manifest.keys["space"] },
-                     "the second recording was read though the first had left no room")
+        // The keys are gone through in the order of their names, so it's
+        // the same recording that's left out each time: Space's.
+        let one = try MechvibesPack.importPack(from: two, into: library, mostSamples: 2 * room - 1)
+        let keys = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == one }?.manifest.keys)
+        XCTAssertEqual(Set(keys.keys), ["default", "row2"],
+                       "the second recording was read though the first had left no room")
+        // What the app allows: ten minutes of stereo at 48 kHz.
+        XCTAssertEqual(MechvibesPack.mostSamples, 57_600_000)
+    }
+
+    /// A config.json's keys are gone through in the order of their names.
+    /// In whatever order they came out of the file, which changes from one
+    /// launch to the next, the same pack was added one time and refused
+    /// the next when its recordings came to more than there's room for.
+    func testKeysAreTakenInTheOrderOfTheirNames() throws {
+        let codes = ["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyP"]
+        var definitions: [String: Any] = [:]
+        for code in codes { definitions[code] = ["audio_file": "\(code).wav"] }
+        let named = try MechvibesPack.plan(config: JSONSerialization.data(withJSONObject: ["definitions": definitions]))
+        XCTAssertEqual(named.clips.map(\.file), codes.sorted().map { "\($0).wav" })
+
+        var defines: [String: Any] = [:]
+        for scancode in 8...17 { defines["\(scancode)"] = "\(scancode).wav" }
+        let numbered = try MechvibesPack.plan(config: JSONSerialization.data(withJSONObject: ["defines": defines]))
+        XCTAssertEqual(numbered.clips.map(\.file), (8...17).map { "\($0).wav" }, "9 before 10")
+        // Two spellings of one number, which are the same to that order.
+        let same = try MechvibesPack.plan(config: JSONSerialization.data(withJSONObject: [
+            "defines": ["01": "b.wav", "1": "c.wav", "001": "a.wav"],
+        ]))
+        XCTAssertEqual(same.clips.map(\.file), ["a.wav", "b.wav", "c.wav"])
+        // Numbers too long to be numbers, and no number at all.
+        XCTAssertEqual(MechvibesPack.inOrder(["99999999999999999999999": 0, "1": 0, "x": 0, "": 0,
+                                              "99999999999999999999998": 0]).map(\.key),
+                       ["", "1", "99999999999999999999998", "99999999999999999999999", "x"])
     }
 
     /// A recording is read once however the config.json spells its name.
