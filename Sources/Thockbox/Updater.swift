@@ -253,9 +253,10 @@ final class Updater: ObservableObject {
             // It changes nothing either: an update found yesterday is still
             // there to install when today's check can't reach GitHub (as
             // when the Mac has just woken and isn't online yet).
-            // Nor does one that was asked for while it was under way take
-            // away an update already found: Install stays where it was.
-            let says = userInitiated || (checkWasAskedFor && before.release == nil)
+            // Nor does one that was asked for, at its start or while it
+            // was under way, take away an update already found: Install
+            // stays where it was.
+            let says = (userInitiated || checkWasAskedFor) && before.release == nil
             status = says ? .failed(Self.checkFailure(error)) : before
         }
     }

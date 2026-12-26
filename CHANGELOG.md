@@ -95,10 +95,10 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   The answer used to appear beside the button and go unspoken. Check Now
   also stays where it is during the check; it used to give way to a
   spinner, and VoiceOver and the keyboard lost their place on the page.
-  Pressed while ThockBox is making a check of its own, it now waits for
-  that one and says how it came out, and shows why if it failed (unless
-  an update is already waiting to be installed, which stays as it is):
-  it used to do nothing.
+  Pressed while ThockBox is making a check of its own, it waits for
+  that one and says how it came out, and shows why if it failed. A
+  check that fails leaves an update already found where it is, ready
+  to install.
 
 - The volume slider in the menu plays a sample when VoiceOver moves it,
   a moment after the last step, so the new level can be heard. Only

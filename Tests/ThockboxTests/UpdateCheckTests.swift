@@ -125,6 +125,25 @@ final class UpdateCheckTests: XCTestCase {
         XCTAssertEqual(said, ["Version 1.1.0 is available."])
     }
 
+    /// Nor does a check of one's own. Check Now isn't shown while an
+    /// update waits, but a press of it can land a moment after a check
+    /// that found one has ended: that check failing took the update away,
+    /// and Install with it, until a later one found it again.
+    func testACheckAskedForThatFailsKeepsTheUpdateFound() async {
+        var said: [String] = []
+        let updater = updater()
+        StubGitHub.reply = .success((200, release("v1.1.0")))
+        await updater.check(userInitiated: false)
+        StubGitHub.reply = .failure(URLError(.timedOut))
+        await UpdateStatusView.checkNow(updater) { said.append($0) }
+        XCTAssertEqual(updater.availableRelease?.version, "1.1.0")
+        XCTAssertEqual(said, ["Version 1.1.0 is available."])
+        // With none found, it says what went wrong, as before.
+        let other = self.updater()
+        await UpdateStatusView.checkNow(other) { said.append($0) }
+        XCTAssertEqual(said.last, "GitHub took too long to answer. Try again later.")
+    }
+
     /// Check Now pressed again and again while one check runs is one
     /// check, and one answer: each press used to say it over again. The
     /// next check after it is answered like any other, however the last
