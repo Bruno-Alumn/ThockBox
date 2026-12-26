@@ -79,6 +79,15 @@ final class ChartNamesTests: XCTestCase {
             XCTAssertEqual(ActivityPage.dayName(stamp, calendar: calendar, locale: locale, now: time(parts[2] + 1, 1, 30)), name,
                            "\(zone), the day after")
         }
+        // As VoiceOver is given it, the month is in full: "Nov" is for the eye.
+        var newYork = Calendar(identifier: .gregorian)
+        newYork.timeZone = TimeZone(identifier: "America/New_York")!
+        let later = newYork.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 9))!
+        let english = Locale(identifier: "en_US")
+        XCTAssertEqual(ActivityPage.dayName("2026-11-02", calendar: newYork, locale: english, now: later), "Monday, Nov 2")
+        XCTAssertEqual(ActivityPage.dayName("2026-11-02", calendar: newYork, locale: english, now: later, spoken: true), "Monday, November 2")
+        XCTAssertEqual(ActivityPage.dayName("2026-12-01", calendar: newYork, locale: english, now: later, spoken: true), "today")
+        XCTAssertEqual(ActivityPage.dayName("soon", calendar: newYork, locale: english, now: later, spoken: true), "soon")
         // What isn't a day's stamp is shown as it is.
         // Nor is a calendar asked for the day of a year no calendar has:
         // a history written by hand can hold any number.

@@ -5,6 +5,13 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- VoiceOver is given words where it was given abbreviations and
+  symbols: the day and month in full when sounds are off until a later
+  day ("Wednesday", "June 8") in the sidebar and under the switch in
+  Settings, and for the best day on the Activity page; the keys by
+  name in the line under the shortcuts and in the tip on a shortcut's
+  Reset button, which had ⌃ ⌘ ⌥ and "Esc". What is shown is unchanged.
+
 - When a set can't be added because of ThockBox's own folder, it says
   so in its own words, with where the folder is. It used to pass on
   the system's ("The file “Sounds” couldn’t be saved in the folder

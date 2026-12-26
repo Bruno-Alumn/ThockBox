@@ -71,6 +71,7 @@ private struct AttentionSection: View {
             Section {
                 Label {
                     Text(status.title)
+                        .accessibilityLabel(status.spokenTitle())
                     if let detail = status.detail { Text(detail) }
                 } icon: {
                     Image(systemName: status.symbol)
@@ -125,6 +126,7 @@ private struct SoundPage: View {
             } footer: {
                 if let until = state.offUntil {
                     formFooter("Back on \(PlaybackStatus.resumeTime(until, bareTimePrefix: "at ")).")
+                        .accessibilityLabel("Back on \(PlaybackStatus.resumeTime(until, bareTimePrefix: "at ", spoken: true)).")
                 } else {
                     formFooter("Shortcut: \(state.toggleShortcut.display)")
                         .accessibilityLabel("Shortcut: \(state.toggleShortcut.spoken)")
@@ -288,7 +290,7 @@ private struct SoundPage: View {
 
 private struct KeysPage: View {
     @ObservedObject var state: AppState
-    @State private var shortcutRefusal: String?
+    @State private var shortcutRefusal: Recording.Refusal?
 
     var body: some View {
         Form {
@@ -311,9 +313,12 @@ private struct KeysPage: View {
             } header: {
                 Text("Shortcuts")
             } footer: {
-                if let footer = Recording.footer(refusal: shortcutRefusal, recording: state.isRecordingShortcut,
+                if let footer = Recording.footer(refusal: shortcutRefusal?.shown, recording: state.isRecordingShortcut,
                                                  toggle: state.toggleShortcut) {
                     formFooter(footer)
+                        .accessibilityLabel(Recording.spokenFooter(refusal: shortcutRefusal?.spoken,
+                                                                   recording: state.isRecordingShortcut,
+                                                                   toggle: state.toggleShortcut) ?? footer)
                 }
             }
 
@@ -534,7 +539,7 @@ struct ActivityPage: View {
     /// "Monday, Nov 2" for a "2026-11-02" stamp, "today" for today's, or the
     /// stamp if it isn't a day's.
     static func dayName(_ stamp: String, calendar: Calendar = .current, locale: Locale = .current,
-                        now: Date = Date()) -> String {
+                        now: Date = Date(), spoken: Bool = false) -> String {
         // The day at noon, not at its start. Some days have no midnight:
         // the clocks go forward at it in Cairo, Beirut, Havana and
         // Santiago. Such a day wasn't found, and its stamp was shown.
@@ -551,8 +556,9 @@ struct ActivityPage: View {
         let found = stamps.dateComponents([.year, .month, .day], from: date)
         guard found.year == year, found.month == month, found.day == day else { return stamp }
         if calendar.isDate(date, inSameDayAs: now) { return "today" }
+        // `spoken` is for VoiceOver, which reads "Nov" as it stands.
         return date.formatted(Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
-            .weekday(.wide).month(.abbreviated).day())
+            .weekday(.wide).month(spoken ? .wide : .abbreviated).day())
     }
 
     var body: some View {
@@ -596,6 +602,7 @@ struct ActivityPage: View {
                             Text("\(best.count.formatted()) today").monospacedDigit()
                         } else {
                             Text("\(best.count.formatted()) on \(day)").monospacedDigit()
+                                .accessibilityLabel("\(best.count.formatted()) on \(Self.dayName(best.date, spoken: true))")
                         }
                     }
                     if let average = counts.shown.dailyAverage {

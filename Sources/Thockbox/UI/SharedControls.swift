@@ -352,7 +352,7 @@ struct MutedAppsList: View {
 struct ShortcutRecorder: View {
     @ObservedObject var state: AppState
     /// Why the last combination was refused, so the page can say what works.
-    @Binding var refusal: String?
+    @Binding var refusal: Recording.Refusal?
     /// Which shortcut this records; the on/off one unless given.
     var shortcut: Binding<Shortcut?>? = nil
     /// What Reset goes back to; nil means the shortcut can be cleared.
@@ -389,8 +389,10 @@ struct ShortcutRecorder: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
-                .help(standard == nil ? "Clear" : "Reset to \(standard?.named(by: state.keyName).display ?? "")")
+                .help(Self.resetHelp(standard?.named(by: state.keyName)).shown)
                 .accessibilityLabel(standard == nil ? "Clear Shortcut for \(title)" : "Reset Shortcut for \(title)")
+                // After the tip, which a voice is given too: the keys by name.
+                .accessibilityHint(Self.resetHelp(standard?.named(by: state.keyName)).spoken)
             }
             Button {
                 monitor == nil ? start() : stop()
@@ -421,6 +423,13 @@ struct ShortcutRecorder: View {
         }
     }
 
+    /// What the button that puts a shortcut back says it does, to someone
+    /// pointing at it and to VoiceOver.
+    static func resetHelp(_ standard: Shortcut?) -> (shown: String, spoken: String) {
+        guard let standard else { return ("Clear", "Clear") }
+        return ("Reset to \(standard.display)", "Reset to \(standard.spoken)")
+    }
+
     private func start() {
         refusal = nil
         state.recordingShortcut = title
@@ -433,9 +442,9 @@ struct ShortcutRecorder: View {
             case .recorded(let recorded):
                 value.wrappedValue = recorded
                 stop()
-            case .refused(let shown, _):
+            case .refused(let shown, let spoken):
                 NSSound.beep()
-                if let shown { refusal = shown }
+                if let shown { refusal = Recording.Refusal(shown: shown, spoken: spoken) }
             case .held:
                 break
             }

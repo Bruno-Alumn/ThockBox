@@ -66,6 +66,26 @@ enum Recording: Equatable {
         }
     }
 
+    /// Why the last keys were refused, as it's shown and as it's said.
+    struct Refusal: Equatable {
+        let shown: String
+        let spoken: String
+    }
+
+    /// The line under the shortcuts as VoiceOver is given it: the keys
+    /// by name. The line shown has their symbols and "Esc", which a voice
+    /// reads as they stand or not at all. `refusal` is the reason as it's
+    /// said.
+    static func spokenFooter(refusal: String?, recording: Bool, toggle: Shortcut) -> String? {
+        if let refusal { return recording ? "\(refusal) Press other keys, or Escape to cancel." : refusal }
+        if recording { return "Press the new keys, or Escape to cancel." }
+        if !Shortcut.isAllowed(toggle.flags) {
+            return "The app in front also gets \(toggle.spoken). "
+                + "Record one with Control, or Command with Option, to keep it to ThockBox."
+        }
+        return nil
+    }
+
     /// The line under the shortcuts: why the last keys were refused, how
     /// to get out of recording, or that the on/off shortcut is one saved
     /// before the current rule (`passedOn`), which still works but reaches

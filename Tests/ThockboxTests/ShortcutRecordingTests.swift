@@ -119,4 +119,40 @@ final class ShortcutRecordingTests: XCTestCase {
                        "Press the new keys, or Esc to cancel.", "while recording, how to get out comes first")
         XCTAssertEqual(Recording.footer(refusal: "No.", recording: false, toggle: old), "No.")
     }
+
+    /// The same line as VoiceOver is given it: the keys by name, where the
+    /// line shown has their symbols and "Esc".
+    func testWhatIsSaidUnderTheShortcuts() {
+        let old = Shortcut(keyCode: 43, flags: [.command, .shift], key: ",")
+        XCTAssertNil(Recording.spokenFooter(refusal: nil, recording: false, toggle: .standard))
+        XCTAssertEqual(Recording.spokenFooter(refusal: nil, recording: true, toggle: .standard),
+                       "Press the new keys, or Escape to cancel.")
+        XCTAssertEqual(Recording.spokenFooter(refusal: Shortcut.spokenRequirement, recording: true, toggle: .standard),
+                       "Use Control, or Command with Option, so it doesn't clash with typing or app commands. "
+                       + "Press other keys, or Escape to cancel.")
+        XCTAssertEqual(Recording.spokenFooter(refusal: nil, recording: false, toggle: old),
+                       "The app in front also gets Shift Command Comma. Record one with Control, or Command with Option, "
+                       + "to keep it to ThockBox.")
+        XCTAssertEqual(Recording.spokenFooter(refusal: nil, recording: true, toggle: old), "Press the new keys, or Escape to cancel.")
+        XCTAssertEqual(Recording.spokenFooter(refusal: "No.", recording: false, toggle: old), "No.")
+        // Whatever is under the shortcuts, there's something said for it,
+        // and nothing said has a symbol in it.
+        for refusal in [nil, Recording.Refusal(shown: Shortcut.requirement, spoken: Shortcut.spokenRequirement)] {
+            for recording in [false, true] {
+                for toggle in [Shortcut.standard, old] {
+                    let shown = Recording.footer(refusal: refusal?.shown, recording: recording, toggle: toggle)
+                    let said = Recording.spokenFooter(refusal: refusal?.spoken, recording: recording, toggle: toggle)
+                    XCTAssertEqual(shown == nil, said == nil)
+                    XCTAssertFalse((said ?? "").contains(where: { "⌃⌥⇧⌘".contains($0) }), said ?? "")
+                    XCTAssertFalse((said ?? "").contains("Esc "), said ?? "")
+                }
+            }
+        }
+        // And the button that puts a shortcut back.
+        XCTAssertEqual(ShortcutRecorder.resetHelp(Shortcut(keyCode: 40, flags: [.control, .command], key: "K")).shown, "Reset to ⌃⌘K")
+        XCTAssertEqual(ShortcutRecorder.resetHelp(Shortcut(keyCode: 40, flags: [.control, .command], key: "K")).spoken,
+                       "Reset to Control Command K")
+        XCTAssertEqual(ShortcutRecorder.resetHelp(nil).shown, "Clear")
+        XCTAssertEqual(ShortcutRecorder.resetHelp(nil).spoken, "Clear")
+    }
 }
