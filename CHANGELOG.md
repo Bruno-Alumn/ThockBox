@@ -54,6 +54,14 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   now left where it is, and a licence comes as its text alone, without
   anything else the file carries (a resource fork).
 
+- A recording comes into a set as its sound, and no more of it than
+  sound can be. Each was copied with whatever was attached to the file
+  (a resource fork, notes kept on it), and whatever its size: a file
+  that plays for half a second can hold anything else besides. What's
+  attached now stays behind, and a file over 64 MB (ten seconds at
+  192 kHz, 32 bits and eight channels come to 61 MB) is left out of a
+  folder of recordings; a set that lists one isn't added.
+
 - A Mechvibes pack's recordings are read once each, and up to about ten
   minutes of them in all. Each was read whole whatever its length (ten
   minutes took 254 MB, with ThockBox stopped while it was read), and

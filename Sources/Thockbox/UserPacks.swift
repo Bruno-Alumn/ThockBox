@@ -35,6 +35,11 @@ enum UserPacks {
     /// that long, and held them all in memory.
     static let mostSounds = 500
 
+    /// The most bytes taken as one recording. Ten seconds of sound as large
+    /// as a recorder writes it (192 kHz, 32 bits, eight channels) is 61 MB;
+    /// a file larger than this holds something besides a key's sound.
+    static let largestSound = 64_000_000
+
     /// Whether `url` is a file with contents, once any link is followed:
     /// not a folder, a device or a named pipe. Asked before a recording is
     /// opened. Opening a pipe waits until something writes to it, and for
@@ -43,6 +48,13 @@ enum UserPacks {
     static func isFile(_ url: URL) -> Bool {
         var info = stat()
         return stat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+    }
+
+    /// How many bytes `file` holds once any link is followed, or nil if
+    /// it can't be asked.
+    static func size(of file: URL) -> Int? {
+        var info = stat()
+        return stat(file.path, &info) == 0 ? Int(info.st_size) : nil
     }
 
     /// How long `file` plays, or nil if it's empty or can't be opened as audio.
@@ -61,6 +73,10 @@ enum UserPacks {
 
         static func tooLong(_ name: String) -> ImportError {
             ImportError(errorDescription: "\(name) is longer than \(Int(longestSound)) seconds. Add recordings of single key presses.")
+        }
+
+        static func tooLarge(_ name: String) -> ImportError {
+            ImportError(errorDescription: "\(name) is larger than \(largestSound / 1_000_000) MB. Add recordings of single key presses.")
         }
 
         /// `found` says how many there are: "This set lists 3,214 sounds."
@@ -102,14 +118,21 @@ enum UserPacks {
         }
         // Only what can be one key's sound. A file that doesn't open would
         // be a key that sometimes stays silent, and a long one isn't a key.
-        var tooLong: URL?
+        // Nor is one that holds more than a key's sound can come to.
+        var refused: ImportError?
         let files = found.filter { file in
             guard let seconds = duration(of: file) else { return false }
-            if seconds > longestSound { tooLong = tooLong ?? file }
-            return seconds <= longestSound
+            if seconds > longestSound {
+                refused = refused ?? .tooLong(file.lastPathComponent)
+            } else if isTooLarge(file) {
+                refused = refused ?? .tooLarge(file.lastPathComponent)
+            } else {
+                return true
+            }
+            return false
         }
         guard !files.isEmpty else {
-            throw tooLong.map { ImportError.tooLong($0.lastPathComponent) } ?? ImportError(errorDescription:
+            throw refused ?? ImportError(errorDescription:
                 "These files couldn't be read as audio. This version of macOS may not support their format.")
         }
 
@@ -216,11 +239,31 @@ enum UserPacks {
         }
     }
 
+    /// Whether `file` holds more than a recording can. One that can't be
+    /// asked is: nothing is copied on a guess.
+    private static func isTooLarge(_ file: URL) -> Bool {
+        (size(of: file) ?? .max) > largestSound
+    }
+
     /// Copies one recording into a set. A link is followed to the file it
     /// stands for: copied as a link, one that points beside itself ("../a.wav")
     /// points at nothing from the set's folder, and that key stays silent.
-    private static func copySound(_ file: URL, to target: URL) throws {
-        try FileManager.default.copyItem(at: file.resolvingSymlinksInPath(), to: target)
+    ///
+    /// What the file holds is copied, and nothing attached to it: a copy of
+    /// the file brings its resource fork and whatever else is kept on it,
+    /// which have no size to look at and can be any size at all. And no
+    /// more is read than a recording can be, whatever size the file was a
+    /// moment ago when it was asked.
+    static func copySound(_ file: URL, to target: URL) throws {
+        let handle = try FileHandle(forReadingFrom: file.resolvingSymlinksInPath())
+        defer { try? handle.close() }
+        var sound = Data()
+        while sound.count <= largestSound,
+              let more = try handle.read(upToCount: largestSound + 1 - sound.count), !more.isEmpty {
+            sound.append(more)
+        }
+        guard sound.count <= largestSound else { throw ImportError.tooLarge(file.lastPathComponent) }
+        try sound.write(to: target)
     }
 
     /// Every file a manifest names, once each.

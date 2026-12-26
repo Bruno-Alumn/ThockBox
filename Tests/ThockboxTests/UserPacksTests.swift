@@ -471,6 +471,73 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual((try? Data(contentsOf: URL(fileURLWithPath: copy.path + "/..namedfork/rsrc")))?.count ?? 0, 0)
     }
 
+    /// A recording is its sound. A file can have more attached to it than
+    /// it holds (a resource fork, as files from an old Mac or its zips
+    /// have; notes kept on the file): all of that came along with each
+    /// recording, megabytes behind a few kilobytes of sound, and went on
+    /// with the set each time it was exported.
+    func testARecordingComesAlongWithoutWhatIsAttachedToIt() throws {
+        let folder = try recordings("Forked", ["a.mp3": "press/GENERIC_R1.mp3"])
+        let forked = folder.appendingPathComponent("a.mp3")
+        do {
+            try Data(count: 2_000_000).write(to: URL(fileURLWithPath: forked.path + "/..namedfork/rsrc"))
+        } catch {
+            throw XCTSkip("no resource forks on this disk")
+        }
+        XCTAssertEqual(setxattr(forked.path, "thockbox.test", "x", 1, 0, 0), 0, "a note kept on the file")
+        let loose = try UserPacks.importPack(from: [folder], into: library)
+        let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: nil)]
+        try UserPacks.write(SoundPackManifest(id: "x", name: "Forked", keys: keys), to: folder)
+        let listed = try UserPacks.importPack(from: [folder], into: library)
+        XCTAssertNotEqual(loose, listed)
+        for id in [loose, listed] {
+            let copy = library.appendingPathComponent(id).appendingPathComponent("a.mp3")
+            XCTAssertEqual(try Data(contentsOf: copy), try Data(contentsOf: forked), "the sound itself, whole")
+            XCTAssertEqual((try? Data(contentsOf: URL(fileURLWithPath: copy.path + "/..namedfork/rsrc")))?.count ?? 0, 0, id)
+            XCTAssertEqual(getxattr(copy.path, "thockbox.test", nil, 0, 0, 0), -1, "the note stayed where it was: \(id)")
+        }
+    }
+
+    /// Ten seconds of sound is so many bytes at most, however it was
+    /// recorded. A file can open as half a second and hold anything else
+    /// besides (a film, in a part of the file a player skips): it was
+    /// copied whole among your sets, and went out again with every export.
+    /// Among loose recordings it's left out; a set that lists it is refused.
+    func testARecordingLargerThanTenSecondsOfSoundIsNotTaken() throws {
+        let fm = FileManager.default
+        let folder = try recordings("Heavy", ["a.mp3": "press/GENERIC_R1.mp3"])
+        let heavy = folder.appendingPathComponent("heavy.caf")
+        try TestAudio.file(at: heavy, claiming: 4_000, filling: UserPacks.largestSound + 1)
+        try TestAudio.file(at: folder.appendingPathComponent("full.caf"), claiming: 4_000, filling: UserPacks.largestSound)
+        XCTAssertEqual(try XCTUnwrap(UserPacks.duration(of: heavy)), 0.5, accuracy: 0.01, "it opens, as a sound short enough")
+        XCTAssertEqual(try heavy.resourceValues(forKeys: [.fileSizeKey]).fileSize, UserPacks.largestSound + 1)
+
+        let id = try UserPacks.importPack(from: [folder], into: library)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: library.appendingPathComponent(id).path).sorted(),
+                       ["a.mp3", "full.caf", "pack.json"], "what's as large as sound can be is taken, and nothing larger")
+        XCTAssertEqual(try fm.attributesOfItem(atPath: library.appendingPathComponent(id).appendingPathComponent("full.caf").path)[.size] as? Int,
+                       UserPacks.largestSound, "whole")
+        try fm.removeItem(at: library.appendingPathComponent(id))
+
+        let refusal = "heavy.caf is larger than 64 MB. Add recordings of single key presses."
+        XCTAssertThrowsError(try UserPacks.importPack(from: [heavy], into: library), "on its own") { error in
+            XCTAssertEqual(error.localizedDescription, refusal)
+        }
+        let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: ["heavy.caf"])]
+        try UserPacks.write(SoundPackManifest(id: "heavy", name: "Heavy", keys: keys), to: folder)
+        XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library), "listed in a set") { error in
+            XCTAssertEqual(error.localizedDescription, refusal)
+        }
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: library.path), [], "nothing half-added")
+
+        // And the copy stops there itself: a file can grow after it's asked.
+        let copy = work.appendingPathComponent("copy.caf")
+        XCTAssertThrowsError(try UserPacks.copySound(heavy, to: copy)) { error in
+            XCTAssertEqual(error.localizedDescription, refusal)
+        }
+        XCTAssertFalse(fm.fileExists(atPath: copy.path), "not a part of it either")
+    }
+
     /// A set's id is its folder's name, so it's letters, digits and
     /// hyphens whatever the set is called. Some letters join the character
     /// after them into one, and took a slash into the id with them: the
@@ -769,14 +836,21 @@ enum TestAudio {
     }
 
     /// The same half second of sound, in a file that says it holds
-    /// `frames` of it.
-    static func file(at url: URL, claiming frames: Int64) throws {
+    /// `frames` of it. With
+    /// `filling`, the file is that many bytes: the rest is a part a player
+    /// skips, and holds nothing (nor takes room on the disk).
+    static func file(at url: URL, claiming frames: Int64, filling size: Int? = nil) throws {
         func bytes<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.bigEndian) { Data($0) } }
         var caf = Data("caff".utf8) + bytes(UInt16(1)) + bytes(UInt16(0))
         caf += Data("desc".utf8) + bytes(Int64(32)) + bytes(Double(8_000).bitPattern) + Data("lpcm".utf8)
         // Format flags, bytes and frames per packet, channels, bits per channel.
         caf += bytes(UInt32(0)) + bytes(UInt32(1)) + bytes(UInt32(1)) + bytes(UInt32(1)) + bytes(UInt32(8))
         caf += Data("data".utf8) + bytes(frames) + bytes(UInt32(0)) + Data(repeating: 10, count: 4_000)
+        if let size { caf += Data("free".utf8) + bytes(Int64(size - caf.count - 12)) }
         try caf.write(to: url)
+        guard let size else { return }
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(size))
+        try handle.close()
     }
 }
