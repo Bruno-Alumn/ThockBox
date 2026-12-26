@@ -280,4 +280,24 @@ final class SleepWakeTests: XCTestCase {
         XCTAssertEqual(engine.stallRestarts, 0)
         XCTAssertFalse(engine.isRunning)
     }
+
+    /// An engine started during a sleep runs through it, and nothing is
+    /// rendered then. The check for a stall counted each look as a try,
+    /// though no restart is made while the Mac sleeps: its three were gone
+    /// before the wake, and a stall after it was left as it was.
+    func testTheWatchdogKeepsItsTriesForAfterTheWake() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.stop()
+        engine.systemWillSleep()
+        try engine.start()
+        for now in stride(from: 100.0, through: 140, by: 10) { engine.restartIfStalled(uptime: now) }
+        XCTAssertEqual(engine.stallRestarts, 0, "no tries are spent on a sleeping Mac")
+        engine.systemDidWake()
+        let restarts = engine.restarts
+        engine.restartIfStalled(uptime: 200)
+        engine.restartIfStalled(uptime: 210)
+        XCTAssertEqual(engine.restarts - restarts, 1, "nothing rendered since the wake: started again")
+        XCTAssertNotNil(try press(engine))
+    }
 }

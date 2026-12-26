@@ -44,7 +44,10 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   it wakes. A mute can end as the lid closes (the music stops, a call
   lets go of the microphone): the sound engine was started there and
   then, ran through the sleep, and was left as it was on waking, which
-  could leave the first seconds of typing after it silent.
+  could leave the first seconds of typing after it silent. The check
+  for an engine that plays nothing had spent its three tries during the
+  sleep as well, so one that stalled after the wake stayed silent until
+  sounds were turned off and on.
 
 - Sounds come back on the device there is. If the one ThockBox was
   playing through left while sounds were off or muted (headphones put

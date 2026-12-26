@@ -320,7 +320,11 @@ final class SoundEngine {
     /// node's clock advances even then (and reading it can wait 5 s), so
     /// this watches a voice's clock.
     func restartIfStalled(uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-        guard engine.isRunning else { renderCheck = nil; return }
+        // Not while the Mac sleeps: an engine started then runs on with
+        // nothing rendered, and no restart is made until the wake. Each
+        // look counted as a try all the same, and the three were spent
+        // before a stall after the wake could use one.
+        guard engine.isRunning, !isSleeping else { renderCheck = nil; return }
         let sample = voices[0].player.lastRenderTime?.sampleTime ?? -1
         guard let last = renderCheck else { renderCheck = (sample, uptime); return }
         // Two timer fires can land together after the main thread was busy.
