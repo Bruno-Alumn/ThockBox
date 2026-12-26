@@ -300,4 +300,32 @@ final class SleepWakeTests: XCTestCase {
         XCTAssertEqual(engine.restarts - restarts, 1, "nothing rendered since the wake: started again")
         XCTAssertNotNil(try press(engine))
     }
+
+    /// Turning sounds off and on is what's left if a wake is ever missed,
+    /// and sound can have been sent elsewhere while they were off: the
+    /// engine is pointed there next. That stopped it, and the restart that
+    /// follows wasn't made on a Mac taken to be asleep, so the first off
+    /// and on left silence.
+    func testAnEnginePointedElsewhereWhileTakenToBeAsleepKeepsPlaying() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.stop()
+        engine.systemWillSleep()
+        try engine.start()
+        let restarts = engine.restarts
+        engine.setOutputDevice(nil)
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertEqual(engine.restarts - restarts, 1)
+        XCTAssertNotNil(try press(engine))
+
+        // One the sleep stopped stays stopped until the wake, as before.
+        let asleep = try self.engine()
+        defer { asleep.stop() }
+        asleep.systemWillSleep()
+        asleep.setOutputDevice(nil)
+        XCTAssertFalse(asleep.isRunning)
+        asleep.systemDidWake()
+        XCTAssertTrue(asleep.isRunning)
+        XCTAssertNotNil(try press(asleep))
+    }
 }

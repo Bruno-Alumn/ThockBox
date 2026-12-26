@@ -227,10 +227,10 @@ final class SoundEngine {
 
     /// Re-negotiate the mixer→output connection (the hardware format may have
     /// changed) and get every voice playing again.
-    private func restart() {
+    private func restart(evenAsleep: Bool = false) {
         restartRetry?.cancel()
         restartRetry = nil
-        guard shouldRun, !isSleeping else { return }
+        guard shouldRun, !isSleeping || evenAsleep else { return }
         restarts += 1
         isIdlePaused = false
         renderCheck = nil
@@ -1071,6 +1071,12 @@ final class SoundEngine {
         outputDeviceChanges += 1
         outputDeviceID = deviceID
         shouldRun = true
+        // One running while the Mac sleeps was started then, and is kept
+        // running: turning sounds off and on is what's left if a wake is
+        // ever missed, and it points the engine here next when sound was
+        // sent elsewhere meanwhile. Stopped here and not started again, it
+        // left that first off and on silent.
+        let wasRunning = engine.isRunning
         engine.stop()
         var id = deviceID ?? AudioDevices.defaultOutputDevice()
         if !engine.isInManualRenderingMode, let unit = engine.outputNode.audioUnit, id != kAudioObjectUnknown {
@@ -1084,6 +1090,6 @@ final class SoundEngine {
                 klog.error("could not select output device \(id, privacy: .public): \(err, privacy: .public)")
             }
         }
-        restart()
+        restart(evenAsleep: wasRunning)
     }
 }

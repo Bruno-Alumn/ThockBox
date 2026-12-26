@@ -47,7 +47,9 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   could leave the first seconds of typing after it silent. The check
   for an engine that plays nothing had spent its three tries during the
   sleep as well, so one that stalled after the wake stayed silent until
-  sounds were turned off and on.
+  sounds were turned off and on. And turning them off and on, which is
+  what's left if a wake is ever missed, works the first time when the
+  output changed meanwhile: it took two.
 
 - Sounds come back on the device there is. If the one ThockBox was
   playing through left while sounds were off or muted (headphones put
