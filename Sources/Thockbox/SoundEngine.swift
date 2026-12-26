@@ -194,17 +194,27 @@ final class SoundEngine {
 
     /// The Mac is going to sleep. Nothing starts the engine until it wakes:
     /// not a key, not the output changing, not a restart that was waiting
-    /// to be tried again.
+    /// to be tried again. Only sounds coming back does.
     func systemWillSleep() {
         isSleeping = true
+        startedAsleep = false
         isIdlePaused = false
         engine.stop()
     }
 
-    /// Whether the engine was started during the sleep the Mac is in. A
-    /// mute can end as the lid closes (the music stops, a call lets go of
-    /// the microphone), and sounds come back there and then.
+    /// Whether sounds came back during the sleep the Mac is in. A mute can
+    /// end as the lid closes (the music stops, a call lets go of the
+    /// microphone), and turning sounds off and on is what's left to do if
+    /// a wake is ever missed. The engine is started there and then, and
+    /// from then on kept going as on a Mac that's awake, whether or not
+    /// that start worked: pointed elsewhere, started again when the output
+    /// changes or a key finds it stopped, tried again when a start fails.
+    /// It was left stopped by each of those, until sounds were turned off
+    /// and on once more.
     private var startedAsleep = false
+
+    /// Whether the sleep the Mac is in keeps the engine stopped.
+    private var heldBySleep: Bool { isSleeping && !startedAsleep }
 
     /// The Mac woke. An engine that should be running is started again,
     /// and one that was stopped on purpose stays stopped.
@@ -227,10 +237,10 @@ final class SoundEngine {
 
     /// Re-negotiate the mixer→output connection (the hardware format may have
     /// changed) and get every voice playing again.
-    private func restart(evenAsleep: Bool = false) {
+    private func restart() {
         restartRetry?.cancel()
         restartRetry = nil
-        guard shouldRun, !isSleeping || evenAsleep else { return }
+        guard shouldRun, !heldBySleep else { return }
         restarts += 1
         isIdlePaused = false
         renderCheck = nil
@@ -248,11 +258,13 @@ final class SoundEngine {
             if restartAttempts <= 5 {
                 let retry = DispatchWorkItem { [weak self] in self?.restart() }
                 restartRetry = retry
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * pow(2, Double(restartAttempts - 1)),
+                DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay * pow(2, Double(restartAttempts - 1)),
                                               execute: retry)
             } else {
                 restartAttempts = 0
-                if outputDeviceID != nil {
+                // Not while the Mac sleeps: a device that doesn't answer
+                // then may only be asleep too, and waking tries it again.
+                if outputDeviceID != nil, !isSleeping {
                     setOutputDevice(nil)
                     onFallbackToDefault?()
                 }
@@ -282,6 +294,10 @@ final class SoundEngine {
         lastSound = Date()
         klog.notice("engine started (output latency \(self.outputLatency * 1000, privacy: .public) ms)")
     }
+
+    /// How long a restart that failed waits before it's tried again; each
+    /// later try waits twice as long. Tests shorten it.
+    var retryDelay: TimeInterval = 0.5
 
     /// What starting fails with, if a test says it does: a device that
     /// isn't ready can't be had on cue. Nothing in the app sets it.
@@ -321,9 +337,8 @@ final class SoundEngine {
     /// this watches a voice's clock.
     func restartIfStalled(uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         // Not while the Mac sleeps: an engine started then runs on with
-        // nothing rendered, and no restart is made until the wake. Each
-        // look counted as a try all the same, and the three were spent
-        // before a stall after the wake could use one.
+        // nothing rendered. Each look counted as a try, and the three
+        // were spent before a stall after the wake could use one.
         guard engine.isRunning, !isSleeping else { renderCheck = nil; return }
         let sample = voices[0].player.lastRenderTime?.sampleTime ?? -1
         guard let last = renderCheck else { renderCheck = (sample, uptime); return }
@@ -519,6 +534,7 @@ final class SoundEngine {
 
     func stop() {
         shouldRun = false
+        startedAsleep = false
         isIdlePaused = false
         idleTimer?.invalidate()
         idleTimer = nil
@@ -914,7 +930,7 @@ final class SoundEngine {
     /// restart takes the main thread for a moment, and one that fails
     /// keeps trying for a while by itself. Returns whether it runs now.
     private func reviveForKey() -> Bool {
-        guard shouldRun, !isSleeping else {
+        guard shouldRun, !heldBySleep else {
             klog.error("play requested but engine not running")
             return false
         }
@@ -1077,12 +1093,6 @@ final class SoundEngine {
         outputDeviceChanges += 1
         outputDeviceID = deviceID
         shouldRun = true
-        // One running while the Mac sleeps was started then, and is kept
-        // running: turning sounds off and on is what's left if a wake is
-        // ever missed, and it points the engine here next when sound was
-        // sent elsewhere meanwhile. Stopped here and not started again, it
-        // left that first off and on silent.
-        let wasRunning = engine.isRunning
         engine.stop()
         var id = deviceID ?? AudioDevices.defaultOutputDevice()
         if !engine.isInManualRenderingMode, let unit = engine.outputNode.audioUnit, id != kAudioObjectUnknown {
@@ -1096,6 +1106,6 @@ final class SoundEngine {
                 klog.error("could not select output device \(id, privacy: .public): \(err, privacy: .public)")
             }
         }
-        restart(evenAsleep: wasRunning)
+        restart()
     }
 }

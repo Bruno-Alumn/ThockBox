@@ -390,4 +390,173 @@ final class SleepWakeTests: XCTestCase {
         XCTAssertTrue(asleep.isRunning)
         XCTAssertNotNil(try press(asleep))
     }
+
+    private struct NotReady: Error {}
+
+    /// Lets what waits on the main queue run, until `done` or for five
+    /// seconds.
+    private func wait(until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(5)
+        while !done() && Date() < deadline { CFRunLoopRunInMode(.defaultMode, 0.002, false) }
+    }
+
+    /// An engine sounds were turned off and on for while the Mac is taken
+    /// to be asleep, as after a missed wake.
+    private func engineStartedAsleep() throws -> SoundEngine {
+        let engine = try engine()
+        engine.stop()
+        engine.systemWillSleep()
+        try engine.start()
+        return engine
+    }
+
+    /// Turning sounds off and on is what's left if a wake is ever missed.
+    /// The engine it started was then looked after by halves: one whose
+    /// start had failed wasn't started when pointed at where sound goes
+    /// now, a restart that failed wasn't tried again, and one that stopped
+    /// by itself stayed stopped for the output changing and for keys, each
+    /// until sounds were turned off and on once more. From that start on
+    /// it's kept going as on a Mac that's awake.
+    func testAnEngineStartedWhileTakenToBeAsleepIsKeptGoing() throws {
+        // The start failed (the device it was on had left), and it's
+        // pointed at where sound goes now.
+        let failed = try engine()
+        defer { failed.stop() }
+        failed.stop()
+        failed.systemWillSleep()
+        var failures = 1
+        let failing: () -> Error? = {
+            guard failures > 0 else { return nil }
+            failures -= 1
+            return NotReady()
+        }
+        failed.startFailure = failing
+        XCTAssertThrowsError(try failed.start())
+        failed.setOutputDevice(nil)
+        XCTAssertTrue(failed.isRunning, "pointed elsewhere after a start that failed")
+        XCTAssertNotNil(try press(failed))
+
+        // Pointed elsewhere, and what it's pointed at isn't ready at once.
+        let retried = try engineStartedAsleep()
+        defer { retried.stop() }
+        retried.retryDelay = 0.01
+        failures = 1
+        retried.startFailure = failing
+        retried.setOutputDevice(nil)
+        XCTAssertFalse(retried.isRunning)
+        wait { retried.isRunning }
+        XCTAssertTrue(retried.isRunning, "tried again")
+        XCTAssertNotNil(try press(retried))
+
+        // It stopped by itself: the output changing starts it, and so does
+        // a key or a click, as often as on a Mac that's awake.
+        let engine = try engineStartedAsleep()
+        defer { engine.stop() }
+        engine.loadExtras(from: Self.sounds.appendingPathComponent("_extras"))
+        var now: TimeInterval = 1_000
+        engine.uptime = { now }
+        engine.stopUnderneath()
+        engine.outputConfigurationChanged()
+        XCTAssertTrue(engine.isRunning, "the output changed")
+        XCTAssertNotNil(try press(engine))
+        engine.stopUnderneath()
+        XCTAssertNotNil(try press(engine), "a key found it stopped")
+        XCTAssertEqual(engine.revivals, 1)
+        engine.stopUnderneath()
+        engine.playExtra(named: "click_down", gain: 0.9)
+        XCTAssertFalse(engine.isRunning, "too soon after the last try")
+        now += SoundEngine.revivalInterval
+        engine.playExtra(named: "click_down", gain: 0.9)
+        XCTAssertTrue(engine.isRunning, "a click found it stopped")
+        XCTAssertEqual(engine.revivals, 2)
+
+        // Until the Mac goes to sleep again: nothing starts it then.
+        engine.systemWillSleep()
+        now += 100
+        engine.setOutputDevice(nil)
+        engine.outputConfigurationChanged()
+        XCTAssertNil(try press(engine))
+        XCTAssertFalse(engine.isRunning, "a sleep after the one it was started in")
+        XCTAssertEqual(engine.revivals, 2)
+        engine.systemDidWake()
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertNotNil(try press(engine))
+
+        // Nor once sounds are turned off again.
+        let off = try engineStartedAsleep()
+        off.stop()
+        off.outputConfigurationChanged()
+        XCTAssertFalse(off.playKey(keyClass: .space, up: false, x: 0.5))
+        XCTAssertFalse(off.isRunning)
+        off.setOutputDevice(nil)
+        XCTAssertFalse(off.isRunning, "pointed elsewhere with sounds off")
+    }
+
+    /// The same for one that had paused for want of typing: pointed
+    /// elsewhere, it was left stopped and still taken to be paused, so the
+    /// next key resumed it without getting its voices playing.
+    func testAPausedEngineStartedWhileTakenToBeAsleepIsKeptGoing() throws {
+        let engine = try engineStartedAsleep()
+        defer { engine.stop() }
+        engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1))
+        try XCTSkipIf(!engine.isIdlePaused, "this engine doesn't pause")
+        let restarts = engine.restarts
+        engine.setOutputDevice(nil)
+        XCTAssertEqual(engine.restarts - restarts, 1)
+        XCTAssertFalse(engine.isIdlePaused)
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertNotNil(try press(engine))
+    }
+
+    /// A device that won't start is given up for the Mac's own after six
+    /// tries. Not while the Mac sleeps: what doesn't answer then may only
+    /// be asleep too, and waking tries it again. A key does as well, if
+    /// the Mac is only taken to be asleep.
+    func testADeviceThatWontStartIsntGivenUpWhileTheMacSleeps() throws {
+        for asleep in [false, true] {
+            let engine = asleep ? try engineStartedAsleep() : try self.engine()
+            defer { engine.stop() }
+            engine.retryDelay = 0.001
+            engine.uptime = { 1_000 }
+            var fallbacks = 0
+            engine.onFallbackToDefault = { fallbacks += 1 }
+            var tries = 0
+            var ready = false
+            engine.startFailure = {
+                guard !ready else { return nil }
+                tries += 1
+                return NotReady()
+            }
+            engine.setOutputDevice(42)
+            // Six tries on the device; awake, six more on the Mac's own.
+            let expected = asleep ? 6 : 12
+            wait { tries >= expected }
+            for _ in 0..<50 { CFRunLoopRunInMode(.defaultMode, 0.002, false) }
+            XCTAssertEqual(tries, expected, asleep ? "asleep" : "awake")
+            XCTAssertEqual(fallbacks, asleep ? 0 : 1)
+            XCTAssertEqual(engine.outputDeviceID, asleep ? 42 : nil)
+            XCTAssertFalse(engine.isRunning)
+
+            ready = true
+            XCTAssertNotNil(try press(engine), "a key finds it stopped and starts it")
+            XCTAssertEqual(engine.outputDeviceID, asleep ? 42 : nil)
+        }
+    }
+
+    /// A click on an engine paused for want of typing resumes it, as a key
+    /// does. That isn't one found stopped: nothing is started again, and
+    /// no try is used up.
+    func testAClickResumesAPausedEngine() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.loadExtras(from: Self.sounds.appendingPathComponent("_extras"))
+        engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1))
+        try XCTSkipIf(!engine.isIdlePaused, "this engine doesn't pause")
+        let restarts = engine.restarts
+        engine.playExtra(named: "click_down", gain: 0.9)
+        XCTAssertFalse(engine.isIdlePaused)
+        XCTAssertEqual(engine.revivals, 0)
+        XCTAssertEqual(engine.restarts, restarts)
+        XCTAssertNotNil(try heard(engine))
+    }
 }

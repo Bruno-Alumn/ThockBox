@@ -105,7 +105,11 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   sleep as well, so one that stalled after the wake stayed silent until
   sounds were turned off and on. And turning them off and on, which is
   what's left if a wake is ever missed, works the first time when the
-  output changed meanwhile: it took two.
+  output changed meanwhile: it took two. The engine that starts is
+  looked after from then on as on a Mac that's awake: it's started
+  again when the output changes or a key finds it stopped, and a start
+  that fails is tried again. Each of those left it stopped until sounds
+  were turned off and on once more.
 
 - Sounds come back on the device there is. If the one ThockBox was
   playing through left while sounds were off or muted (headphones put
