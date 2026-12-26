@@ -18,10 +18,12 @@ final class MenuBarTextTests: XCTestCase {
         let on = "ThockBox, sounds on"
         XCTAssertEqual(MenuBarText.spoken(name: on, today: 987, wordsPerMinute: 62),
                        "ThockBox, sounds on, \(987.formatted()) keystrokes today, \(62.formatted()) words per minute")
-        // As much of the count as is shown: "1.2K" is about 1,200.
-        XCTAssertEqual(MenuBarText.spoken(name: on, today: 1_234, wordsPerMinute: nil),
+        // As much of the count as is shown: "1.2K" is about 1,200. What's
+        // shown is given here: a language that writes its thousands out
+        // shows 1234, and the count is then said as it is.
+        XCTAssertEqual(MenuBarText.spoken(name: on, today: 1_234, wordsPerMinute: nil, shown: "1.2K"),
                        "ThockBox, sounds on, about \(1_200.formatted()) keystrokes today")
-        XCTAssertEqual(MenuBarText.spoken(name: on, today: 1_200, wordsPerMinute: nil),
+        XCTAssertEqual(MenuBarText.spoken(name: on, today: 1_200, wordsPerMinute: nil, shown: "1.2K"),
                        "ThockBox, sounds on, about \(1_200.formatted()) keystrokes today", "the same at 1,200 itself")
         XCTAssertEqual(MenuBarText.spoken(name: "ThockBox, sounds off or muted", today: 1, wordsPerMinute: nil),
                        "ThockBox, sounds off or muted, \(1.formatted()) keystroke today")
@@ -31,7 +33,7 @@ final class MenuBarTextTests: XCTestCase {
                        "ThockBox, sounds on, \(0.formatted()) keystrokes today")
         XCTAssertEqual(MenuBarText.spoken(name: on, today: nil, wordsPerMinute: nil), on, "no speed yet")
         // As a number, not as it's shown: "1.2M" is read out letter by letter.
-        XCTAssertEqual(MenuBarText.spoken(name: on, today: 1_234_567, wordsPerMinute: nil),
+        XCTAssertEqual(MenuBarText.spoken(name: on, today: 1_234_567, wordsPerMinute: nil, shown: "1.2M"),
                        "ThockBox, sounds on, about \(1_200_000.formatted()) keystrokes today")
         XCTAssertDigitsOfTheRegion(MenuBarText.spoken(name: "", today: 12, wordsPerMinute: 62))
     }
