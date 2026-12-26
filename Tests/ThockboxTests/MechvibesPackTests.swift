@@ -171,6 +171,10 @@ final class MechvibesPackTests: XCTestCase {
         XCTAssertEqual(frames(-1e12...100), 4_800)
         XCTAssertEqual(frames(900...5_000), 4_800, "runs past the end")
         XCTAssertEqual(frames(0...1e30), 48_000, "too large to be a frame number")
+        // A start and a length too large to add up: their end is no number at all.
+        XCTAssertEqual(frames(0...Double.infinity), 48_000)
+        XCTAssertNil(frames(1e308...Double.infinity))
+        XCTAssertNil(frames(-Double.infinity...(-1e308)))
         XCTAssertNil(frames(5_000...6_000), "all of it past the end")
         XCTAssertNil(frames(-300...(-100)), "all of it before the start")
     }
@@ -178,11 +182,18 @@ final class MechvibesPackTests: XCTestCase {
     /// The same through a whole import: the pack is added, not a crash.
     func testAPackWithWildTimingsStillImports() throws {
         let folder = try pack("Wild", config: ["name": "Wild", "sound": "sound.wav",
-                                               "defines": ["30": [-1e12, 100], "31": [0, 1e30]]])
+                                               "defines": ["30": [-1e12, 100], "31": [0, 1e30],
+                                                           "32": [1e308, 1e308], "33": [-1e308, 1e308]]])
         _ = try sprite(at: folder.appendingPathComponent("sound.wav"), ["press/GENERIC_R1.mp3"])
         let id = try MechvibesPack.importPack(from: folder, into: library)
         let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
         XCTAssertFalse(added.manifest.keys["default"]?.down.isEmpty ?? true)
+        // The same for the newer kind of pack, which gives a start and an end.
+        let timed = try pack("Timed", config: ["name": "Timed", "audio_file": "sound.wav", "definitions": [
+            "KeyA": ["timing": [[0, 100]]], "KeyB": ["timing": [[1e300, 1e308], [-1e308, 1e308]]],
+        ]])
+        _ = try sprite(at: timed.appendingPathComponent("sound.wav"), ["press/GENERIC_R1.mp3"])
+        XCTAssertNoThrow(try MechvibesPack.importPack(from: timed, into: library))
     }
 
     /// A key the pack leaves empty (null) is skipped. One used to make the
