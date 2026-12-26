@@ -859,6 +859,71 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(engine.buffers.count, 9, "and every one of them loads")
     }
 
+    /// What goes wrong on the way into ThockBox's own folder is said in
+    /// ThockBox's words. The system's name folders nobody chose ("The file
+    /// “Sounds” couldn’t be saved in the folder “ThockBox”…"), or are a
+    /// number in brackets.
+    func testAFailureInThockBoxsOwnFolderIsSaidPlainly() throws {
+        // Something else where the sets are kept.
+        try Data().write(to: library)
+        let folder = try recordings("Board", ["a.mp3": "press/GENERIC_R1.mp3"])
+        for source in [folder, Self.cream] {
+            XCTAssertThrowsError(try UserPacks.importPack(from: [source], into: library)) { error in
+                XCTAssertTrue(error is UserPacks.ImportError, "\(error)")
+                XCTAssertEqual(error.localizedDescription, UserPacks.ImportError.notSaved(in: library).errorDescription)
+            }
+        }
+        let said = try XCTUnwrap(UserPacks.ImportError.notSaved(in: library).errorDescription)
+        XCTAssertTrue(said.contains((library.path as NSString).abbreviatingWithTildeInPath), said)
+        XCTAssertFalse(said.contains("“"), "no folder named the system's way")
+        try FileManager.default.removeItem(at: library)
+
+        // A folder there that can't be written to.
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: library.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: library.path) }
+        XCTAssertThrowsError(try UserPacks.importPack(from: [folder], into: library)) { error in
+            XCTAssertEqual(error.localizedDescription, UserPacks.ImportError.notSaved(in: library).errorDescription)
+        }
+    }
+
+    /// Which of the system's errors are put in other words, and which are
+    /// left: one that says what's wrong with a file of the person's own
+    /// is theirs to read.
+    func testOnlyWhatMeansNothingToTheReaderIsReworded() throws {
+        func said(_ error: Error) -> String { UserPacks.explained(error, saving: library).localizedDescription }
+        let inside = library.appendingPathComponent("user-board/a.mp3")
+        let notSaved = try XCTUnwrap(UserPacks.ImportError.notSaved(in: library).errorDescription)
+        // About a place among the sets, by path or by URL, or the folder itself or one it's in.
+        XCTAssertEqual(said(CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: inside.path])), notSaved)
+        XCTAssertEqual(said(CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: inside])), notSaved)
+        XCTAssertEqual(said(CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: library.path])), notSaved)
+        XCTAssertEqual(said(CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: library.deletingLastPathComponent().path])),
+                       notSaved)
+        // No room is no room, wherever it ran out.
+        let noRoom = try XCTUnwrap(UserPacks.ImportError.noRoom.errorDescription)
+        XCTAssertEqual(said(CocoaError(.fileWriteOutOfSpace, userInfo: [NSFilePathErrorKey: inside.path])), noRoom)
+        XCTAssertEqual(said(POSIXError(.ENOSPC)), noRoom)
+        XCTAssertEqual(said(NSError(domain: "com.apple.coreaudio.avfaudio", code: -1,
+                                    userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])), noRoom)
+        // A number in brackets is nothing to read: said with the number, for whoever is asked about it.
+        let opaque = NSError(domain: "com.apple.coreaudio.avfaudio", code: -54)
+        XCTAssertTrue(opaque.localizedDescription.contains("avfaudio error -54"), opaque.localizedDescription)
+        XCTAssertEqual(said(opaque), "One of this set's sounds couldn't be read or saved. (com.apple.coreaudio.avfaudio error -54)")
+        XCTAssertEqual(said(NSError(domain: NSOSStatusErrorDomain, code: -39)),
+                       "One of this set's sounds couldn't be read or saved. (NSOSStatusErrorDomain error -39)")
+        // What's readable and about the person's own file stays as the system says it.
+        let theirs = work.appendingPathComponent("Board/a.mp3")
+        let unreadable = CocoaError(.fileReadNoPermission, userInfo: [NSFilePathErrorKey: theirs.path])
+        XCTAssertEqual(said(unreadable), unreadable.localizedDescription)
+        XCTAssertFalse(unreadable.localizedDescription.contains("error 257"), "readable: \(unreadable.localizedDescription)")
+        // And ThockBox's own words are left as they are.
+        XCTAssertEqual(said(UserPacks.ImportError.tooLong("a.mp3")), UserPacks.ImportError.tooLong("a.mp3").errorDescription)
+        // A folder beside the sets that only starts like theirs isn't among them.
+        let beside = CocoaError(.fileReadNoPermission, userInfo: [NSFilePathErrorKey: library.path + " Copy/a.mp3"])
+        XCTAssertEqual(said(beside), beside.localizedDescription)
+    }
+
     /// The same when the set's id ends in a number, as the second of two
     /// sets with one name does. The id was made from the name alone on the
     /// Mac the set was added to: it arrived as "user-desk-board", and what

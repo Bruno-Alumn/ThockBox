@@ -71,6 +71,18 @@ final class SettingsTransferTests: XCTestCase {
         XCTAssertThrowsError(try SettingsTransfer.importSettings(notOurs, into: defaults))
         XCTAssertNil(stored(defaults, "pack"))
         XCTAssertThrowsError(try SettingsTransfer.importSettings(Data("hello".utf8), into: defaults))
+        // Each is refused as not a settings file. One that isn't a list of
+        // settings at all (text, a picture, an empty file) was refused in
+        // the system's words: "The data couldn’t be read because it isn’t
+        // in the correct format."
+        let said = SettingsTransfer.NotSettings().errorDescription
+        for other in [notOurs, Data("hello".utf8), Data(), Data([0xFF, 0xD8, 0xFF, 0xE0]), Data("[1, 2]".utf8),
+                      try PropertyListSerialization.data(fromPropertyList: ["a", "b"], format: .binary, options: 0)] {
+            XCTAssertThrowsError(try SettingsTransfer.importSettings(other, into: defaults)) { error in
+                XCTAssertTrue(error is SettingsTransfer.NotSettings, "\(error)")
+                XCTAssertEqual(error.localizedDescription, said)
+            }
+        }
     }
 
     /// A file can't sneak in keys ThockBox doesn't transfer.

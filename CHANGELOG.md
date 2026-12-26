@@ -5,6 +5,13 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- When a set can't be added because of ThockBox's own folder, it says
+  so in its own words, with where the folder is. It used to pass on
+  the system's ("The file “Sounds” couldn’t be saved in the folder
+  “ThockBox”…"), or a number in brackets. A full disk is called that.
+  And a file that isn't a settings file at all is refused as "not a
+  ThockBox settings file", like any other that isn't one.
+
 - Recordings with one name in two folders are both added when the name
   is as long as a file's name can be. The second is kept as "2-" and
   the name, which was then too long: the set wasn't added, and the

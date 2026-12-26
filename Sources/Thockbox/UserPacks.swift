@@ -79,16 +79,65 @@ enum UserPacks {
             ImportError(errorDescription: "\(name) is larger than \(largestSound / 1_000_000) MB. Add recordings of single key presses.")
         }
 
+        /// The set couldn't be put where the sets are kept.
+        static func notSaved(in directory: URL) -> ImportError {
+            let place = (directory.path as NSString).abbreviatingWithTildeInPath
+            return ImportError(errorDescription: "ThockBox couldn't save the set where it keeps yours, in \(place). "
+                + "Check that it's a folder ThockBox can write to, then add the set again.")
+        }
+
+        static let noRoom = ImportError(errorDescription: "There isn't enough room on the disk to add this set.")
+
         /// `found` says how many there are: "This set lists 3,214 sounds."
         static func tooMany(_ found: String) -> ImportError {
             ImportError(errorDescription: "\(found) A switch set takes up to \(mostSounds).")
         }
     }
 
+    /// What to say for `error`, which stopped a set being added to
+    /// `directory`. Most of what goes wrong is said in ThockBox's words
+    /// where it's found. What's left is the system's: readable when it's
+    /// about a file of the person's own ("…you don’t have permission to
+    /// view it"), and left as it is. Put in other words are the ones about
+    /// ThockBox's own folders, which name places nobody chose ("The file
+    /// “Sounds” couldn’t be saved in the folder “ThockBox”…"), and the
+    /// ones that are a number in brackets.
+    static func explained(_ error: Error, saving directory: URL) -> Error {
+        var chain = [error as NSError]
+        while chain.count < 8, let under = chain[chain.count - 1].userInfo[NSUnderlyingErrorKey] as? NSError { chain.append(under) }
+        let isFull = chain.contains { one in
+            (one.domain == NSCocoaErrorDomain && one.code == NSFileWriteOutOfSpaceError)
+                || (one.domain == NSPOSIXErrorDomain && [Int(ENOSPC), Int(EDQUOT)].contains(one.code))
+        }
+        if isFull { return ImportError.noRoom }
+        let top = chain[0]
+        // Among the sets, or the folder they're in, or one that is in.
+        if let about = (top.userInfo[NSFilePathErrorKey] as? String) ?? (top.userInfo[NSURLErrorKey] as? URL)?.path {
+            let place = URL(fileURLWithPath: about).standardizedFileURL.path
+            let sets = directory.standardizedFileURL.path
+            if place == sets || place.hasPrefix(sets + "/") || sets.hasPrefix(place + "/") { return ImportError.notSaved(in: directory) }
+        }
+        // "The operation couldn’t be completed. (… error -54.)"
+        if top.localizedDescription.range(of: #"\(.+ error -?\d+\.\)$"#, options: .regularExpression) != nil {
+            return ImportError(errorDescription: "One of this set's sounds couldn't be read or saved. (\(top.domain) error \(top.code))")
+        }
+        return error
+    }
+
     /// Copies the audio files in `sources` (files, or folders of them) into
     /// a new pack and returns its id. A Mechvibes pack folder (one with a
     /// config.json) is converted instead; see MechvibesPack.
     static func importPack(from sources: [URL], into directory: URL = directory) throws -> String {
+        do {
+            return try add(sources, to: directory)
+        } catch {
+            let said = explained(error, saving: directory)
+            if !(error is ImportError) { klog.error("a set wasn't added: \(String(describing: error), privacy: .public)") }
+            throw said
+        }
+    }
+
+    private static func add(_ sources: [URL], to directory: URL) throws -> String {
         let fm = FileManager.default
         if sources.count == 1 {
             // A dropped config.json or pack.json stands for its folder.
