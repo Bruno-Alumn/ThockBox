@@ -381,13 +381,15 @@ struct ShortcutRecorder: View {
                         if state.volumeUpShortcut == standard { state.volumeUpShortcut = nil }
                         if state.volumeDownShortcut == standard { state.volumeDownShortcut = nil }
                     }
-                    value.wrappedValue = standard
+                    // Under the name the layout in use gives its key, which
+                    // can be another than when ThockBox started.
+                    value.wrappedValue = standard?.named(by: state.keyName)
                 } label: {
                     Image(systemName: standard == nil ? "xmark.circle.fill" : "arrow.counterclockwise.circle.fill")
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
-                .help(standard == nil ? "Clear" : "Reset to \(standard?.display ?? "")")
+                .help(standard == nil ? "Clear" : "Reset to \(standard?.named(by: state.keyName).display ?? "")")
                 .accessibilityLabel(standard == nil ? "Clear Shortcut for \(title)" : "Reset Shortcut for \(title)")
             }
             Button {

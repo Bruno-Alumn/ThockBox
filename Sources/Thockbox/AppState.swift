@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import CoreLocation
 import CoreAudio
@@ -533,6 +534,22 @@ final class AppState: ObservableObject {
     }
     private var volumeHotKeys: [GlobalHotKey] = []
 
+    /// What the keyboard layout in use calls a key. Tests give their own:
+    /// a layout can't be changed on cue.
+    var keyName: Shortcut.KeyName
+
+    /// The keyboard layout changed (and by tests): each shortcut is shown
+    /// under the name the layout now gives its key. By the name, not the
+    /// shortcut: the same keys are the same shortcut whatever they're
+    /// called, and nothing is published for a name that stays.
+    func keyboardLayoutChanged() {
+        let toggle = toggleShortcut.named(by: keyName)
+        if toggle.key != toggleShortcut.key { toggleShortcut = toggle }
+        if let next = nextSetShortcut?.named(by: keyName), next.key != nextSetShortcut?.key { nextSetShortcut = next }
+        if let up = volumeUpShortcut?.named(by: keyName), up.key != volumeUpShortcut?.key { volumeUpShortcut = up }
+        if let down = volumeDownShortcut?.named(by: keyName), down.key != volumeDownShortcut?.key { volumeDownShortcut = down }
+    }
+
     /// Every shortcut in use, so the recorder can refuse duplicates.
     var allShortcuts: [Shortcut] {
         [toggleShortcut] + [nextSetShortcut, volumeUpShortcut, volumeDownShortcut].compactMap { $0 }
@@ -864,9 +881,10 @@ final class AppState: ObservableObject {
     /// The app uses `shared` (standard defaults); tests pass their own store.
     /// `outputResponds` is for tests of a launch with a saved device that
     /// doesn't answer: the device is asked before init returns.
-    init(defaults: UserDefaults = .standard,
+    init(defaults: UserDefaults = .standard, keyName: @escaping Shortcut.KeyName = Shortcut.layoutKeyName,
          outputResponds: ((AudioDeviceID, @escaping () -> Void) -> Bool)? = nil) {
         self.defaults = defaults
+        self.keyName = keyName
         if let outputResponds { self.outputResponds = outputResponds }
         defaults.register(defaults: [
             "enabled": true, "volume": 0.55, "pack": "cream",
@@ -922,11 +940,15 @@ final class AppState: ObservableObject {
         mutedApps = defaults.stringArray(forKey: "mutedApps") ?? []
         playOnlyInListedApps = defaults.bool(forKey: "playOnlyInListedApps")
         newSetEachDay = defaults.bool(forKey: "newSetEachDay")
-        volumeUpShortcut = defaults.data(forKey: "volumeUpShortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
-        volumeDownShortcut = defaults.data(forKey: "volumeDownShortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
-        nextSetShortcut = defaults.data(forKey: "nextSetShortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
-        toggleShortcut = defaults.data(forKey: "toggleShortcut")
-            .flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .standard
+        // Named by the layout in use, not the one they were recorded on:
+        // the settings can come from another Mac.
+        func shortcut(_ setting: String) -> Shortcut? {
+            defaults.data(forKey: setting).flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }?.named(by: keyName)
+        }
+        volumeUpShortcut = shortcut("volumeUpShortcut")
+        volumeDownShortcut = shortcut("volumeDownShortcut")
+        nextSetShortcut = shortcut("nextSetShortcut")
+        toggleShortcut = shortcut("toggleShortcut") ?? Shortcut.standard.named(by: keyName)
         // One the picker offers: any other (written by hand, or by a script
         // before those were rounded) left "No typing for" showing nothing.
         idleTimeoutMinutes = Self.nearestIdleTimeout(defaults.integer(forKey: "idleTimeoutMinutes"))
@@ -979,6 +1001,11 @@ final class AppState: ObservableObject {
         syncEngineState()
 
         let distributed = DistributedNotificationCenter.default()
+        distributed.addObserver(
+            forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.keyboardLayoutChanged()
+        }
         distributed.addObserver(
             forName: NSNotification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
         ) { [weak self] _ in

@@ -5,6 +5,12 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- A shortcut is shown under the key's name on the keyboard layout in use.
+  It kept the name it was recorded under: after a change of layout, or
+  with settings brought from a Mac on another, Settings and the menu
+  named a key that did nothing (⌃⌘Y from a Dvorak layout is ⌃⌘T on a
+  U.S. one). The shortcut itself is the same keys as before.
+
 - With **Scrolling** sounds on, every tick is the same soft tick, and
   typing after it sounds as it should. The first eight ticks after typing
   came out nearly three times as loud as the ones that followed, and the

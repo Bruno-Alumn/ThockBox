@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import XCTest
 @testable import Thockbox
 
@@ -18,6 +19,78 @@ final class ShortcutTests: XCTestCase {
     /// The keys of a Dvorak layout that the tests press.
     private func dvorak(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags) -> String? {
         [40: "t", 17: "y", 18: "1", 44: "z"][keyCode]
+    }
+
+    /// The same keys on a U.S. layout.
+    private func qwerty(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags) -> String? {
+        [40: "k", 17: "t", 18: "1", 44: "/"][keyCode]
+    }
+
+    /// A shortcut is its keys, and it kept the name it was recorded under
+    /// for good. Recorded on a Dvorak layout as ⌃⌘Y, it was shown and read
+    /// out as ⌃⌘Y on a U.S. one, where those keys are ⌃⌘T and ⌃⌘Y does
+    /// nothing. It's named by the layout in use.
+    func testAShortcutIsNamedByTheLayoutInUse() throws {
+        let saved = try XCTUnwrap(Shortcut(event: event(17, "y", [.control, .command]), keyName: dvorak))
+        XCTAssertEqual(saved.display, "⌃⌘Y")
+        let here = saved.named(by: qwerty)
+        XCTAssertEqual(here.display, "⌃⌘T")
+        XCTAssertEqual(here.spoken, "Control Command T")
+        XCTAssertEqual(here, saved, "the same keys")
+        XCTAssertEqual(here.keyCode, 17)
+        XCTAssertEqual(here.flags, [.control, .command])
+        XCTAssertEqual(here.named(by: dvorak).key, "Y", "and back")
+
+        // A key with one name on every layout keeps it, and so does one
+        // the layout can't name, or has nothing to show for.
+        let space = Shortcut(keyCode: 49, flags: [.control], key: "Space")
+        XCTAssertEqual(space.named(by: { _, _ in "x" }).key, "Space")
+        XCTAssertEqual(saved.named(by: { _, _ in nil }).key, "Y")
+        XCTAssertEqual(saved.named(by: { _, _ in " " }).key, "Y")
+        // The layout is asked about the shortcut's own keys.
+        var asked: [UInt16: NSEvent.ModifierFlags] = [:]
+        _ = saved.named(by: { asked[$0] = $1; return "t" })
+        XCTAssertEqual(asked, [17: [.control, .command]])
+        // And it's saved as it always was.
+        let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(here)) as? [String: Any]
+        XCTAssertEqual(written?.keys.sorted(), ["key", "keyCode", "modifiers"])
+        XCTAssertEqual(written?["key"] as? String, "T")
+    }
+
+    /// Settings can come from a Mac on another layout, and the layout can
+    /// change while ThockBox runs: its shortcuts are named again at each
+    /// start and at each change. Settings and the menu went on naming keys
+    /// that did nothing.
+    func testShortcutsAreNamedAgainAtLaunchAndWhenTheLayoutChanges() throws {
+        let suite = TestStore.name()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for (setting, code) in [("toggleShortcut", 40), ("nextSetShortcut", 17), ("volumeUpShortcut", 18), ("volumeDownShortcut", 44)] {
+            let shortcut = try XCTUnwrap(Shortcut(event: event(UInt16(code), "x", [.control, .command]), keyName: dvorak))
+            defaults.set(try JSONEncoder().encode(shortcut), forKey: setting)
+        }
+        let state = AppState(defaults: defaults, keyName: qwerty)
+        XCTAssertEqual(state.allShortcuts.map(\.display), ["⌃⌘K", "⌃⌘T", "⌃⌘1", "⌃⌘/"], "as this Mac's layout names them")
+
+        var published = 0
+        let watching = state.objectWillChange.sink { published += 1 }
+        defer { watching.cancel() }
+        state.keyboardLayoutChanged()
+        XCTAssertEqual(published, 0, "the same layout: nothing to say")
+
+        state.keyName = dvorak
+        state.keyboardLayoutChanged()
+        XCTAssertEqual(state.allShortcuts.map(\.display), ["⌃⌘T", "⌃⌘Y", "⌃⌘1", "⌃⌘Z"])
+        XCTAssertEqual(published, 3, "the three whose names changed, and not the 1")
+        let kept = try JSONDecoder().decode(Shortcut.self, from: try XCTUnwrap(defaults.data(forKey: "nextSetShortcut")))
+        XCTAssertEqual(kept.key, "Y", "saved under the name it has now")
+        XCTAssertEqual(kept.keyCode, 17)
+
+        // With none saved, the usual one is named by the layout too.
+        let fresh = TestStore.name()
+        let none = try XCTUnwrap(UserDefaults(suiteName: fresh))
+        defer { none.removePersistentDomain(forName: fresh) }
+        XCTAssertEqual(AppState(defaults: none, keyName: dvorak).toggleShortcut.display, "⌃⌘T")
     }
 
     func testRecordsCombinationsWithACommandKey() {

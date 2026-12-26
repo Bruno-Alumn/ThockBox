@@ -58,6 +58,17 @@ struct Shortcut: Codable, Equatable {
 
     var flags: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: modifiers) }
 
+    /// The same keys, under the name the keyboard layout in use gives the
+    /// last of them. A shortcut kept the name it was recorded under: with
+    /// another layout chosen since, or in settings brought from a Mac on
+    /// another, Settings and the menu showed a key that did nothing (⌃⌘Y
+    /// from a Dvorak layout is ⌃⌘T on a U.S. one). A key with one name
+    /// everywhere keeps it, and so does one the layout can't name.
+    func named(by keyName: KeyName = Shortcut.layoutKeyName) -> Shortcut {
+        guard Self.specialKeys[keyCode] == nil, let name = Self.shown(keyName(keyCode, flags)) else { return self }
+        return Shortcut(keyCode: keyCode, flags: flags, key: name)
+    }
+
     /// Exact match: ⌃⌘K doesn't fire for ⌃⇧⌘K.
     func matches(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
         keyCode == self.keyCode && flags.intersection(Self.relevant) == self.flags
