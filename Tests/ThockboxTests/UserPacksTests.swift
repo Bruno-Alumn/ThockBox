@@ -812,6 +812,53 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(state.playingPack?.name, "Desk Board", "and Terminal plays it again")
     }
 
+    /// Two folders can hold recordings under one name, and the second is
+    /// kept as "2-" and the name. A name as long as a name can be (255
+    /// bytes) was then too long: the copy failed, in the disk's words, and
+    /// the set wasn't added. The name is cut to fit, before its extension,
+    /// and the recording still plays for the key its whole name says.
+    func testTwoRecordingsWithTheSameVeryLongNameAreBothAdded() throws {
+        // As long as this disk takes: it's given a name with its accents
+        // written apart, and takes 255 UTF-16 units of that.
+        let release = String(repeating: "a", count: 243) + "-release.mp3"
+        let space = String(repeating: "é", count: 122) + " space.mp3"
+        XCTAssertEqual(release.utf16.count, 255)
+        XCTAssertEqual(space.decomposedStringWithCanonicalMapping.utf16.count, 254)
+        var folders: [URL] = []
+        for (index, folder) in ["One", "Two", "Three"].enumerated() {
+            folders.append(try recordings(folder, [release: "release/GENERIC.mp3", space: "press/SPACE.mp3",
+                                                   "key.mp3": "press/GENERIC_R\(index + 1).mp3"]))
+        }
+        let id = try UserPacks.importPack(from: folders, into: library)
+        let set = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        XCTAssertEqual(set.samples(for: .default, up: false).count, 3)
+        XCTAssertEqual(set.samples(for: .default, up: true).count, 3, "release sounds, though the word was cut from two names")
+        XCTAssertEqual(set.samples(for: .space, up: false).count, 3)
+        let files = try FileManager.default.contentsOfDirectory(atPath: set.url.path).filter { $0 != "pack.json" }
+        XCTAssertEqual(files.count, 9)
+        for file in files {
+            XCTAssertLessThanOrEqual(file.decomposedStringWithCanonicalMapping.utf16.count, 255)
+            XCTAssertEqual((file as NSString).pathExtension, "mp3", file)
+            XCTAssertNotNil(UserPacks.duration(of: set.url.appendingPathComponent(file)), "plays: \(file.prefix(20))…")
+        }
+        XCTAssertTrue(files.contains(release) && files.contains(space), "the first of each keeps its name")
+        XCTAssertEqual(files.filter { $0.hasPrefix("2-") }.count, 3)
+        XCTAssertEqual(files.filter { $0.hasPrefix("3-") }.count, 3)
+        // Cut between characters, not inside one, and no more than to fit.
+        XCTAssertTrue(files.contains("2-" + String(repeating: "a", count: 243) + "-relea.mp3"))
+        XCTAssertTrue(files.contains("2-" + String(repeating: "é", count: 83) + ".mp3"), "an é and not an e")
+        XCTAssertEqual(UserPacks.fitting(String(repeating: "é", count: 126) + ".mp3", after: ""), String(repeating: "é", count: 83) + ".mp3")
+        XCTAssertEqual(UserPacks.fitting(String(repeating: "e\u{301}", count: 126) + ".mp3", after: "12-"),
+                       "12-" + String(repeating: "é", count: 82) + ".mp3")
+        XCTAssertEqual(UserPacks.fitting("key.mp3", after: "2-"), "2-key.mp3")
+        XCTAssertEqual(UserPacks.fitting(String(repeating: "a", count: 300), after: "2-"), "2-" + String(repeating: "a", count: 253),
+                       "a name with no extension")
+        XCTAssertEqual(UserPacks.fitting("." + String(repeating: "a", count: 300), after: "2-").utf8.count, 255)
+        let engine = SoundEngine()
+        engine.load(pack: set)
+        XCTAssertEqual(engine.buffers.count, 9, "and every one of them loads")
+    }
+
     /// The same when the set's id ends in a number, as the second of two
     /// sets with one name does. The id was made from the name alone on the
     /// Mac the set was added to: it arrived as "user-desk-board", and what

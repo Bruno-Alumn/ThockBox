@@ -143,6 +143,7 @@ enum UserPacks {
         let (id, folder) = try makeFolder(named: name, in: directory)
         do {
             var copied: [String] = []
+            var cut: [String: String] = [:]
             for file in files {
                 // Two folders can hold files with the same name. The disk is
                 // asked, not the list: to a Mac's disk "Key.wav" and "key.wav"
@@ -150,18 +151,43 @@ enum UserPacks {
                 var target = file.lastPathComponent
                 var suffix = 2
                 while fm.fileExists(atPath: folder.appendingPathComponent(target).path) {
-                    target = "\(suffix)-\(file.lastPathComponent)"
+                    target = fitting(file.lastPathComponent, after: "\(suffix)-")
                     suffix += 1
                 }
                 try copySound(file, to: folder.appendingPathComponent(target))
                 copied.append(target)
+                // The key it plays for is read from its whole name: one cut
+                // to fit can have lost the word that says so ("release").
+                if !target.hasSuffix(file.lastPathComponent) { cut[target] = file.lastPathComponent }
             }
-            try write(manifest(id: id, name: name, files: copied), to: folder)
+            try write(manifest(id: id, name: name, files: copied, named: cut), to: folder)
             return id
         } catch {
             try? fm.removeItem(at: folder)
             throw error
         }
+    }
+
+    /// The most a file's name holds. A Mac's disk is given the name with
+    /// its accents written apart ("é" as "e" and the accent), and takes
+    /// 255 UTF-16 units of that (asked of an APFS disk: 125 of "é" before
+    /// ".mp3" are a name, 126 aren't). Counted here in bytes of the same,
+    /// which are never fewer: a name that fits this fits that.
+    private static let longestName = 255
+
+    /// `name` with `prefix` before it, cut before its extension to the
+    /// length a file's name can have. A name as long as that already was
+    /// too long with "2-" before it, and its copy failed the whole import
+    /// in the disk's words. Cut between characters: half of one isn't a
+    /// name.
+    static func fitting(_ name: String, after prefix: String) -> String {
+        let ending = (name as NSString).pathExtension.isEmpty ? "" : "." + (name as NSString).pathExtension
+        var stem = (name as NSString).deletingPathExtension
+        func isTooLong() -> Bool {
+            (prefix + stem + ending).decomposedStringWithCanonicalMapping.utf8.count > longestName
+        }
+        while isTooLong(), !stem.isEmpty { stem.removeLast() }
+        return prefix + stem + ending
     }
 
     /// A folder with a pack.json: a set exported from ThockBox, or one made
@@ -447,11 +473,11 @@ enum UserPacks {
     /// Sorts files by name: "space", "enter"/"return" and "backspace"/
     /// "delete" play for those keys, and "up"/"release" mark the sound of a
     /// key being let go. Everything else is a press sound for any key.
-    static func manifest(id: String, name: String, files: [String]) throws -> SoundPackManifest {
+    static func manifest(id: String, name: String, files: [String], named: [String: String] = [:]) throws -> SoundPackManifest {
         var down: [KeyClass: [String]] = [:]
         var up: [KeyClass: [String]] = [:]
         for file in files {
-            let words = Set((file as NSString).deletingPathExtension.lowercased()
+            let words = Set(((named[file] ?? file) as NSString).deletingPathExtension.lowercased()
                 .split(whereSeparator: { !$0.isLetter }).map(String.init))
             let keyClass: KeyClass
             if words.contains("space") || words.contains("spacebar") {

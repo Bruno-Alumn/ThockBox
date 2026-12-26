@@ -5,6 +5,12 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- Recordings with one name in two folders are both added when the name
+  is as long as a file's name can be. The second is kept as "2-" and
+  the name, which was then too long: the set wasn't added, and the
+  reason given was the disk's. The name is cut to fit, and the
+  recording still plays for the key its whole name says.
+
 - An update that starts installing while ThockBox is checking for one
   is left to finish. The check, when it came back, put "Version … is
   available" and its Install button over the download under way, and a
