@@ -199,7 +199,22 @@ final class SoundEngine {
         isSleeping = true
         startedAsleep = false
         isIdlePaused = false
+        // Tries that failed before the sleep aren't counted in it, as
+        // those of the sleep aren't after it: an engine started during
+        // the sleep had the one try they left it.
+        forgetTries()
         engine.stop()
+    }
+
+    /// The tries at a start are over: none waits to be made, none is
+    /// counted, and a key that finds the engine stopped waits no longer
+    /// than at first. For when what they were made on has changed: a
+    /// sleep, a wake, sounds turned off, another device.
+    private func forgetTries() {
+        restartRetry?.cancel()
+        restartRetry = nil
+        restartAttempts = 0
+        revivalWait = Self.revivalInterval
     }
 
     /// Whether sounds came back during the sleep the Mac is in. A mute can
@@ -224,7 +239,7 @@ final class SoundEngine {
         // say nothing about the device now. Counted on, they left the
         // first try after the wake as the last: the engine went over to
         // the Mac's own output with the picked device there again.
-        restartAttempts = 0
+        forgetTries()
         // One started during the sleep is started again too. It was
         // running, so it was left as it was: on a device that may not be
         // there now, with nothing but the check for a stall to notice.
@@ -277,6 +292,7 @@ final class SoundEngine {
             return
         }
         restartAttempts = 0
+        revivalWait = Self.revivalInterval
         reviveVoices()
         klog.notice("engine restarted (hw \(hwFormat.sampleRate, privacy: .public) Hz, output latency \(self.outputLatency * 1000, privacy: .public) ms)")
     }
@@ -541,6 +557,10 @@ final class SoundEngine {
         shouldRun = false
         startedAsleep = false
         isIdlePaused = false
+        // A try left waiting was made once sounds were back, on an engine
+        // that was running; and the count went on from where it was, so
+        // the next start to fail could pass for the last.
+        forgetTries()
         idleTimer?.invalidate()
         idleTimer = nil
         engine.stop()
@@ -940,16 +960,24 @@ final class SoundEngine {
             return false
         }
         let now = uptime()
-        guard restartRetry == nil, now - lastRevival >= Self.revivalInterval else { return false }
+        guard restartRetry == nil, now - lastRevival >= revivalWait else { return false }
         lastRevival = now
         revivals += 1
         klog.error("a key or a click found the engine stopped; starting it again")
         restart()
+        // Nothing to start: the next key to try waits twice as long. With
+        // no device that answers (and, the Mac taken to be asleep, with a
+        // picked one that doesn't, which isn't given up then) every five
+        // seconds of typing made six more tries, for as long as it lasted.
+        if !engine.isRunning { revivalWait = min(revivalWait * 2, Self.longestRevivalWait) }
         return engine.isRunning
     }
 
-    /// The least time between two such tries.
+    /// The least time between two such tries, and the most: what the wait
+    /// grows to while none of them starts anything.
     static let revivalInterval: TimeInterval = 5
+    static let longestRevivalWait: TimeInterval = 60
+    private var revivalWait = revivalInterval
     private var lastRevival: TimeInterval = -.infinity
     /// How often a key started the engine again. For tests.
     private(set) var revivals = 0
@@ -1094,10 +1122,13 @@ final class SoundEngine {
     // MARK: - Output device
 
     /// Route audio to a specific output device (nil = system default).
+    /// An engine that sounds are off for is pointed there and left
+    /// stopped: this used to start it. The device has tries of its own:
+    /// those that failed on the last one were counted against it.
     func setOutputDevice(_ deviceID: AudioDeviceID?) {
         outputDeviceChanges += 1
         outputDeviceID = deviceID
-        shouldRun = true
+        forgetTries()
         engine.stop()
         var id = deviceID ?? AudioDevices.defaultOutputDevice()
         if !engine.isInManualRenderingMode, let unit = engine.outputNode.audioUnit, id != kAudioObjectUnknown {

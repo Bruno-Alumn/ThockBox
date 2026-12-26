@@ -116,7 +116,13 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   were turned off and on once more. And a picked output that wouldn't
   start as the Mac went to sleep is tried afresh on waking: the tries
   made before were counted on, so the first one after the wake could
-  send sound to the Mac's own output with the device there again.
+  send sound to the Mac's own output with the device there again. They
+  are counted afresh as the Mac goes to sleep, when sounds are turned
+  off, and when another output is picked, too: a try left waiting as
+  sounds were turned off was made once they were back, and started a
+  running engine over. And keys that find nothing to start ask less
+  and less often, up to once a minute. They asked every five seconds,
+  six tries each time, for as long as the output stayed away.
 
 - Sounds come back on the device there is. If the one ThockBox was
   playing through left while sounds were off or muted (headphones put

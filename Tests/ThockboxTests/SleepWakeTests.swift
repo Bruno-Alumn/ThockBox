@@ -587,10 +587,248 @@ final class SleepWakeTests: XCTestCase {
             XCTAssertEqual(fallbacks, 0, asleep ? "tries made asleep" : "tries made before the sleep")
             XCTAssertEqual(engine.outputDeviceID, 42)
 
-            // And given up after six of its own, as ever.
-            for _ in 0..<5 { engine.outputConfigurationChanged() }
+            // And given up after six of its own, as ever: not before.
+            for _ in 0..<4 { engine.outputConfigurationChanged() }
+            XCTAssertEqual(tries, 10)
+            XCTAssertEqual(fallbacks, 0, "given up before its six tries")
+            engine.outputConfigurationChanged()
             XCTAssertEqual(fallbacks, 1)
             XCTAssertNil(engine.outputDeviceID)
+            XCTAssertEqual(tries, 12, "the sixth on the device, and one on the Mac's own")
+        }
+    }
+
+    /// Going to sleep starts the count afresh as waking does. Five tries
+    /// that failed before a sleep were still counted in it: an engine
+    /// started during the sleep (sounds turned off and on, as after a
+    /// missed wake) had one try where it has six, and was then left
+    /// stopped until a key found it.
+    func testTriesSpentBeforeASleepArentCountedDuringIt() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.retryDelay = 3_600
+        var fallbacks = 0
+        engine.onFallbackToDefault = { fallbacks += 1 }
+        var tries = 0
+        engine.startFailure = {
+            tries += 1
+            return NotReady()
+        }
+        engine.setOutputDevice(42)
+        for _ in 0..<4 { engine.outputConfigurationChanged() }
+        XCTAssertEqual(tries, 5)
+        engine.systemWillSleep()
+        engine.retryDelay = 0.001
+        XCTAssertThrowsError(try engine.start())
+        engine.outputConfigurationChanged()
+        wait { tries >= 12 }
+        for _ in 0..<50 { CFRunLoopRunInMode(.defaultMode, 0.002, false) }
+        XCTAssertEqual(tries, 12, "five before the sleep, the start during it, and six after")
+        XCTAssertEqual(fallbacks, 0)
+        XCTAssertEqual(engine.outputDeviceID, 42)
+    }
+
+    /// Turning sounds off ends the tries at a start, and their count. A
+    /// try left waiting was made all the same once sounds were back, and
+    /// stopped and started an engine that was running; and the count went
+    /// on from where it was, so the next start to fail could be taken for
+    /// the last, and the engine went over to the Mac's own output with
+    /// the picked device named in Settings.
+    func testTurningSoundsOffEndsTheTriesAtAStart() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.retryDelay = 0.01
+        var failing = true
+        engine.startFailure = { failing ? NotReady() : nil }
+        engine.outputConfigurationChanged()
+        XCTAssertFalse(engine.isRunning, "and another try is waiting")
+        engine.stop()
+        failing = false
+        try engine.start()
+        let restarts = engine.restarts
+        for _ in 0..<60 { CFRunLoopRunInMode(.defaultMode, 0.002, false) }
+        XCTAssertEqual(engine.restarts, restarts, "the try left waiting was made on a running engine")
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertNotNil(try press(engine))
+
+        let counted = try self.engine()
+        defer { counted.stop() }
+        counted.retryDelay = 3_600
+        var fallbacks = 0
+        counted.onFallbackToDefault = { fallbacks += 1 }
+        var tries = 0, ready = false
+        counted.startFailure = {
+            guard !ready else { return nil }
+            tries += 1
+            return NotReady()
+        }
+        counted.setOutputDevice(42)
+        for _ in 0..<4 { counted.outputConfigurationChanged() }
+        XCTAssertEqual(tries, 5)
+        counted.stop()
+        ready = true
+        try counted.start()
+        ready = false
+        for _ in 0..<5 { counted.outputConfigurationChanged() }
+        XCTAssertEqual(tries, 10)
+        XCTAssertEqual(fallbacks, 0, "tries made before sounds were turned off were counted")
+        XCTAssertEqual(counted.outputDeviceID, 42)
+        counted.outputConfigurationChanged()
+        XCTAssertEqual(fallbacks, 1, "six since")
+        XCTAssertNil(counted.outputDeviceID)
+    }
+
+    /// A device the engine is pointed at has six tries of its own. One
+    /// picked after five had failed on another had the sixth and no more.
+    func testADeviceTheEngineIsPointedAtHasItsOwnTries() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.retryDelay = 3_600
+        var fallbacks = 0
+        engine.onFallbackToDefault = { fallbacks += 1 }
+        var tries = 0
+        engine.startFailure = {
+            tries += 1
+            return NotReady()
+        }
+        engine.setOutputDevice(42)
+        for _ in 0..<4 { engine.outputConfigurationChanged() }
+        XCTAssertEqual(tries, 5)
+        engine.setOutputDevice(43)
+        XCTAssertEqual(tries, 6)
+        XCTAssertEqual(fallbacks, 0)
+        XCTAssertEqual(engine.outputDeviceID, 43)
+        for _ in 0..<4 { engine.outputConfigurationChanged() }
+        XCTAssertEqual(fallbacks, 0, "43 was given up before its six tries")
+        XCTAssertEqual(engine.outputDeviceID, 43)
+        // Pointed at it once more (it left and came back): six again.
+        engine.setOutputDevice(43)
+        for _ in 0..<4 { engine.outputConfigurationChanged() }
+        XCTAssertEqual(fallbacks, 0)
+        engine.outputConfigurationChanged()
+        XCTAssertEqual(fallbacks, 1)
+        XCTAssertNil(engine.outputDeviceID)
+    }
+
+    /// Pointing an engine at a device doesn't start one that sounds are
+    /// off for. It did: nothing in ThockBox points it anywhere with
+    /// sounds off, and only that kept them off.
+    func testPointingAnEngineElsewhereDoesntTurnSoundsOn() throws {
+        let engine = try engine()
+        engine.stop()
+        engine.setOutputDevice(nil)
+        XCTAssertFalse(engine.isRunning)
+        engine.outputConfigurationChanged()
+        engine.systemWillSleep()
+        engine.systemDidWake()
+        XCTAssertFalse(engine.isRunning, "nor does what follows")
+        XCTAssertFalse(engine.playKey(keyClass: .space, up: false, x: 0.5))
+        try engine.start()
+        defer { engine.stop() }
+        XCTAssertNotNil(try press(engine), "and it's there when sounds come back")
+    }
+
+    /// A key that finds the engine stopped starts it, and where no start
+    /// works, the next key to try waits longer: twice as long each time,
+    /// up to a minute. Every five seconds of typing made six more tries,
+    /// for as long as there was nothing to start: with no device at all,
+    /// and (the Mac taken to be asleep, where a device that doesn't answer
+    /// isn't given up) with a picked one that had gone. A start that
+    /// works, a wake, sounds turned off and on, and another device each
+    /// bring the wait back to five seconds.
+    func testKeysThatFindNothingToStartTryLessAndLessOften() throws {
+        for asleep in [false, true] {
+            let engine = asleep ? try engineStartedAsleep() : try self.engine()
+            defer { engine.stop() }
+            engine.retryDelay = 0.0005
+            var now: TimeInterval = 1_000
+            engine.uptime = { now }
+            var fallbacks = 0
+            engine.onFallbackToDefault = { fallbacks += 1 }
+            var tries = 0, ready = false
+            engine.startFailure = {
+                guard !ready else { return nil }
+                tries += 1
+                return NotReady()
+            }
+            /// Lets a round of six tries run out, or two: awake, a picked
+            /// device is given up after its six for the Mac's own.
+            func roundOver(from before: Int, rounds: Int = 1) {
+                wait { tries >= before + 6 * rounds }
+                for _ in 0..<30 { CFRunLoopRunInMode(.defaultMode, 0.002, false) }
+                XCTAssertEqual(tries, before + 6 * rounds, "a round is six tries")
+            }
+            /// A key now: whether it set off a round, which is then run out.
+            func keyTries() throws -> Bool {
+                let before = tries, revivals = engine.revivals
+                XCTAssertNil(try press(engine))
+                guard engine.revivals > revivals else {
+                    XCTAssertEqual(tries, before)
+                    return false
+                }
+                roundOver(from: before)
+                return true
+            }
+            // Asleep it's the picked device that won't start; awake there
+            // is none to give up, and the Mac's own won't.
+            if asleep {
+                let before = tries
+                engine.setOutputDevice(42)
+                roundOver(from: before)
+            } else {
+                engine.stopUnderneath()
+            }
+            XCTAssertTrue(try keyTries(), "the first key to find it stopped")
+            for wait in [10.0, 20, 40, 60, 60] {
+                now += wait - 1
+                XCTAssertFalse(try keyTries(), "tried again before \(wait) s were up")
+                now += 1
+                XCTAssertTrue(try keyTries(), "not tried again after \(wait) s")
+            }
+            XCTAssertEqual(fallbacks, 0)
+            XCTAssertEqual(engine.outputDeviceID, asleep ? 42 : nil)
+
+            // A start that works: five seconds again.
+            ready = true
+            now += 60
+            XCTAssertNotNil(try press(engine))
+            ready = false
+            engine.stopUnderneath()
+            now += SoundEngine.revivalInterval - 1
+            XCTAssertFalse(try keyTries())
+            now += 1
+            XCTAssertTrue(try keyTries(), "back to five seconds once it has run")
+            now += 10
+            XCTAssertTrue(try keyTries())
+
+            // The wait is 20 s by now. A wake: five again. The Mac is
+            // awake from here on, and the picked device is given up.
+            var before = tries
+            engine.systemWillSleep()
+            engine.systemDidWake()
+            roundOver(from: before, rounds: asleep ? 2 : 1)
+            XCTAssertEqual(fallbacks, asleep ? 1 : 0)
+            XCTAssertNil(engine.outputDeviceID)
+            now += SoundEngine.revivalInterval
+            XCTAssertTrue(try keyTries(), "five seconds after a wake")
+            now += 10
+            XCTAssertTrue(try keyTries())
+
+            // Another device: five again.
+            before = tries
+            engine.setOutputDevice(43)
+            roundOver(from: before, rounds: 2)
+            XCTAssertEqual(fallbacks, asleep ? 2 : 1)
+            now += SoundEngine.revivalInterval
+            XCTAssertTrue(try keyTries(), "five seconds after another device")
+            now += 10
+            XCTAssertTrue(try keyTries())
+
+            // Sounds off and on: five again.
+            engine.stop()
+            XCTAssertThrowsError(try engine.start())
+            now += SoundEngine.revivalInterval
+            XCTAssertTrue(try keyTries(), "five seconds after sounds were turned off and on")
         }
     }
 }
