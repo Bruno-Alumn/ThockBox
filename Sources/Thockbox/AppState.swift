@@ -755,7 +755,7 @@ final class AppState: ObservableObject {
             }
             // Kept so Settings can still name the device while it's unplugged.
             if let uid = outputDeviceUID,
-               let device = AudioDevices.outputDevices().first(where: { $0.uid == uid }) {
+               let device = listOutputs().first(where: { $0.uid == uid }) {
                 defaults.set(device.name, forKey: "outputDeviceName")
             }
             // Point the engine first: outputRouteChanged() then sees it's
@@ -994,7 +994,8 @@ final class AppState: ObservableObject {
         // NSEvent monitor callbacks arrive on the main thread already; calling
         // straight through keeps keystroke→sound latency at one buffer.
         engine.onFallbackToDefault = { [weak self] in
-            self?.appliedOutputDevice = AudioDevices.defaultOutputDevice()
+            guard let self else { return }
+            self.appliedOutputDevice = self.defaultOutput()
         }
         MainActor.assumeIsolated {
             MenuVolumeItem.shared.install(state: self)
@@ -1843,18 +1844,26 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// The output devices, which of them is the default, and whether one
+    /// plays out loud, as the system says. Tests give their own: a device
+    /// can't be plugged in, or made the default, on cue.
+    var listOutputs: () -> [AudioDevices.Device] = { AudioDevices.outputDevices() }
+    var defaultOutput: () -> AudioDeviceID = { AudioDevices.defaultOutputDevice() }
+    var playsOutLoud: (AudioDeviceID) -> Bool = { AudioDevices.isSpeaker($0) }
+
     /// The device sound actually goes to: the picked one while it's
-    /// connected, otherwise the system default.
-    private func outputRouteChanged() {
-        let devices = AudioDevices.outputDevices()
+    /// connected, otherwise the system default. Called when a device comes
+    /// or goes or the default changes (and by tests).
+    func outputRouteChanged() {
+        let devices = listOutputs()
         let picked = pickedDevice(in: devices)
         // A picked device that was unplugged and comes back gets the sound
         // again; one that just left hands it to the default right away.
-        if Self.needsReapply(target: picked?.id ?? AudioDevices.defaultOutputDevice(),
+        if Self.needsReapply(target: picked?.id ?? defaultOutput(),
                              applied: appliedOutputDevice) {
             applyOutputDevice()
         }
-        let current = picked ?? devices.first { $0.id == AudioDevices.defaultOutputDevice() }
+        let current = picked ?? devices.first { $0.id == defaultOutput() }
         setActiveOutput(uid: current?.uid)
         if let current {
             if current.id != dataSourceDevice {
@@ -1863,7 +1872,7 @@ final class AppState: ObservableObject {
                     self?.outputRouteChanged()
                 }
             }
-            setOutputIsSpeaker(AudioDevices.isSpeaker(current.id))
+            setOutputIsSpeaker(playsOutLoud(current.id))
         }
     }
 
@@ -1876,7 +1885,7 @@ final class AppState: ObservableObject {
 
     /// Where sound should go now: the picked device, or the default.
     private func outputTarget() -> AudioDeviceID {
-        pickedDevice(in: AudioDevices.outputDevices())?.id ?? AudioDevices.defaultOutputDevice()
+        pickedDevice(in: listOutputs())?.id ?? defaultOutput()
     }
 
     /// The device `dataSourceListener` watches.
@@ -1950,11 +1959,11 @@ final class AppState: ObservableObject {
             return
         }
         outputChangedWhileDisabled = false
-        var picked = AudioDevices.id(forUID: outputDeviceUID, in: AudioDevices.outputDevices())
+        var picked = AudioDevices.id(forUID: outputDeviceUID, in: listOutputs())
         if let id = picked, let uid = outputDeviceUID, !answers(id, uid: uid) { picked = nil }
         // setOutputDevice(nil) pins the engine to the default as it is now,
         // so remember that device, not "default".
-        appliedOutputDevice = picked ?? AudioDevices.defaultOutputDevice()
+        appliedOutputDevice = picked ?? defaultOutput()
         engine.setOutputDevice(picked)
     }
 
