@@ -4,7 +4,45 @@ import SwiftUI
 /// The coral of the logo's center key and sound waves (#FF7952), from
 /// art/logo-source.png. Everything else uses system colors.
 extension Color {
-    static let thockCoral = Color(red: 1, green: 0.475, blue: 0.322)
+    static let thockCoral = Paint.coral.color
+}
+
+/// A color by its parts, 0 to 1, so that how it stands out from another
+/// can be worked out.
+struct Paint: Equatable {
+    var red: Double
+    var green: Double
+    var blue: Double
+
+    var color: Color { Color(red: red, green: green, blue: blue) }
+
+    static let coral = Paint(red: 1, green: 0.475, blue: 0.322)
+    /// The same hue, darker: 5.5 to 1 against white, where coral is 2.6.
+    static let deepCoral = Paint(red: 0.72, green: 0.26, blue: 0.13)
+
+    /// The charts' bars. Coral, except on a light background with Increase
+    /// Contrast on (System Settings › Accessibility › Display): there
+    /// coral is under the 3 to 1 a shape needs to be made out, and the
+    /// setting asks for more than that. On a dark background coral is
+    /// about 5 to 1 as it is.
+    static func bars(moreContrast: Bool, dark: Bool) -> Paint {
+        moreContrast && !dark ? deepCoral : coral
+    }
+
+    /// How bright the color is to the eye, 0 for black to 1 for white, as
+    /// the Web Content Accessibility Guidelines work it out.
+    var luminance: Double {
+        func linear(_ part: Double) -> Double {
+            part <= 0.04045 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
+
+    /// From 1 (the same) to 21 (black on white).
+    func contrast(with other: Paint) -> Double {
+        let lighter = max(luminance, other.luminance), darker = min(luminance, other.luminance)
+        return (lighter + 0.05) / (darker + 0.05)
+    }
 }
 
 /// The menu bar icon: the logo's three keycaps on a diagonal with sound

@@ -4,12 +4,15 @@ import SwiftUI
 /// Keystrokes per day for the last week, in the settings window.
 struct KeystrokeChart: View {
     @ObservedObject var counts: ActivityCounts
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let bars = Paint.bars(moreContrast: contrast == .increased, dark: scheme == .dark).color
         Chart(counts.shown.lastWeek()) { day in
             BarMark(x: .value("Day", day.date, unit: .day),
                     y: .value("Keystrokes", day.count))
-                .foregroundStyle(Color.thockCoral)
+                .foregroundStyle(bars)
                 .cornerRadius(3)
                 // VoiceOver reads each bar as "Monday, 1,234 keystrokes".
                 .accessibilityLabel(Self.dayName(day.date))
@@ -49,11 +52,14 @@ struct KeystrokeChart: View {
 /// Today's keystrokes by hour, to see when you type most.
 struct HourlyChart: View {
     @ObservedObject var counts: ActivityCounts
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let bars = Paint.bars(moreContrast: contrast == .increased, dark: scheme == .dark).color
         Chart(Array(counts.shown.todayByHour.enumerated()), id: \.offset) { hour, count in
             BarMark(x: .value("Hour", hour), y: .value("Keystrokes", count))
-                .foregroundStyle(Color.thockCoral)
+                .foregroundStyle(bars)
                 .cornerRadius(2)
                 .accessibilityLabel(Self.spokenHour(hour))
                 .accessibilityValue(KeystrokeChart.spoken(count))

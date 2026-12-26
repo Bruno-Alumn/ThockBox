@@ -80,6 +80,10 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   a moment after the last step, so the new level can be heard. Only
   letting go of it with the mouse did.
 
+- With **Increase Contrast** on, the bars of the Activity charts are a
+  darker coral in the light appearance, where the usual coral is hard
+  to make out against white.
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS
