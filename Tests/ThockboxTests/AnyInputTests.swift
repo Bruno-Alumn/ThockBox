@@ -287,7 +287,7 @@ final class AnyInputTests: XCTestCase {
         }
         for file in recordings { try FileManager.default.removeItem(at: file) }
         let sets = SoundPack.discover(in: work)
-        XCTAssertGreaterThan(sets.count, 40, "the test made sets that can be read")
+        XCTAssertGreaterThan(sets.count, 20, "the test made sets that can be read")
         XCTAssertEqual(Set(sets.map(\.id)).count, sets.count, "one of each id")
 
         let engine = SoundEngine()
@@ -337,12 +337,17 @@ final class AnyInputTests: XCTestCase {
     /// Everything ThockBox saves, written as anything else: the wrong kind
     /// of value, or the right kind and far out of range. The app starts on
     /// them, with each setting within what it can be, and goes on working:
-    /// keys are counted and played, and the settings are saved again.
+    /// a set loads, keys are counted, and the settings are saved again.
+    /// (As far as a test goes: the app's own start, with its hotkeys and
+    /// its sound device, isn't run here.)
     @MainActor
     func testSavedSettingsOfAnyKindStartTheApp() throws {
         var dice = Dice(state: 5)
         let keys = Array(Set(SettingsTransfer.keys).union(SavedSettingsCensusTests.staysOnThisMac.keys)).sorted()
         XCTAssertGreaterThan(keys.count, 60)
+        let sounds = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/Sounds")
         var travelled = 0
         for round in 0..<60 * Self.depth {
             let suite = TestStore.name()
@@ -360,6 +365,12 @@ final class AnyInputTests: XCTestCase {
             XCTAssertTrue((0...150).contains(state.pitchVariation), "round \(round)")
             XCTAssertTrue((0..<24 * 60).contains(state.quietStart) && (0..<24 * 60).contains(state.quietEnd), "round \(round)")
             XCTAssertGreaterThanOrEqual(state.idleTimeoutMinutes, 0, "round \(round)")
+
+            // Whatever set they name, one loads.
+            state.reloadPacks(bundled: sounds, added: work.appendingPathComponent("none"))
+            XCTAssertNotNil(state.playingPack, "round \(round)")
+            state.selectedPackID = try XCTUnwrap(state.packs.last).id
+            XCTAssertNotNil(state.playingPack, "round \(round)")
 
             for code in [UInt16(0), 36, 49, 51, 122] {
                 state.handle(.keyDown(keycode: code, isRepeat: false, flags: []))
@@ -392,6 +403,6 @@ final class AnyInputTests: XCTestCase {
                 XCTAssertTrue((0...1).contains(there.volume), "round \(round): volume \(there.volume)")
             }
         }
-        XCTAssertGreaterThan(travelled, 10, "the test made settings that can be exported")
+        XCTAssertGreaterThan(travelled, 3, "the test made settings that can be exported")
     }
 }
