@@ -109,6 +109,15 @@ final class MenuBarTextTests: XCTestCase {
         XCTAssertTrue(MenuBarText.showsEveryDigit(of: 1_234, in: "一二三四"))
         XCTAssertFalse(MenuBarText.showsEveryDigit(of: 1_234, in: "一二K"))
         XCTAssertTrue(MenuBarText.showsEveryDigit(of: 1, in: "1½"), "a half is no digit")
+        // Nor is what only has a digit's value: a number written small
+        // or in a ring, a Roman numeral, the numerals of a cheque.
+        for other in ["²", "①", "Ⅷ", "⑴", "壹", "貳", "零", "₃"] {
+            XCTAssertTrue(MenuBarText.showsEveryDigit(of: 12, in: "12" + other), other)
+            XCTAssertEqual(MenuBarText.shownCount(1_234, in: "1.2K" + other), 1_200, other)
+        }
+        XCTAssertEqual(MenuBarText.shownCount(1_234, in: "一.二K"), 1_200)
+        XCTAssertEqual(MenuBarText.shownCount(1_234, in: "〇一.二K"), 1_200)
+        XCTAssertEqual(MenuBarText.shownCount(1_234, in: "١٫٢K"), 1_200, "a region's own digits")
 
         for language in ["en_US", "ja_JP", "hi_IN", "de_DE", "ar_EG", "zh_CN", "ko_KR", "fr_FR", "en_IN", "en_US@numbers=hanidec",
                          "gu_IN", "my_MM"] {

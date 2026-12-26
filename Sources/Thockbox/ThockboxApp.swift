@@ -192,11 +192,16 @@ enum MenuBarText {
     /// The digit a character is: 0 to 9 in any script's decimal digits,
     /// and in the Han ones (〇 一 二), which a region can be set to write
     /// and which aren't decimal digits to Unicode. Not what stands for
-    /// more (十, 万), or for a part (½).
+    /// more (十, 万), or for a part (½); nor what only has a digit's value
+    /// and isn't one a count is written in (², ①, Ⅷ, 壹): beside a count
+    /// it was read as one more digit of it.
     private static func digit(_ scalar: Unicode.Scalar) -> Int? {
-        guard let value = scalar.properties.numericValue, (0...9).contains(value), value == value.rounded() else { return nil }
+        if let han = hanDigits.firstIndex(of: scalar) { return han }
+        guard scalar.properties.generalCategory == .decimalNumber, let value = scalar.properties.numericValue else { return nil }
         return Int(value)
     }
+
+    private static let hanDigits: [Unicode.Scalar] = ["〇", "一", "二", "三", "四", "五", "六", "七", "八", "九"]
 
     /// The count that the text beside the icon stands for: 1,234 is shown
     /// as "1.2K", which is 1,200. Read from the text itself: its digits,
