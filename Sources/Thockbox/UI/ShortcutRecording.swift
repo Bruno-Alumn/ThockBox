@@ -26,6 +26,8 @@ enum Recording: Equatable {
     /// than an attempt. Spoken there's always a reason: a beep alone says
     /// nothing about what would work, or how to get out.
     case refused(shown: String?, spoken: String)
+    /// A key still down from before, arriving again: nothing new.
+    case held
 
     static let escape: UInt16 = 53
 
@@ -33,6 +35,7 @@ enum Recording: Equatable {
     /// again, and `taken` every shortcut in use.
     static func outcome(of event: NSEvent, current: Shortcut?, taken: [Shortcut],
                         keyName: Shortcut.KeyName = Shortcut.layoutKeyName) -> Recording {
+        if event.isARepeat { return .held }
         if event.keyCode == escape { return .cancelled }
         if let recorded = Shortcut(event: event, keyName: keyName) {
             guard recorded != current, taken.contains(recorded) else { return .recorded(recorded) }
@@ -54,11 +57,12 @@ enum Recording: Equatable {
     static let startedSpoken = "Recording. Press the new keys, or Escape to cancel."
 
     /// What VoiceOver is told about a key.
-    var spoken: String {
+    var spoken: String? {
         switch self {
         case .cancelled: "Cancelled."
         case .recorded(let shortcut): "Recorded \(shortcut.spoken)."
         case .refused(_, let spoken): "\(spoken) Press other keys, or Escape to cancel."
+        case .held: nil
         }
     }
 

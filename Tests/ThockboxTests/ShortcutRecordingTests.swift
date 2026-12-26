@@ -6,10 +6,11 @@ import XCTest
 /// shown for it and what VoiceOver is told. No key is pressed and nothing
 /// is spoken here.
 final class ShortcutRecordingTests: XCTestCase {
-    private func event(_ keyCode: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags) -> NSEvent {
+    private func event(_ keyCode: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags,
+                       held: Bool = false) -> NSEvent {
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
                          windowNumber: 0, context: nil, characters: characters,
-                         charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)!
+                         charactersIgnoringModifiers: characters, isARepeat: held, keyCode: keyCode)!
     }
 
     /// Named by the event's own character, on any Mac's layout.
@@ -20,6 +21,26 @@ final class ShortcutRecordingTests: XCTestCase {
     }
 
     private let next = Shortcut(keyCode: 45, flags: [.control, .command], key: "N")
+
+    /// A key kept down arrives again and again, some thirty times a
+    /// second. Each was taken as a new press: a key that's refused beeped
+    /// for as long as it was held, and VoiceOver was told why each time,
+    /// one telling cutting off the last. So did the Space that started the
+    /// recording from the keyboard, if it was held a moment.
+    func testAKeyHeldDownIsOnePress() {
+        func held(_ keyCode: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags) -> Recording {
+            Recording.outcome(of: event(keyCode, characters, flags, held: true), current: nil, taken: [.standard],
+                              keyName: { _, _ in nil })
+        }
+        XCTAssertEqual(held(40, "k", [.command]), .held)
+        XCTAssertEqual(held(49, " ", []), .held)
+        XCTAssertEqual(held(45, "n", [.control, .command]), .held, "one that would be recorded, too")
+        XCTAssertEqual(held(53, "\u{1b}", []), .held)
+        XCTAssertNil(Recording.held.spoken, "nothing new to say")
+        XCTAssertEqual(outcome(40, "k", [.command]).spoken,
+                       "Use Control, or Command with Option, so it doesn't clash with typing or app commands. "
+                       + "Press other keys, or Escape to cancel.", "the first press says it")
+    }
 
     func testEscapeCancels() {
         XCTAssertEqual(outcome(53, "\u{1b}", []), .cancelled)
@@ -75,7 +96,9 @@ final class ShortcutRecordingTests: XCTestCase {
         let said = [Recording.startedSpoken, Recording.cancelled.spoken, Recording.recorded(next).spoken,
                     outcome(40, "k", .command).spoken, outcome(40, "k", []).spoken,
                     outcome(45, "n", [.control, .command], taken: [next]).spoken]
-        for words in said {
+        XCTAssertEqual(said.count, 6)
+        XCTAssertEqual(said.compactMap { $0 }.count, 6, "each of them says something")
+        for words in said.compactMap({ $0 }) {
             XCTAssertNil(words.rangeOfCharacter(from: CharacterSet(charactersIn: "⌃⌥⇧⌘…")), words)
             XCTAssertFalse(words.contains("Esc "), "the key's whole name: \(words)")
         }

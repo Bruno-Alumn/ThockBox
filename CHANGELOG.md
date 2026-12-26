@@ -77,7 +77,8 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 - While a shortcut is recorded, the Keys page says that Esc cancels.
   VoiceOver is told so too, and what each key came to: recorded,
   cancelled, or refused, with what would work. A key that was refused
-  used to get a beep and nothing else.
+  used to get a beep and nothing else, and one held down a beep for
+  every moment it was held: now one.
 
 - VoiceOver says how **Check Now** and **Add Current Location** came
   out: up to date or not, the place added by name, or what went wrong.

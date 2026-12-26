@@ -429,8 +429,10 @@ struct ShortcutRecorder: View {
             case .refused(let shown, _):
                 NSSound.beep()
                 if let shown { refusal = shown }
+            case .held:
+                break
             }
-            announce(outcome.spoken)
+            if let words = outcome.spoken { announce(words) }
             return nil
         }
     }
