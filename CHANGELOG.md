@@ -5,6 +5,11 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- An update that starts installing while ThockBox is checking for one
+  is left to finish. The check, when it came back, put "Version … is
+  available" and its Install button over the download under way, and a
+  click there started a second install beside the first.
+
 - Mouse clicks and scrolling bring a stopped sound engine back, as a
   key does. If the engine had stopped though sounds were on (sound that
   wasn't ready after a wake, with nothing else to play through), only a

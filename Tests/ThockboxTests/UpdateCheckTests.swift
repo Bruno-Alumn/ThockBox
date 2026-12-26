@@ -105,6 +105,38 @@ final class UpdateCheckTests: XCTestCase {
         XCTAssertEqual(updater.status, .failed("Your Mac isn't connected to the internet."), "left as it was")
     }
 
+    /// An install can start while a check is under way: the quiet moment
+    /// a found update was waiting for comes during one of ThockBox's own
+    /// checks. The check then wrote how it came out over the install
+    /// ("Version 1.1.0 is available", and its Install button, while that
+    /// version was being downloaded), and a click there started a second
+    /// install beside the first.
+    func testACheckLeavesAnInstallThatStartedDuringItAlone() async {
+        let replies: [Result<(status: Int, body: String), URLError>] = [
+            .success((200, release("v1.1.0"))), .success((200, release("v1.0.0"))), .success((404, "")),
+            .failure(URLError(.notConnectedToInternet)), .success((500, "")),
+        ]
+        for (index, reply) in replies.enumerated() {
+            for asked in [false, true] {
+                defaults.removeObject(forKey: "lastUpdateCheck")
+                let updater = updater()
+                StubGitHub.reply = reply
+                let check = Task { await updater.check(userInitiated: asked) }
+                for _ in 0..<1_000 where updater.status != .checking { await Task.yield() }
+                XCTAssertEqual(updater.status, .checking)
+                updater.downloadBegan()
+                await check.value
+                XCTAssertEqual(updater.status, .downloading, "reply \(index), asked for: \(asked)")
+                XCTAssertNil(defaults.object(forKey: "lastUpdateCheck"), "nothing came of it: it isn't the day's check")
+                // And nothing else is started beside it.
+                let requests = StubGitHub.requests
+                await updater.check(userInitiated: true)
+                XCTAssertEqual(StubGitHub.requests, requests)
+                XCTAssertEqual(updater.status, .downloading)
+            }
+        }
+    }
+
     /// An update already found stays found. Asked for, a check under way
     /// that failed would have put its failure where the update was: no
     /// Install button, and nothing installed by itself, until a later

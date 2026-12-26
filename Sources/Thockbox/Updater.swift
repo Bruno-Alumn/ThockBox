@@ -241,6 +241,12 @@ final class Updater: ObservableObject {
         checkWasAskedFor = false
         do {
             let release = try await fetchLatest()
+            // An install can have started meanwhile: the quiet moment an
+            // update was waiting for came while this was asking. How
+            // things stand is the install's to say from here. Written
+            // over it, "available" put the Install button back beside a
+            // download under way, and a click there started a second.
+            guard status == .checking else { return }
             defaults.set(Date(), forKey: "lastUpdateCheck")
             if let release, AppVersion.isNewer(release.version, than: currentVersion) {
                 status = .available(release)
@@ -249,6 +255,7 @@ final class Updater: ObservableObject {
             }
         } catch {
             klog.error("update check failed: \(error.localizedDescription, privacy: .public)")
+            guard status == .checking else { return }
             // A failed background check isn't worth showing; a manual one is.
             // It changes nothing either: an update found yesterday is still
             // there to install when today's check can't reach GitHub (as
@@ -304,6 +311,12 @@ final class Updater: ObservableObject {
         return try JSONDecoder().decode(Release.self, from: data)
     }
 
+    /// An install has something to download and is under way. On its own
+    /// for tests, whose runner isn't an app that can be replaced.
+    func downloadBegan() {
+        status = .downloading
+    }
+
     /// `unattended` when nobody asked for it just now (see `installIfQuiet`):
     /// nothing is then put on screen, and the installed app is only
     /// replaced if that takes nothing from the person using it.
@@ -321,7 +334,7 @@ final class Updater: ObservableObject {
             if unattended { heldBack = release } else { NSWorkspace.shared.open(release.pageURL) }
             return
         }
-        status = .downloading
+        downloadBegan()
         do {
             guard archive.size ?? 0 <= Self.maxDownloadBytes else { throw UpdateError.tooLarge }
             let work = try Self.scratchFolder(for: target)
