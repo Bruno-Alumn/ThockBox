@@ -471,6 +471,33 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual((try? Data(contentsOf: URL(fileURLWithPath: copy.path + "/..namedfork/rsrc")))?.count ?? 0, 0)
     }
 
+    /// A set's licence is a courtesy to whoever made its sounds, not what
+    /// it plays. One that couldn't be read (kept from you by its
+    /// permissions), or a folder that lets its files be opened but not
+    /// listed, used to fail the whole set: it's added without the licence.
+    func testASetIsAddedWithoutALicenceThatCannotBeRead() throws {
+        let fm = FileManager.default
+        let folder = try recordings("Locked", ["a.mp3": "press/GENERIC_R1.mp3", "LICENSE": "LICENSE", "LICENSE.md": "LICENSE"])
+        let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: nil)]
+        try UserPacks.write(SoundPackManifest(id: "x", name: "Locked", keys: keys), to: folder)
+        let locked = folder.appendingPathComponent("LICENSE")
+        addTeardownBlock {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: locked.path)
+        }
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        try XCTSkipIf((try? Data(contentsOf: locked)) != nil, "whoever runs this can read anything")
+        let id = try UserPacks.importPack(from: [folder], into: library)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: library.appendingPathComponent(id).path).sorted(),
+                       ["LICENSE.md", "a.mp3", "pack.json"], "with the licence that can be read")
+
+        try fm.setAttributes([.posixPermissions: 0o311], ofItemAtPath: folder.path)
+        XCTAssertThrowsError(try fm.contentsOfDirectory(atPath: folder.path), "not to be listed")
+        let unlisted = try UserPacks.importPack(from: [folder], into: library)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: library.appendingPathComponent(unlisted).path).sorted(),
+                       ["a.mp3", "pack.json"], "what it plays, which is asked for by name")
+    }
+
     /// A recording is its sound. A file can have more attached to it than
     /// it holds (a resource fork, as files from an old Mac or its zips
     /// have; notes kept on the file): all of that came along with each

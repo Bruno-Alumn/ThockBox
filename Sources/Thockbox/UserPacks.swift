@@ -219,8 +219,11 @@ enum UserPacks {
             }
             // And the licence its sounds came with, as the bundled sets have:
             // a file, and no larger than a licence is. Whatever else has
-            // the name (a disk image, a film) stays where it was.
-            for item in try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey])
+            // the name (a disk image, a film) stays where it was. So does
+            // a licence that can't be found or read: the set plays without
+            // it, and used not to be added at all.
+            let beside = (try? fm.contentsOfDirectory(at: source, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey])) ?? []
+            for item in beside
             where item.deletingPathExtension().lastPathComponent.uppercased() == "LICENSE"
                 && !fm.fileExists(atPath: folder.appendingPathComponent(item.lastPathComponent).path) {
                 let values = try? item.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
@@ -228,7 +231,11 @@ enum UserPacks {
                 // Its text, and nothing attached to it: a copy of the file
                 // brings its resource fork, which has no size to look at
                 // here and can be any size at all.
-                try Data(contentsOf: item).write(to: folder.appendingPathComponent(item.lastPathComponent))
+                guard let text = try? Data(contentsOf: item) else {
+                    klog.notice("\(item.path, privacy: .public) can't be read; the set is added without it")
+                    continue
+                }
+                try text.write(to: folder.appendingPathComponent(item.lastPathComponent))
             }
             manifest.id = id
             try write(manifest, to: folder)

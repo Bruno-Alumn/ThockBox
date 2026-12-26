@@ -52,7 +52,9 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   named LICENSE with it, whatever its size, and exporting the set passed
   it on: a disk image called LICENSE.dmg, say. One larger than 1 MB is
   now left where it is, and a licence comes as its text alone, without
-  anything else the file carries (a resource fork).
+  anything else the file carries (a resource fork). A licence that
+  can't be read no longer keeps the set from being added: the set comes
+  without it.
 
 - A recording comes into a set as its sound, and no more of it than
   sound can be. Each was copied with whatever was attached to the file
