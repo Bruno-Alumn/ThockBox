@@ -35,9 +35,19 @@ enum UserPacks {
     /// that long, and held them all in memory.
     static let mostSounds = 500
 
+    /// Whether `url` is a file with contents, once any link is followed:
+    /// not a folder, a device or a named pipe. Asked before a recording is
+    /// opened. Opening a pipe waits until something writes to it, and for
+    /// one named like a recording nothing ever does: a folder holding one
+    /// left the app waiting for good as it was added.
+    static func isFile(_ url: URL) -> Bool {
+        var info = stat()
+        return stat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+    }
+
     /// How long `file` plays, or nil if it's empty or can't be opened as audio.
     static func duration(of file: URL) -> TimeInterval? {
-        guard let audio = try? AVAudioFile(forReading: file), audio.length > 0 else { return nil }
+        guard isFile(file), let audio = try? AVAudioFile(forReading: file), audio.length > 0 else { return nil }
         return Double(audio.length) / audio.fileFormat.sampleRate
     }
 

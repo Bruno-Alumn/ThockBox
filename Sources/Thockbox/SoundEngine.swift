@@ -640,8 +640,9 @@ final class SoundEngine {
     /// by hand can list any file, and sets load on the main thread at every
     /// launch: a ten-minute recording was read whole (230 MB once decoded),
     /// and a file with more frames than a buffer's 32-bit count crashed.
+    /// Nor is anything opened that isn't a file: see UserPacks.isFile.
     static func decode(url: URL, to format: AVAudioFormat) -> AVAudioPCMBuffer? {
-        guard let file = try? AVAudioFile(forReading: url) else { return nil }
+        guard UserPacks.isFile(url), let file = try? AVAudioFile(forReading: url) else { return nil }
         var srcFormat = file.processingFormat
         let longest = UserPacks.longestSound * srcFormat.sampleRate
         guard file.length > 0, longest >= 1, longest < Double(AVAudioFrameCount.max) else { return nil }

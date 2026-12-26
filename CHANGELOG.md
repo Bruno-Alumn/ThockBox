@@ -29,6 +29,13 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   holds: it quit at the next key, or as the page opened. Each is now
   taken as the most a count can be.
 
+- A named pipe with a recording's name no longer leaves ThockBox waiting
+  for good. Opening one waits for something to write to it, so **Add Your
+  Own** on a folder that held one never finished, and a set among yours
+  that listed one stopped the app as it was chosen or at launch. Anything
+  that isn't a file is now passed over like a recording that can't be
+  read.
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS

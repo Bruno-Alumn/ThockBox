@@ -165,6 +165,8 @@ enum MechvibesPack {
             throw UserPacks.ImportError(errorDescription: "The pack's sound file \(name) is missing.")
         }
         do {
+            // Not a pipe, which is never done being opened (UserPacks.isFile).
+            guard UserPacks.isFile(url) else { throw UserPacks.ImportError(errorDescription: nil) }
             let file = try AVAudioFile(forReading: url)
             // A damaged or made-up file can claim more audio than a buffer
             // holds (a 4 KB file saying it runs for years): that length
