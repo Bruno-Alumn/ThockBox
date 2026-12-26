@@ -42,6 +42,11 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   84 Chinese or Japanese characters) was refused with an error about
   the file name. The set keeps its whole name.
 
+- Only a licence comes along with a set. Adding a set took any file
+  named LICENSE with it, whatever its size, and exporting the set passed
+  it on: a disk image called LICENSE.dmg, say. One larger than 1 MB is
+  now left where it is.
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS

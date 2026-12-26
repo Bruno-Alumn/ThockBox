@@ -432,6 +432,21 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(SoundPack.discover(in: library).first?.name, "Nameless Board")
     }
 
+    /// The licence a set's sounds came with is taken along, and it's a
+    /// page or two of text. Anything named LICENSE was taken, whatever
+    /// its size: a disk image called LICENSE.dmg was copied among your
+    /// sets, and went out again with every export of the set.
+    func testOnlyALicenceOfALicencesSizeComesAlong() throws {
+        let folder = try recordings("Licensed", ["a.mp3": "press/GENERIC_R1.mp3", "LICENSE": "LICENSE"])
+        try Data(count: UserPacks.largestLicense + 1).write(to: folder.appendingPathComponent("LICENSE.dmg"))
+        try Data(count: UserPacks.largestLicense).write(to: folder.appendingPathComponent("LICENSE.txt"))
+        let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: nil)]
+        try UserPacks.write(SoundPackManifest(id: "x", name: "Licensed", keys: keys), to: folder)
+        let id = try UserPacks.importPack(from: [folder], into: library)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.appendingPathComponent(id).path).sorted(),
+                       ["LICENSE", "LICENSE.txt", "a.mp3", "pack.json"], "the set is added, without what's too large to be a licence")
+    }
+
     /// A set's folder is named after the set, and a folder's name holds
     /// 255 bytes. A name longer than that (a pack.json's can be anything,
     /// and a folder's own gets "user-" put before it) was refused with

@@ -194,11 +194,14 @@ enum UserPacks {
                 try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try copySound(source.appendingPathComponent(sound), to: target)
             }
-            // And the licence its sounds came with, as the bundled sets have.
-            for item in try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: [.isRegularFileKey])
+            // And the licence its sounds came with, as the bundled sets have:
+            // a file, and no larger than a licence is. Whatever else has
+            // the name (a disk image, a film) stays where it was.
+            for item in try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey])
             where item.deletingPathExtension().lastPathComponent.uppercased() == "LICENSE"
-                && (try? item.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
                 && !fm.fileExists(atPath: folder.appendingPathComponent(item.lastPathComponent).path) {
+                let values = try? item.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                guard values?.isRegularFile == true, let size = values?.fileSize, size <= largestLicense else { continue }
                 try fm.copyItem(at: item, to: folder.appendingPathComponent(item.lastPathComponent))
             }
             manifest.id = id
@@ -288,6 +291,11 @@ enum UserPacks {
         }
         try fm.moveItem(at: copy, to: target)
     }
+
+    /// The largest file taken along as a set's licence, in bytes. The
+    /// bundled sets' are about 1 KB and the longest licences in use some
+    /// 35 KB, so this is one with a great deal said besides.
+    static let largestLicense = 1_000_000
 
     /// The most bytes of a set's name that go into its id, and so into its
     /// folder's name: room to spare under a folder name's 255.

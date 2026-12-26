@@ -314,7 +314,7 @@ final class AnyInputTests: XCTestCase {
 
     /// What a folder someone adds can hold under a recording's name.
     private enum Thing: CaseIterable {
-        case click, click2, click3, long, empty, noise, text, folder, pipe
+        case click, click2, click3, long, empty, noise, text, large, folder, pipe
         case linkBeside, linkToOutsideSound, linkToOutsideText, linkToOutsideFolder, linkToNothing, linkToItself, linkToDevice
     }
 
@@ -372,8 +372,9 @@ final class AnyInputTests: XCTestCase {
     /// A folder of anything is added as a set or refused, and either way
     /// stays as it was, as does everything beside it. A set that's added
     /// is files of its own and nothing else, every sound it lists is one
-    /// a key can play, and it plays. (A LICENSE file comes along as it
-    /// is, whatever is in it.) One that's refused leaves nothing behind.
+    /// a key can play, and it plays. (A LICENSE file comes along if it's
+    /// no larger than a licence, whatever is in it.) One that's refused
+    /// leaves nothing behind.
     func testAFolderOfAnythingIsAddedOrRefusedAndLeftAsItWas() throws {
         var dice = Dice(state: 6)
         let fm = FileManager.default
@@ -437,6 +438,7 @@ final class AnyInputTests: XCTestCase {
                 case .noise:
                     try? Data((0..<Int.random(in: 1...600, using: &dice)).map { _ in UInt8.random(in: 0...255, using: &dice) }).write(to: url)
                 case .text: try? Data("not a recording".utf8).write(to: url)
+                case .large: try? Data(count: UserPacks.largestLicense + 1).write(to: url)
                 case .folder:
                     try? fm.createDirectory(at: url, withIntermediateDirectories: true)
                     try? fm.copyItem(at: clicks[0], to: url.appendingPathComponent("inside.wav"))
@@ -528,6 +530,10 @@ final class AnyInputTests: XCTestCase {
                     let path = fields.dropLast(4).joined(separator: " ")
                     let isFile = mode_t(mode) & S_IFMT == S_IFREG
                     XCTAssertTrue(isFile || mode_t(mode) & S_IFMT == S_IFDIR, "\(path) isn't a file, \(what)")
+                    if isFile, path.uppercased().hasPrefix("LICENSE") {
+                        let size = (try? fm.attributesOfItem(atPath: folder.appendingPathComponent(path).path)[.size] as? Int) ?? 0
+                        XCTAssertLessThanOrEqual(size, UserPacks.largestLicense, "\(path) is too large to be a licence, \(what)")
+                    }
                     if isFile, let data = fm.contents(atPath: folder.appendingPathComponent(path).path), data.count < 4_096 {
                         XCTAssertNil(data.range(of: Data(Self.secret.utf8)), "\(path) is the file kept outside, \(what)")
                     }
