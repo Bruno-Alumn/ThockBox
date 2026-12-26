@@ -70,9 +70,9 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 - With **Reduce Motion** on, the app icon in the Welcome window dims
   when pressed and no longer sinks.
 
-- Escape closes What's New, and the alert shown when macOS won't let
-  ThockBox open at login. No key closed that alert before: only a click
-  on OK did.
+- Escape closes What's New, and so does Command-period, and Escape
+  closes the alert shown when macOS won't let ThockBox open at login.
+  No key closed that alert before: only a click on OK did.
 
 - While a shortcut is recorded, the Keys page says that Esc cancels.
   VoiceOver is told so too, and what each key came to: recorded,

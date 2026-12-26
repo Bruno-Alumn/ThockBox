@@ -60,6 +60,65 @@ final class EscapeTests: XCTestCase {
         XCTAssertFalse(ClosedByEscape.closes(keyCode: 49, flags: []))
     }
 
+    /// Command-period is the other key that means Cancel, and What's New
+    /// answered it with the alert sound. By its character, not its key:
+    /// the period is another key on other layouts, and takes Shift on a
+    /// French one.
+    func testCommandPeriodCloses() {
+        XCTAssertTrue(ClosedByEscape.closes(keyCode: 47, characters: ".", flags: .command))
+        XCTAssertTrue(ClosedByEscape.closes(keyCode: 41, characters: ".", flags: [.command, .shift]), "French")
+        XCTAssertTrue(ClosedByEscape.closes(keyCode: 47, characters: ".", flags: [.command, .capsLock]))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, characters: ".", flags: []), "a period")
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, characters: ".", flags: .shift))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, characters: ".", flags: [.command, .option]))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, characters: ".", flags: [.command, .control]))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, characters: ">", flags: [.command, .shift]))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 43, characters: ",", flags: .command), "Settings")
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 13, characters: "w", flags: .command))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, characters: nil, flags: .command))
+        // Escape is Escape whatever its character.
+        XCTAssertTrue(ClosedByEscape.closes(keyCode: 53, characters: "\u{1b}", flags: []))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 53, characters: ".", flags: .command))
+    }
+
+    /// A key with Command held is offered as a command before it's a key:
+    /// that's where the window takes Command-period. (Only the key it
+    /// takes is sent here, and never as a key press: one it has no use
+    /// for gets the alert sound.)
+    func testCommandPeriodIsTakenAsACommand() throws {
+        let closed = Closed()
+        let window = WhatsNewWindow.window(showing: content(), delegate: closed)
+        let period = try key(47, ".", .command, in: window)
+        // Sent only once that's known: a key the window doesn't take is
+        // passed on, and what happens to it then isn't for a test to find out.
+        guard ClosedByEscape.takesAsCommand(period) else { return XCTFail("Command-period isn't taken") }
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(53, "\u{1b}", in: window)), "Escape comes as a key")
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(13, "w", .command, in: window)))
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyUp, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: ".", charactersIgnoringModifiers: ".", isARepeat: false, keyCode: 47))),
+                       "not as the key comes up")
+        XCTAssertTrue(window.performKeyEquivalent(with: period), "taken, so nothing else is asked")
+        XCTAssertEqual(closed.times, 1)
+    }
+
+    /// The period is the one Command types. With Command held a Russian
+    /// or Hebrew layout types Latin, and "Dvorak – QWERTY ⌘" types QWERTY:
+    /// going by what the key types without it, Command-period did nothing
+    /// on the first two, and on the third Command-E closed the window.
+    func testCommandPeriodGoesByWhatCommandTypes() throws {
+        let window = WhatsNewWindow.window(showing: content(), delegate: nil)
+        func key(_ code: UInt16, typed: String, plain: String) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: typed, charactersIgnoringModifiers: plain, isARepeat: false, keyCode: code))
+        }
+        XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: "ю")), "Russian")
+        XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: "ץ")), "Hebrew")
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(14, typed: "e", plain: ".")), "Dvorak – QWERTY ⌘: that's Command-E")
+        XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: "v")), "Dvorak – QWERTY ⌘")
+    }
+
     /// A plain window does nothing with it: that's what had to change.
     func testAPlainWindowPassesEscapeBy() {
         let closed = Closed()

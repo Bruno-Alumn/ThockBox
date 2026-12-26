@@ -222,18 +222,45 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
 final class ClosedByEscape: NSWindow {
     static let escape: UInt16 = 53
 
-    /// Escape on its own. With a modifier held it's something else:
-    /// ⌥⌘Esc is Force Quit.
-    static func closes(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
-        keyCode == escape && flags.intersection([.command, .control, .option, .shift]).isEmpty
+    /// Escape on its own, or Command-period: the two keys that mean
+    /// Cancel. Escape with a modifier held is something else (⌥⌘Esc is
+    /// Force Quit). The period goes by its character, `characters` being
+    /// what the key types with Command held: it's another key on other
+    /// layouts, and takes Shift on a French one. With Command a Russian
+    /// or Hebrew layout types Latin and "Dvorak – QWERTY ⌘" types QWERTY,
+    /// which is what menus go by for their own shortcuts; what the key
+    /// types without it is "ю" there, or the period of another key.
+    static func closes(keyCode: UInt16, characters: String? = nil, flags: NSEvent.ModifierFlags) -> Bool {
+        let held = flags.intersection([.command, .control, .option, .shift])
+        if keyCode == escape { return held.isEmpty }
+        return characters == "." && held.subtracting(.shift) == [.command]
+    }
+
+    private static func closes(_ event: NSEvent) -> Bool {
+        closes(keyCode: event.keyCode, characters: event.characters, flags: event.modifierFlags)
+    }
+
+    /// Whether a key offered as a command is one the window takes: the
+    /// press of Command-period.
+    static func takesAsCommand(_ event: NSEvent) -> Bool {
+        event.type == .keyDown && event.modifierFlags.contains(.command) && closes(event)
     }
 
     override func keyDown(with event: NSEvent) {
-        if Self.closes(keyCode: event.keyCode, flags: event.modifierFlags) {
+        if Self.closes(event) {
             close()
         } else {
             super.keyDown(with: event)
         }
+    }
+
+    /// A key with Command held is offered as a command first, to the
+    /// window and then to the menu bar. Command-period was nobody's, and
+    /// came back as a key press that nothing took: the alert sound.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard Self.takesAsCommand(event) else { return super.performKeyEquivalent(with: event) }
+        close()
+        return true
     }
 
     /// What Escape and Command-period are for wherever keys are read as
