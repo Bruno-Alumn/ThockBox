@@ -1,0 +1,230 @@
+import AVFoundation
+import XCTest
+@testable import Thockbox
+
+/// What the engine does when the Mac sleeps and wakes, when its output
+/// changes under it, and when it stops rendering: by what it then plays,
+/// on the real graph rendered in memory. No sound device is needed, so
+/// these run everywhere, and nothing is heard.
+///
+/// None of the three can be made to happen on cue, so each test says it
+/// happened, the way the system's notification would.
+final class SleepWakeTests: XCTestCase {
+    private static let sounds = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Resources/Sounds")
+
+    /// An engine rendering in memory with Cream loaded, every press the
+    /// same recording at the same pitch, from the middle.
+    private func engine() throws -> SoundEngine {
+        let engine = SoundEngine()
+        try engine.renderInMemory()
+        engine.volume = 1
+        engine.pitchVariationCents = 0
+        engine.stereoSpread = 0
+        engine.load(pack: try XCTUnwrap(SoundPack.discover(in: Self.sounds).first { $0.id == "cream" }))
+        try engine.start()
+        return engine
+    }
+
+    /// A sound's end is reported on the main queue.
+    private func settle() {
+        for _ in 0..<3 { CFRunLoopRunInMode(.defaultMode, 0, false) }
+    }
+
+    /// The loudest sample of a fifth of a second, in decibels; nil for silence.
+    private func heard(_ engine: SoundEngine) throws -> Float? {
+        let out = try engine.render(frames: 9_600)
+        settle()
+        let peak = zip(out.left, out.right).reduce(Float(0)) { max($0, abs($1.0), abs($1.1)) }
+        return peak > 0 ? 20 * log10(peak) : nil
+    }
+
+    /// A key press, and how loud it came out; nil if it was refused or silent.
+    private func press(_ engine: SoundEngine) throws -> Float? {
+        guard engine.playKey(keyClass: .space, up: false, x: 0.5) else { return nil }
+        return try heard(engine)
+    }
+
+    /// Keys play after a sleep as they did before it, on every voice.
+    /// Nothing plays while the Mac sleeps, and the engine isn't started
+    /// for a key that arrives then (the keys of the shortcut that put it
+    /// to sleep are let go a moment later).
+    func testKeysPlayAfterASleepAsTheyDidBefore() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        let before = try XCTUnwrap(press(engine))
+
+        engine.systemWillSleep()
+        XCTAssertFalse(engine.isRunning)
+        XCTAssertFalse(engine.playKey(keyClass: .space, up: false, x: 0.5), "asleep")
+        XCTAssertFalse(engine.isRunning, "a key doesn't start it while the Mac sleeps")
+        XCTAssertEqual(engine.revivals, 0)
+
+        engine.systemDidWake()
+        XCTAssertTrue(engine.isRunning)
+        for voice in 0..<9 {
+            XCTAssertEqual(try XCTUnwrap(press(engine), "key \(voice) after waking"), before, accuracy: 0.5)
+        }
+        XCTAssertEqual(engine.busyVoiceCount, 0)
+    }
+
+    /// Sounds cut off by a sleep don't keep their voices: every voice is
+    /// free again after waking, for the next burst.
+    func testSoundsCutOffBySleepFreeTheirVoices() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        for _ in 0..<8 { XCTAssertTrue(engine.playKey(keyClass: .space, up: false, x: 0.5)) }
+        XCTAssertEqual(engine.busyVoiceCount, 8)
+
+        engine.systemWillSleep()
+        engine.systemDidWake()
+        _ = try heard(engine)
+        XCTAssertEqual(engine.busyVoiceCount, 0)
+        XCTAssertNotNil(try press(engine))
+    }
+
+    /// An engine paused for want of typing, then a sleep: it runs again
+    /// after waking, and the next key plays.
+    func testAPausedEngineRunsAgainAfterASleep() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1))
+        try XCTSkipIf(!engine.isIdlePaused, "this engine doesn't pause")
+
+        engine.systemWillSleep()
+        XCTAssertFalse(engine.isIdlePaused, "stopped, not paused")
+        engine.systemDidWake()
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertNotNil(try press(engine))
+    }
+
+    /// Stopped on purpose (sounds off, a mute) stays stopped through a
+    /// sleep, a wake and a changed output, and starts when asked.
+    func testAnEngineStoppedOnPurposeStaysStopped() throws {
+        let engine = try engine()
+        engine.stop()
+        engine.systemWillSleep()
+        engine.outputConfigurationChanged()
+        engine.systemDidWake()
+        engine.outputConfigurationChanged()
+        XCTAssertFalse(engine.isRunning)
+        XCTAssertFalse(engine.playKey(keyClass: .space, up: false, x: 0.5))
+        XCTAssertEqual(engine.revivals, 0)
+
+        try engine.start()
+        defer { engine.stop() }
+        XCTAssertNotNil(try press(engine))
+    }
+
+    /// The output changes while the Mac sleeps (a display with speakers
+    /// going dark, headphones dropping their connection): the engine
+    /// waits for the wake, and then plays.
+    func testAChangedOutputDuringSleepWaitsForTheWake() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.systemWillSleep()
+        engine.outputConfigurationChanged()
+        XCTAssertFalse(engine.isRunning)
+        engine.systemDidWake()
+        XCTAssertNotNil(try press(engine))
+    }
+
+    /// A key that arrives during a sleep doesn't count as a try at
+    /// starting the engine: the first key that finds it stopped after the
+    /// wake starts it, with no few seconds' wait.
+    func testAKeyDuringSleepDoesntUseUpTheNextTry() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.uptime = { 1_000 }
+        engine.systemWillSleep()
+        XCTAssertFalse(engine.playKey(keyClass: .space, up: false, x: 0.5))
+        engine.systemDidWake()
+
+        engine.stopUnderneath()
+        XCTAssertNotNil(try press(engine), "the key that found it stopped plays")
+        XCTAssertEqual(engine.revivals, 1)
+    }
+
+    /// The output changes under a running engine (headphones plugged in,
+    /// another sample rate): keys play afterwards as before, on every
+    /// voice, and the sounds it cut off free their voices.
+    func testKeysPlayAfterTheOutputChanges() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        let before = try XCTUnwrap(press(engine))
+        for round in 0..<3 {
+            for _ in 0..<4 { XCTAssertTrue(engine.playKey(keyClass: .space, up: false, x: 0.5)) }
+            engine.outputConfigurationChanged()
+            XCTAssertTrue(engine.isRunning)
+            _ = try heard(engine)
+            XCTAssertEqual(engine.busyVoiceCount, 0, "round \(round)")
+            for voice in 0..<9 {
+                XCTAssertEqual(try XCTUnwrap(press(engine), "round \(round), key \(voice)"), before, accuracy: 0.5)
+            }
+        }
+    }
+
+    /// The same in spatial mode, whose voices are others.
+    func testSpatialKeysPlayAfterASleepAndAChangedOutput() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.spatial = true
+        XCTAssertNotNil(try press(engine))
+        engine.systemWillSleep()
+        engine.systemDidWake()
+        for voice in 0..<9 { XCTAssertNotNil(try press(engine), "key \(voice) after waking") }
+        engine.outputConfigurationChanged()
+        for voice in 0..<9 { XCTAssertNotNil(try press(engine), "key \(voice) after the output changed") }
+        XCTAssertEqual(engine.busyVoiceCount, 0)
+    }
+
+    /// An engine that says it's running while its voices render nothing
+    /// is started again by the watchdog: three times in a row at most,
+    /// and from the beginning once the voices have rendered again.
+    func testAnEngineThatStopsRenderingIsStartedAgain() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        XCTAssertNotNil(try press(engine))
+
+        // Nothing is rendered between these looks, as when a device stalls.
+        var now: TimeInterval = 100
+        engine.restartIfStalled(uptime: now)
+        for expected in [1, 2, 3, 3, 3] {
+            now += 10
+            engine.restartIfStalled(uptime: now)
+            XCTAssertEqual(engine.stallRestarts, expected)
+            XCTAssertTrue(engine.isRunning)
+            // The first look after a restart only notes where the voices are.
+            now += 10
+            engine.restartIfStalled(uptime: now)
+        }
+
+        XCTAssertNotNil(try press(engine), "and it plays, once it renders")
+        now += 10
+        engine.restartIfStalled(uptime: now)
+        XCTAssertEqual(engine.stallRestarts, 0, "rendering again: it starts counting afresh")
+    }
+
+    /// Two looks close together (two timer fires after the main thread
+    /// was busy) aren't a stall.
+    func testTwoLooksCloseTogetherArentAStall() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.restartIfStalled(uptime: 100)
+        engine.restartIfStalled(uptime: 101)
+        XCTAssertEqual(engine.stallRestarts, 0)
+    }
+
+    /// The watchdog leaves a sleeping Mac's engine alone.
+    func testTheWatchdogDoesNothingWhileTheMacSleeps() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.restartIfStalled(uptime: 100)
+        engine.systemWillSleep()
+        engine.restartIfStalled(uptime: 110)
+        engine.restartIfStalled(uptime: 120)
+        XCTAssertEqual(engine.stallRestarts, 0)
+        XCTAssertFalse(engine.isRunning)
+    }
+}

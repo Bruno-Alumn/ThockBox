@@ -77,7 +77,7 @@ final class SoundEngine {
     /// A voice's render clock at the watchdog's previous look, and when.
     private var renderCheck: (sample: AVAudioFramePosition, uptime: TimeInterval)?
     /// Restarts in a row the watchdog asked for; it gives up after three.
-    private var stallRestarts = 0
+    private(set) var stallRestarts = 0
 
     /// A running engine wakes the CPU every I/O cycle (~2.7 ms) even when
     /// silent: ~0.6% of a core, around the clock. After this long without a
@@ -162,33 +162,55 @@ final class SoundEngine {
         engine.mainMixerNode.outputVolume = volume
         engine.prepare()
 
-        // The engine stops itself when the output route changes (headphones,
-        // Bluetooth, display sleep). Rebuild the output connection and restart.
         NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
-            klog.notice("output configuration changed")
-            self?.restart()
+            self?.outputConfigurationChanged()
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            self.isSleeping = true
-            self.isIdlePaused = false
-            self.engine.stop()
+            self?.systemWillSleep()
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            self.isSleeping = false
-            guard !self.engine.isRunning else { return }
-            self.restart()
+            self?.systemDidWake()
         }
     }
+
+    // MARK: - Sleep, wake and a changed output
+
+    /// The engine stops itself when the output route changes (headphones,
+    /// Bluetooth, display sleep, another sample rate). Rebuild the output
+    /// connection and restart. Internal, like the two below, so tests can
+    /// say it happened: none of the three can be made to happen on cue.
+    func outputConfigurationChanged() {
+        klog.notice("output configuration changed")
+        restart()
+    }
+
+    /// The Mac is going to sleep. Nothing starts the engine until it wakes:
+    /// not a key, not the output changing, not a restart that was waiting
+    /// to be tried again.
+    func systemWillSleep() {
+        isSleeping = true
+        isIdlePaused = false
+        engine.stop()
+    }
+
+    /// The Mac woke. An engine that should be running is started again,
+    /// and one that was stopped on purpose stays stopped.
+    func systemDidWake() {
+        isSleeping = false
+        guard !engine.isRunning else { return }
+        restart()
+    }
+
+    /// Whether the engine is running. For tests.
+    var isRunning: Bool { engine.isRunning }
 
     /// Re-negotiate the mixer→output connection (the hardware format may have
     /// changed) and get every voice playing again.
