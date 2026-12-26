@@ -538,6 +538,9 @@ final class AppState: ObservableObject {
     /// a layout can't be changed on cue.
     var keyName: Shortcut.KeyName
 
+    /// Hears that another keyboard layout was chosen.
+    private(set) var layoutObserver: ImmediateObserver?
+
     /// The keyboard layout changed (and by tests): each shortcut is shown
     /// under the name the layout now gives its key. By the name, not the
     /// shortcut: the same keys are the same shortcut whatever they're
@@ -966,6 +969,11 @@ final class AppState: ObservableObject {
             resumeIfDue()
         }
         keysWatch = objectWillChange.sink { [weak self] _ in self?.keysAreStale = true }
+        // Heard at once, not when ThockBox is next the active app: until
+        // then the menu went on naming the keys of the layout before.
+        layoutObserver = ImmediateObserver(of: kTISNotifySelectedKeyboardInputSourceChanged as String) { [weak self] in
+            self?.keyboardLayoutChanged()
+        }
     }
 
     // MARK: - Lifecycle
@@ -1001,11 +1009,6 @@ final class AppState: ObservableObject {
         syncEngineState()
 
         let distributed = DistributedNotificationCenter.default()
-        distributed.addObserver(
-            forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main
-        ) { [weak self] _ in
-            self?.keyboardLayoutChanged()
-        }
         distributed.addObserver(
             forName: NSNotification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
         ) { [weak self] _ in

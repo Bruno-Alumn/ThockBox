@@ -52,7 +52,8 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   number: the apps given that set, or the set selected, went on playing
   another. It now keeps the id it had wherever that's free.
 
-- A shortcut is shown under the key's name on the keyboard layout in use.
+- A shortcut is shown under the key's name on the keyboard layout in use,
+  from the moment the layout is changed.
   It kept the name it was recorded under: after a change of layout, or
   with settings brought from a Mac on another, Settings and the menu
   named a key that did nothing (⌃⌘Y from a Dvorak layout is ⌃⌘T on a
@@ -112,7 +113,10 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   looked after from then on as on a Mac that's awake: it's started
   again when the output changes or a key finds it stopped, and a start
   that fails is tried again. Each of those left it stopped until sounds
-  were turned off and on once more.
+  were turned off and on once more. And a picked output that wouldn't
+  start as the Mac went to sleep is tried afresh on waking: the tries
+  made before were counted on, so the first one after the wake could
+  send sound to the Mac's own output with the device there again.
 
 - Sounds come back on the device there is. If the one ThockBox was
   playing through left while sounds were off or muted (headphones put

@@ -84,6 +84,13 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(published, 3, "the three whose names changed, and not the 1")
         let kept = try JSONDecoder().decode(Shortcut.self, from: try XCTUnwrap(defaults.data(forKey: "nextSetShortcut")))
         XCTAssertEqual(kept.key, "Y", "saved under the name it has now")
+
+        // The system's word that the layout changed gets here, and at
+        // once: held back until ThockBox is next the active app, as such
+        // words are by default, it left the menu with the old names.
+        state.keyName = qwerty
+        try XCTUnwrap(state.layoutObserver).heard()
+        XCTAssertEqual(state.allShortcuts.map(\.display), ["⌃⌘K", "⌃⌘T", "⌃⌘1", "⌃⌘/"])
         XCTAssertEqual(kept.keyCode, 17)
 
         // With none saved, the usual one is named by the layout too.
