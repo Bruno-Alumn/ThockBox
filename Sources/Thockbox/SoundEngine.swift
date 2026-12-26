@@ -241,7 +241,7 @@ final class SoundEngine {
         }
         prepareForLongCycles()
         do {
-            try engine.start()
+            try startEngine()
         } catch {
             klog.error("engine restart failed: \(error, privacy: .public)")
             restartAttempts += 1
@@ -277,10 +277,19 @@ final class SoundEngine {
         // prepare the render size set below doesn't reach the nodes.
         engine.stop()
         prepareForLongCycles()
-        try engine.start()
+        try startEngine()
         reviveVoices()
         lastSound = Date()
         klog.notice("engine started (output latency \(self.outputLatency * 1000, privacy: .public) ms)")
+    }
+
+    /// What starting fails with, if a test says it does: a device that
+    /// isn't ready can't be had on cue. Nothing in the app sets it.
+    var startFailure: (() -> Error?)?
+
+    private func startEngine() throws {
+        if let failure = startFailure?() { throw failure }
+        try engine.start()
     }
 
     /// Checks every 10 s rather than re-arming per key, so typing costs

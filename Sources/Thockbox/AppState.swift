@@ -1838,18 +1838,22 @@ final class AppState: ObservableObject {
         }
         do {
             try engine.start()
-            // Pointing the engine at a device restarts it, so only when it
-            // isn't there already: the device was picked, came back or
-            // became the default while sounds were off. A picked device
-            // used to be given again every time sounds came back, which
-            // started the engine twice (37 ms instead of 18 on the Mac's
-            // own speakers).
-            if outputChangedWhileDisabled
-                || (outputDeviceUID != nil && Self.needsReapply(target: outputTarget(), applied: appliedOutputDevice)) {
-                applyOutputDevice()
-            }
         } catch {
             klog.error("engine start failed: \(error, privacy: .public)")
+        }
+        // Pointing the engine at a device restarts it, so only when it
+        // isn't there already: the device was picked, came back or
+        // became the default while sounds were off. A picked device
+        // used to be given again every time sounds came back, which
+        // started the engine twice (37 ms instead of 18 on the Mac's
+        // own speakers).
+        // Whether or not it started: a start can fail because the device
+        // it was on left while sounds were off, and then this is what
+        // puts it right. It was skipped, and each later try was made on
+        // the device that had left.
+        if outputChangedWhileDisabled
+            || (outputDeviceUID != nil && Self.needsReapply(target: outputTarget(), applied: appliedOutputDevice)) {
+            applyOutputDevice()
         }
     }
 

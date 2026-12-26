@@ -40,6 +40,12 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   then, ran through the sleep, and was left as it was on waking, which
   could leave the first seconds of typing after it silent.
 
+- Sounds come back on the device there is. If the one ThockBox was
+  playing through left while sounds were off or muted (headphones put
+  back in their case) and the sound engine then failed to start on it,
+  it wasn't pointed anywhere else: keys could stay silent until a
+  device was plugged in or taken out.
+
 - A named pipe with a recording's name no longer leaves ThockBox waiting
   for good. Opening one waits for something to write to it, so **Add Your
   Own** on a folder that held one never finished, and a set among yours

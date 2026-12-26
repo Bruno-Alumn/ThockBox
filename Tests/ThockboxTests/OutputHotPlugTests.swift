@@ -199,6 +199,40 @@ final class OutputHotPlugTests: XCTestCase {
         }, 0, "and not again")
     }
 
+    /// The device the engine was on can leave while sounds are off (the
+    /// headphones, put back in their case). When sounds come back the
+    /// engine is started where it was, and that can fail: it's then
+    /// pointed at where sound goes now all the same. It wasn't, and every
+    /// later try was on the device that had left, until some device came
+    /// or went.
+    func testAStartThatFailsStillPointsTheEngineWhereSoundGoes() throws {
+        struct NotReady: Error {}
+        let mac = Mac([speakers, headphones])
+        mac.defaultOutput = headphones.id
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        XCTAssertEqual(state.activeOutputUID, "headphones")
+        state.enabled = false
+        mac.devices = [speakers]
+        mac.defaultOutput = speakers.id
+        state.outputRouteChanged()
+
+        var failures = 1
+        state.engine.startFailure = {
+            guard failures > 0 else { return nil }
+            failures -= 1
+            return NotReady()
+        }
+        XCTAssertEqual(pointings(state) { state.enabled = true }, 1)
+        XCTAssertEqual(failures, 0, "the start was tried, and failed")
+        XCTAssertEqual(state.activeOutputUID, "speakers")
+        XCTAssertTrue(try plays(state))
+        XCTAssertEqual(pointings(state) {
+            state.enabled = false
+            state.enabled = true
+        }, 0, "and not again")
+    }
+
     /// With "Playing on speakers" muting, unplugging the headphones
     /// stops the sound and plugging them in brings it back.
     func testHeadphonesLeavingMuteAndReturningPlay() throws {
