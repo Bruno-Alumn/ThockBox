@@ -531,14 +531,28 @@ struct ActivityPage: View {
     /// Not the store itself: these stop coming while the window is closed.
     @ObservedObject var counts: ActivityCounts
 
-    /// "Monday, Nov 2" for a "2026-11-02" stamp, or the stamp if it won't parse.
-    static func dayName(_ stamp: String) -> String {
-        let parser = DateFormatter()
-        parser.locale = Locale(identifier: "en_US_POSIX")
-        parser.dateFormat = "yyyy-MM-dd"
-        guard let date = parser.date(from: stamp) else { return stamp }
-        if Calendar.current.isDateInToday(date) { return "today" }
-        return date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
+    /// "Monday, Nov 2" for a "2026-11-02" stamp, "today" for today's, or the
+    /// stamp if it isn't a day's.
+    static func dayName(_ stamp: String, calendar: Calendar = .current, locale: Locale = .current,
+                        now: Date = Date()) -> String {
+        // The day at noon, not at its start. Some days have no midnight:
+        // the clocks go forward at it in Cairo, Beirut, Havana and
+        // Santiago. Such a day wasn't found, and its stamp was shown.
+        var stamps = Calendar(identifier: .gregorian)
+        stamps.timeZone = calendar.timeZone
+        let parts = stamp.split(separator: "-", omittingEmptySubsequences: false).map { Int($0) }
+        // Only numbers a stamp can hold are given to the calendar: a
+        // history written by hand can hold any at all.
+        guard parts.count == 3, let year = parts[0], let month = parts[1], let day = parts[2],
+              (1...9999).contains(year), (1...12).contains(month), (1...31).contains(day),
+              let date = stamps.date(from: DateComponents(year: year, month: month, day: day, hour: 12))
+        else { return stamp }
+        // Not the 30th of February, which a calendar counts on to March.
+        let found = stamps.dateComponents([.year, .month, .day], from: date)
+        guard found.year == year, found.month == month, found.day == day else { return stamp }
+        if calendar.isDate(date, inSameDayAs: now) { return "today" }
+        return date.formatted(Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+            .weekday(.wide).month(.abbreviated).day())
     }
 
     var body: some View {

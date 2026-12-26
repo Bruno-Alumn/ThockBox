@@ -29,6 +29,11 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   holds: it quit at the next key, or as the page opened. Each is now
   taken as the most a count can be.
 
+- The Activity page names your best day wherever you are. Where the
+  clocks go forward at midnight (Cairo, Beirut, Havana, Santiago), the
+  day they do has no midnight, and the page showed that day as
+  "2026-04-24", and never as "today".
+
 - A named pipe with a recording's name no longer leaves ThockBox waiting
   for good. Opening one waits for something to write to it, so **Add Your
   Own** on a folder that held one never finished, and a set among yours
