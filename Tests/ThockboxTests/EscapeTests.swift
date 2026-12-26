@@ -65,20 +65,22 @@ final class EscapeTests: XCTestCase {
     /// the period is another key on other layouts, and takes Shift on a
     /// French one.
     func testCommandPeriodCloses() {
-        XCTAssertTrue(ClosedByEscape.closes(keyCode: 47, characters: ".", flags: .command))
-        XCTAssertTrue(ClosedByEscape.closes(keyCode: 41, characters: ".", flags: [.command, .shift]), "French")
-        XCTAssertTrue(ClosedByEscape.closes(keyCode: 47, characters: ".", flags: [.command, .capsLock]))
-        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, characters: ".", flags: []), "a period")
-        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, characters: ".", flags: .shift))
-        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, characters: ".", flags: [.command, .option]))
-        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, characters: ".", flags: [.command, .control]))
-        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, characters: ">", flags: [.command, .shift]))
-        XCTAssertFalse(ClosedByEscape.closes(keyCode: 43, characters: ",", flags: .command), "Settings")
-        XCTAssertFalse(ClosedByEscape.closes(keyCode: 13, characters: "w", flags: .command))
-        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, characters: nil, flags: .command))
+        XCTAssertTrue(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: ".", flags: .command))
+        XCTAssertTrue(ClosedByEscape.closes(keyCode: 43, typed: ".", plain: ".", flags: [.command, .shift]), "French")
+        XCTAssertTrue(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: ".", flags: [.command, .capsLock]))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: ".", flags: []), "a period")
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: ".", flags: .shift))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: ".", flags: [.command, .option]))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: ".", flags: [.command, .control]))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: ">", flags: [.command, .shift]), "U.S.")
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: nil, flags: [.command, .shift]))
+        XCTAssertTrue(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: nil, flags: .command))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 43, typed: ",", plain: ",", flags: .command), "Settings")
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 13, typed: "w", plain: "w", flags: .command))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, typed: nil, plain: ".", flags: .command))
         // Escape is Escape whatever its character.
-        XCTAssertTrue(ClosedByEscape.closes(keyCode: 53, characters: "\u{1b}", flags: []))
-        XCTAssertFalse(ClosedByEscape.closes(keyCode: 53, characters: ".", flags: .command))
+        XCTAssertTrue(ClosedByEscape.closes(keyCode: 53, typed: "\u{1b}", plain: "\u{1b}", flags: []))
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 53, typed: ".", plain: ".", flags: .command))
     }
 
     /// A key with Command held is offered as a command before it's a key:
@@ -108,15 +110,30 @@ final class EscapeTests: XCTestCase {
     /// on the first two, and on the third Command-E closed the window.
     func testCommandPeriodGoesByWhatCommandTypes() throws {
         let window = WhatsNewWindow.window(showing: content(), delegate: nil)
-        func key(_ code: UInt16, typed: String, plain: String) throws -> NSEvent {
+        func key(_ code: UInt16, typed: String, plain: String, shift: Bool = false) throws -> NSEvent {
             try XCTUnwrap(NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
-                context: nil, characters: typed, charactersIgnoringModifiers: plain, isARepeat: false, keyCode: code))
+                with: .keyDown, location: .zero, modifierFlags: shift ? [.command, .shift] : .command, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: typed, charactersIgnoringModifiers: plain,
+                isARepeat: false, keyCode: code))
         }
+        // What each layout types, as the layouts themselves say (asked of
+        // each with Command, and with Shift, for these keys).
+        XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: ".")), "U.S.")
         XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: "ю")), "Russian")
         XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: "ץ")), "Hebrew")
         XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(14, typed: "e", plain: ".")), "Dvorak – QWERTY ⌘: that's Command-E")
         XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: "v")), "Dvorak – QWERTY ⌘")
+        XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(14, typed: ".", plain: ".")), "Dvorak")
+        XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(44, typed: ".", plain: ".")), "Turkish")
+        // With Shift it's the period where the period takes Shift, as on a
+        // French layout. Command drops Shift on a U.S., British or Spanish
+        // one, so the key for ">" or ":" types "." with both held.
+        XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(43, typed: ".", plain: ".", shift: true)), "French")
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(43, typed: ";", plain: ";")), "French, without Shift")
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: ">", shift: true)), "U.S.: Command->")
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: ":", shift: true)), "Spanish")
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(47, typed: ">", plain: "Ю", shift: true)), "Russian")
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(47, typed: ":", plain: ":", shift: true)), "German")
     }
 
     /// A plain window does nothing with it: that's what had to change.

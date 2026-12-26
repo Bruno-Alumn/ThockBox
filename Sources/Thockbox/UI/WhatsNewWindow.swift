@@ -224,20 +224,26 @@ final class ClosedByEscape: NSWindow {
 
     /// Escape on its own, or Command-period: the two keys that mean
     /// Cancel. Escape with a modifier held is something else (⌥⌘Esc is
-    /// Force Quit). The period goes by its character, `characters` being
-    /// what the key types with Command held: it's another key on other
-    /// layouts, and takes Shift on a French one. With Command a Russian
-    /// or Hebrew layout types Latin and "Dvorak – QWERTY ⌘" types QWERTY,
-    /// which is what menus go by for their own shortcuts; what the key
-    /// types without it is "ю" there, or the period of another key.
-    static func closes(keyCode: UInt16, characters: String? = nil, flags: NSEvent.ModifierFlags) -> Bool {
+    /// Force Quit). The period goes by its character: it's another key on
+    /// other layouts.
+    ///
+    /// `typed` is what the key types with Command held, which is what
+    /// menus go by for their own shortcuts: a Russian or Hebrew layout
+    /// types Latin then, and "Dvorak – QWERTY ⌘" types QWERTY. `plain` is
+    /// what it types without Command, Shift still counting. With Shift
+    /// held that has to be the period too, as it is on a French layout,
+    /// where the period takes Shift: on a U.S. one Command drops Shift,
+    /// so the key for ">" types "." with both held, and isn't it.
+    static func closes(keyCode: UInt16, typed: String? = nil, plain: String? = nil, flags: NSEvent.ModifierFlags) -> Bool {
         let held = flags.intersection([.command, .control, .option, .shift])
         if keyCode == escape { return held.isEmpty }
-        return characters == "." && held.subtracting(.shift) == [.command]
+        guard typed == ".", held.subtracting(.shift) == [.command] else { return false }
+        return !held.contains(.shift) || plain == "."
     }
 
     private static func closes(_ event: NSEvent) -> Bool {
-        closes(keyCode: event.keyCode, characters: event.characters, flags: event.modifierFlags)
+        closes(keyCode: event.keyCode, typed: event.characters, plain: event.charactersIgnoringModifiers,
+               flags: event.modifierFlags)
     }
 
     /// Whether a key offered as a command is one the window takes: the
