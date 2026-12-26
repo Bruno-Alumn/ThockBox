@@ -881,8 +881,8 @@ final class AppState: ObservableObject {
     /// The app uses `shared` (standard defaults); tests pass their own store.
     /// `outputResponds` is for tests of a launch with a saved device that
     /// doesn't answer: the device is asked before init returns.
-    init(defaults: UserDefaults = .standard, keyName: @escaping Shortcut.KeyName = Shortcut.layoutKeyName,
-         outputResponds: ((AudioDeviceID, @escaping () -> Void) -> Bool)? = nil) {
+    init(defaults: UserDefaults = .standard, outputResponds: ((AudioDeviceID, @escaping () -> Void) -> Bool)? = nil,
+         keyName: @escaping Shortcut.KeyName = Shortcut.layoutKeyName) {
         self.defaults = defaults
         self.keyName = keyName
         if let outputResponds { self.outputResponds = outputResponds }
