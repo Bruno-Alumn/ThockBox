@@ -371,8 +371,9 @@ final class AnyInputTests: XCTestCase {
 
     /// A folder of anything is added as a set or refused, and either way
     /// stays as it was, as does everything beside it. A set that's added
-    /// is files of its own and nothing else, holds nothing that wasn't
-    /// sound, and plays. One that's refused leaves nothing behind.
+    /// is files of its own and nothing else, every sound it lists is one
+    /// a key can play, and it plays. (A LICENSE file comes along as it
+    /// is, whatever is in it.) One that's refused leaves nothing behind.
     func testAFolderOfAnythingIsAddedOrRefusedAndLeftAsItWas() throws {
         var dice = Dice(state: 6)
         let fm = FileManager.default

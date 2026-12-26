@@ -65,6 +65,12 @@ final class NotAFileTests: XCTestCase {
         return result
     }
 
+    /// What a refused import left among the sets: nothing, not even a
+    /// folder that was begun.
+    private func leftBehind() -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: library.path)) ?? []
+    }
+
     /// Everything under `dir` that isn't a folder or a file with contents.
     private func oddities(in dir: URL) -> [String] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey]
@@ -98,7 +104,7 @@ final class NotAFileTests: XCTestCase {
         XCTAssertThrowsError(try XCTUnwrap(added, "adding the pipe never finished").get()) { error in
             XCTAssertTrue(error.localizedDescription.contains("couldn't be read as audio"), error.localizedDescription)
         }
-        XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
+        XCTAssertEqual(leftBehind(), [], "nothing half-added")
     }
 
     func testASetListingAPipeIsRefused() throws {
@@ -112,7 +118,7 @@ final class NotAFileTests: XCTestCase {
         XCTAssertThrowsError(try XCTUnwrap(added, "adding the set never finished").get()) { error in
             XCTAssertTrue(error.localizedDescription.contains("c.wav"), error.localizedDescription)
         }
-        XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
+        XCTAssertEqual(leftBehind(), [], "nothing half-added")
     }
 
     func testAMechvibesPackWhoseRecordingIsAPipeIsRefused() throws {
@@ -125,19 +131,62 @@ final class NotAFileTests: XCTestCase {
         XCTAssertThrowsError(try XCTUnwrap(added, "adding the pack never finished").get()) { error in
             XCTAssertTrue(error.localizedDescription.contains("sound.ogg"), error.localizedDescription)
         }
-        XCTAssertEqual(SoundPack.discover(in: library).count, 0, "nothing half-added")
+        XCTAssertEqual(leftBehind(), [], "nothing half-added")
     }
 
     /// A set already among yours is read at every launch. One with a pipe
     /// in it (put there by hand: adding a set never copies one) plays its
     /// other sounds.
     func testASetOnDiskWithAPipeLoadsItsOtherSounds() throws {
-        let set = try folder("Library/user-piped", recordings: ["a.mp3"])
-        let url = try pipe("c.wav", in: set)
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
-        let read = finished { SoundEngine.decode(url: url, to: format) == nil }
-        XCTAssertEqual(read, true, "reading the pipe never finished")
-        XCTAssertNotNil(SoundEngine.decode(url: set.appendingPathComponent("a.mp3"), to: format))
+        let folder = try folder("Library/user-piped", recordings: ["a.mp3"])
+        _ = try pipe("c.wav", in: folder)
+        try UserPacks.write(SoundPackManifest(id: "user-piped", name: "Piped", attribution: nil, license: nil,
+                                              keys: ["default": .init(down: ["a.mp3", "c.wav"], up: nil)], gainDb: nil), to: folder)
+        let set = try XCTUnwrap(SoundPack.discover(in: library).first)
+        let engine = SoundEngine()
+        try engine.renderInMemory()
+        engine.volume = 1
+        // Off the main thread only so that a wait on the pipe fails the
+        // test and doesn't stop the run; nothing else uses the engine yet.
+        XCTAssertNotNil(finished { engine.load(pack: set) }, "loading the set never finished")
+        try engine.start()
+        defer { engine.stop() }
+        var heard = 0
+        for _ in 0..<8 where engine.playKey(keyClass: .default, up: false, x: 0.5) {
+            let out = try engine.render(frames: 9_600)
+            for _ in 0..<3 { CFRunLoopRunInMode(.defaultMode, 0, false) }
+            if (out.left + out.right).contains(where: { $0 != 0 }) { heard += 1 }
+        }
+        XCTAssertEqual(heard, 8, "every key plays the recording that is one")
+    }
+
+    /// A pack.json or a config.json that isn't a file is refused too, and
+    /// a set among yours whose pack.json isn't one is passed over. (These
+    /// never waited: what reads a file whole refuses anything else.)
+    func testAListOfSoundsThatIsntAFileIsRefused() throws {
+        let fm = FileManager.default
+        let library = library
+        for (name, what) in [("pack.json", "pipe"), ("config.json", "pipe"), ("pack.json", "device"), ("config.json", "device")] {
+            let dropped = try folder("\(what)-\(name)", recordings: ["a.mp3"])
+            if what == "pipe" {
+                _ = try pipe(name, in: dropped)
+            } else {
+                try fm.createSymbolicLink(atPath: dropped.appendingPathComponent(name).path, withDestinationPath: "/dev/zero")
+            }
+            for source in [dropped, dropped.appendingPathComponent(name)] {
+                let added = finished { Result { try UserPacks.importPack(from: [source], into: library) } }
+                XCTAssertThrowsError(try XCTUnwrap(added, "adding a set whose \(name) is a \(what) never finished").get())
+                XCTAssertEqual(leftBehind(), [], "nothing half-added: \(what) \(name)")
+            }
+        }
+        let good = try folder("Library/user-good", recordings: ["a.mp3"])
+        try UserPacks.write(SoundPackManifest(id: "user-good", name: "Good", attribution: nil, license: nil,
+                                              keys: ["default": .init(down: ["a.mp3"], up: nil)], gainDb: nil), to: good)
+        _ = try pipe("pack.json", in: try folder("Library/user-pipe"))
+        try fm.createSymbolicLink(atPath: try folder("Library/user-device").appendingPathComponent("pack.json").path,
+                                  withDestinationPath: "/dev/zero")
+        let found = finished { SoundPack.discover(in: library).map(\.id) }
+        XCTAssertEqual(found, ["user-good"], "listing the sets never finished, or listed what isn't one")
     }
 
     /// The rest were already refused, each by whatever opens audio files.

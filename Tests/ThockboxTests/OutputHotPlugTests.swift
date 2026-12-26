@@ -94,6 +94,7 @@ final class OutputHotPlugTests: XCTestCase {
         XCTAssertEqual(pointings(state) { state.outputRouteChanged() }, 1)
         XCTAssertEqual(pointings(state) { for _ in 0..<5 { state.outputRouteChanged() } }, 0, "nothing changed since")
         XCTAssertEqual(state.activeOutputUID, "headphones")
+        XCTAssertNil(state.engine.outputDeviceID, "the engine is given the default, not a device of its own")
         XCTAssertFalse(state.outputIsSpeaker)
         XCTAssertTrue(try plays(state))
 
@@ -114,11 +115,13 @@ final class OutputHotPlugTests: XCTestCase {
         defer { state.enabled = false }
         XCTAssertEqual(pointings(state) { state.outputDeviceUID = "headphones" }, 1)
         XCTAssertEqual(state.activeOutputUID, "headphones")
+        XCTAssertEqual(state.engine.outputDeviceID, headphones.id, "the engine is given that device")
         XCTAssertTrue(try plays(state))
 
         mac.devices = [speakers]
         XCTAssertEqual(pointings(state) { for _ in 0..<3 { state.outputRouteChanged() } }, 1)
         XCTAssertEqual(state.activeOutputUID, "speakers")
+        XCTAssertNil(state.engine.outputDeviceID, "and then the default")
         XCTAssertTrue(try plays(state))
 
         // The default changes while it's away: followed, as with no device picked.
@@ -126,10 +129,12 @@ final class OutputHotPlugTests: XCTestCase {
         mac.defaultOutput = display.id
         XCTAssertEqual(pointings(state) { for _ in 0..<3 { state.outputRouteChanged() } }, 1)
         XCTAssertEqual(state.activeOutputUID, "display")
+        XCTAssertNil(state.engine.outputDeviceID)
 
         mac.devices = [speakers, display, headphonesAgain]
         XCTAssertEqual(pointings(state) { for _ in 0..<3 { state.outputRouteChanged() } }, 1)
         XCTAssertEqual(state.activeOutputUID, "headphones")
+        XCTAssertEqual(state.engine.outputDeviceID, headphonesAgain.id, "the device again, by its new number")
         XCTAssertTrue(try plays(state))
         XCTAssertEqual(state.outputDeviceUID, "headphones")
         XCTAssertEqual(state.outputDeviceName, "Headphones")
@@ -211,7 +216,13 @@ final class OutputHotPlugTests: XCTestCase {
         XCTAssertTrue(state.isAutomaticallyMuted)
         XCTAssertFalse(state.engine.isRunning)
         XCTAssertFalse(try plays(state))
+        // The default moves on while muted (a display's speakers, also out
+        // loud): nothing is pointed, as nothing plays.
+        mac.devices = [speakers, display]
+        mac.defaultOutput = display.id
         XCTAssertEqual(pointings(state) { for _ in 0..<3 { state.outputRouteChanged() } }, 0, "nothing is pointed while muted")
+        XCTAssertTrue(state.isAutomaticallyMuted)
+        XCTAssertFalse(state.engine.isRunning)
 
         mac.devices = [speakers, headphonesAgain]
         mac.defaultOutput = headphonesAgain.id

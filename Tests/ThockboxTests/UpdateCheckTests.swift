@@ -124,10 +124,11 @@ final class UpdateCheckTests: XCTestCase {
         guard case .failed = updater.status else { return XCTFail("got \(updater.status)") }
     }
 
-    /// Who signed this copy is read when it's first asked for, not as the
-    /// updater is made (on the main thread, as the app starts). It's the
-    /// same answer, and tests can still give their own.
-    func testWhoSignedThisCopyIsReadWhenAskedFor() {
+    /// Who signed this copy is the answer its signature gives, and a test
+    /// can still give its own. (That it's read when first asked for, not
+    /// as the updater is made, isn't something a test here can see: the
+    /// faults macOS logged for it at launch were counted instead.)
+    func testWhoSignedThisCopyIsItsSignaturesAnswerUnlessGiven() {
         let updater = updater()
         XCTAssertEqual(updater.signedAdHoc, Updater.isAdHocSigned)
         updater.signedAdHoc.toggle()

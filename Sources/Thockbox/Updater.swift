@@ -180,7 +180,8 @@ final class Updater: ObservableObject {
         // read one before. That was on the main thread as the app
         // started, and macOS logged two faults for it at every launch
         // ("should not be called on the main thread"). Read here, it's
-        // ready before Settings or an update asks.
+        // usually ready before Settings or an update asks; one that asks
+        // first waits for it, as before.
         DispatchQueue.global(qos: .utility).async { _ = Self.isAdHocSigned }
         scheduleChecks()
     }

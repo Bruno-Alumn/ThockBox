@@ -27,15 +27,21 @@ final class SleepWakeTests: XCTestCase {
         return engine
     }
 
-    /// A sound's end is reported on the main queue.
-    private func settle() {
-        for _ in 0..<3 { CFRunLoopRunInMode(.defaultMode, 0, false) }
+    /// A sound's end is reported on the main queue, a moment after the
+    /// render that ended it and from another thread. Once a fifth of a
+    /// second has been rendered every key's sound is over, so its voice
+    /// is waited for: a busy Mac takes its time to say so.
+    private func settle(_ engine: SoundEngine, rendered: Bool) {
+        let deadline = Date().addingTimeInterval(10)
+        repeat {
+            CFRunLoopRunInMode(.defaultMode, 0.001, false)
+        } while rendered && engine.busyVoiceCount > 0 && Date() < deadline
     }
 
     /// The loudest sample of a fifth of a second, in decibels; nil for silence.
     private func heard(_ engine: SoundEngine) throws -> Float? {
         let out = try engine.render(frames: 9_600)
-        settle()
+        settle(engine, rendered: !out.left.isEmpty)
         let peak = zip(out.left, out.right).reduce(Float(0)) { max($0, abs($1.0), abs($1.1)) }
         return peak > 0 ? 20 * log10(peak) : nil
     }

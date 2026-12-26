@@ -54,7 +54,7 @@ final class SoundEngine {
     /// Trimmed key samples last ≤ ~130 ms, so even fast typing keeps only a
     /// few voices busy; idle voices still cost CPU (8: ~0.8%, 20: ~1.2%).
     private let voiceCount = 8
-    private var outputDeviceID: AudioDeviceID?
+    private(set) var outputDeviceID: AudioDeviceID?
     /// How often the engine was pointed at a device (each one restarts it),
     /// for tests.
     private(set) var outputDeviceChanges = 0
@@ -268,7 +268,10 @@ final class SoundEngine {
     /// Checks every 10 s rather than re-arming per key, so typing costs
     /// nothing extra.
     private func startIdleTimer() {
-        guard idleTimer == nil else { return }
+        // Not while rendering in memory: a test looks for a pause or a
+        // stall itself, at times it makes up, and this one's look at the
+        // real time came between them when a test ran for over 10 s.
+        guard idleTimer == nil, !engine.isInManualRenderingMode else { return }
         let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in
             self?.pauseIfIdle()
             self?.restartIfStalled()
@@ -333,7 +336,10 @@ final class SoundEngine {
     /// the render size it asked for, in frames.
     @discardableResult
     private func requestLowLatencyIO() -> UInt32 {
-        guard let unit = engine.outputNode.audioUnit else { return 0 }
+        // Rendering in memory asks nothing of the Mac's sound output: the
+        // output node still has its unit then, and this set the cycle of
+        // whatever device a test ran beside.
+        guard !engine.isInManualRenderingMode, let unit = engine.outputNode.audioUnit else { return 0 }
         let size = UInt32(MemoryLayout<UInt32>.size)
         var frames = Self.ioBufferFrames
         var err = AudioUnitSetProperty(unit, kAudioDevicePropertyBufferFrameSize,
@@ -937,7 +943,9 @@ final class SoundEngine {
     /// a test can look at what a sound really comes out as. It's the same
     /// graph, and nothing depends on the Mac's sound output, on what else
     /// plays there or on the time of a device's cycles: the tests that
-    /// need a device are skipped where there is none. Before `start()`.
+    /// need a device are skipped where there is none. Nothing is asked of
+    /// that output either (a device, a cycle length), and no timer looks
+    /// for a pause or a stall. Before `start()`.
     func renderInMemory() throws {
         engine.stop()
         try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: Self.maxRenderFrames)
@@ -1034,7 +1042,7 @@ final class SoundEngine {
         shouldRun = true
         engine.stop()
         var id = deviceID ?? AudioDevices.defaultOutputDevice()
-        if let unit = engine.outputNode.audioUnit, id != kAudioObjectUnknown {
+        if !engine.isInManualRenderingMode, let unit = engine.outputNode.audioUnit, id != kAudioObjectUnknown {
             let err = AudioUnitSetProperty(unit,
                                            kAudioOutputUnitProperty_CurrentDevice,
                                            kAudioUnitScope_Global,

@@ -148,13 +148,28 @@ final class SoundLevelTests: XCTestCase {
     }
 
     /// A release is a little softer than its press, and a light press
-    /// softer than a full one, as before.
+    /// softer than a full one, as before. The set here plays one
+    /// recording for both, so the levels can be compared.
     func testReleasesAndLightPressesStaySofter() throws {
+        let folder = work.appendingPathComponent("same")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: Self.sounds.appendingPathComponent("cream/press/GENERIC_R1.mp3"),
+                                         to: folder.appendingPathComponent("a.mp3"))
+        try UserPacks.write(SoundPackManifest(id: "same", name: "Same", attribution: nil, license: nil,
+                                              keys: ["default": .init(down: ["a.mp3"], up: ["a.mp3"])], gainDb: nil), to: folder)
         let engine = try engine()
         defer { engine.stop() }
-        let full = try level(engine) { engine.playKey(keyClass: .space, up: false, x: 0.5, velocity: 1) }
+        engine.load(pack: try XCTUnwrap(SoundPack.discover(in: work).first { $0.id == "same" }))
+        let key: (Bool, Float) -> () -> Void = { up, velocity in
+            { engine.playKey(keyClass: .default, up: up, x: 0.5, velocity: velocity) }
+        }
+        let full = try level(engine, key(false, 1))
         // Twice on every voice, so each has settled at the lighter level.
-        let light = try levels(engine, 16) { engine.playKey(keyClass: .space, up: false, x: 0.5, velocity: 0.8) }
+        let light = try levels(engine, 16, key(false, 0.8))
         XCTAssertEqual(try XCTUnwrap(light.last) - full, 20 * log10(0.8), accuracy: 0.3)
+        let released = try levels(engine, 16, key(true, 1))
+        XCTAssertEqual(try XCTUnwrap(released.last) - full, 20 * log10(0.8), accuracy: 0.3, "a release")
+        let lightlyReleased = try levels(engine, 16, key(true, 0.8))
+        XCTAssertEqual(try XCTUnwrap(lightlyReleased.last) - full, 20 * log10(0.64), accuracy: 0.3, "a light release")
     }
 }
