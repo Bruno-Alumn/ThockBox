@@ -184,6 +184,30 @@ final class UserPacksTests: XCTestCase {
                        ["Desk Board", "Library", "Trash"], "nothing else left behind")
     }
 
+    /// An export that can't be finished (the stick fills, or is pulled
+    /// out; a recording can't be read) leaves nothing where it was going.
+    /// It left the part it had copied: a folder under the set's name with
+    /// some of its sounds, which looked like the set and, without its
+    /// pack.json, was taken for loose recordings on the Mac it was added to.
+    func testAnExportThatFailsLeavesNothingBehind() throws {
+        let fm = FileManager.default
+        let id = try UserPacks.importPack(from: [Self.cream.appendingPathComponent("pack.json")], into: library)
+        let set = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        let locked = set.url.appendingPathComponent("release").path
+        addTeardownBlock { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked) }
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: locked)
+        try XCTSkipIf((try? fm.contentsOfDirectory(atPath: locked)) != nil, "whoever runs this can read anything")
+
+        let target = work.appendingPathComponent("Shared")
+        XCTAssertThrowsError(try UserPacks.export(set, as: target))
+        XCTAssertFalse(fm.fileExists(atPath: target.path), "not half a set")
+
+        // What was there already, and isn't a folder to replace, is left alone.
+        try fm.createSymbolicLink(atPath: target.path, withDestinationPath: "nowhere")
+        XCTAssertThrowsError(try UserPacks.export(set, as: target))
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: target.path), "nowhere")
+    }
+
     /// A hand-made or bundled set (a folder with pack.json and subfolders).
     func testImportsABundledStyleSet() throws {
         let id = try UserPacks.importPack(from: [Self.cream.appendingPathComponent("pack.json")], into: library)

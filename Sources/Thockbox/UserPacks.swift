@@ -324,7 +324,18 @@ enum UserPacks {
                        moveToTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
         let fm = FileManager.default
         guard fm.fileExists(atPath: target.path) else {
-            try fm.copyItem(at: pack.url, to: target)
+            // Whether anything at all has the name: a link to nowhere
+            // isn't there to be replaced, and is there to be left alone.
+            var info = stat()
+            let isNew = lstat(target.path, &info) != 0
+            do {
+                try fm.copyItem(at: pack.url, to: target)
+            } catch {
+                // Not half a set, which a copy that stops leaves: under
+                // the set's name it looks like the whole of it.
+                if isNew { try? fm.removeItem(at: target) }
+                throw error
+            }
             return
         }
         // The new copy is made first, so what's there only moves once

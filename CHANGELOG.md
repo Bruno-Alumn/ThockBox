@@ -46,6 +46,11 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   it wasn't pointed anywhere else: keys could stay silent until a
   device was plugged in or taken out.
 
+- An export of a set that can't be finished leaves nothing behind. If
+  the disk filled or was taken out part-way, the folder stayed with
+  the part that had been copied: it looked like the set and, added on
+  another Mac, was taken for a folder of loose recordings.
+
 - A named pipe with a recording's name no longer leaves ThockBox waiting
   for good. Opening one waits for something to write to it, so **Add Your
   Own** on a folder that held one never finished, and a set among yours
