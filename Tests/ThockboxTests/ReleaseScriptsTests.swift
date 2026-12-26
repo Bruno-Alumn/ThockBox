@@ -802,9 +802,9 @@ final class ReleaseScriptsTests: XCTestCase {
         }
         var made: [String: DiskImage] = [:]
         for run in running {
-            let (status, output) = try madeAgainIfBusy(finish(run.process)) {
-                try sh(run.making, in: run.root, root: run.root)
-            }
+            let (status, output) = finish(run.process)
+            // Worth a line where the tests are read: it's rare, and says
+            // the Mac was busy, not that anything here is wrong.
             if output.contains(madeAgain) {
                 FileHandle.standardError.write(Data("\(run.tool): \(madeAgain)\n".utf8))
             }
@@ -814,23 +814,8 @@ final class ReleaseScriptsTests: XCTestCase {
         return made
     }
 
-    /// What `diskutil image create` ends with when macOS won't let go of the
-    /// scratch image it copied the folder into: the eject is refused as busy
-    /// ("Dissented with status 0xC010" in the system log), with nothing
-    /// wrong in the script or the folder. Seen once, on a Mac under heavy
-    /// load, with both images being made at the same time.
-    private static let busyEject = "Disk image operation failed with error code 156"
-    private static let madeAgain = "note: the scratch image's eject was refused as busy; made the image again"
-
-    /// The image made once more where making it failed with that and
-    /// nothing else. Any other failure is the test's to report, and so is
-    /// that one a second time.
-    private static func madeAgainIfBusy(_ first: (status: Int32, output: String),
-                                        again: () throws -> (status: Int32, output: String)) rethrows -> (status: Int32, output: String) {
-        guard first.status != 0, first.output.contains(busyEject + "\n") else { return first }
-        let second = try again()
-        return (second.status, first.output + madeAgain + "\n" + second.output)
-    }
+    /// What make_dmg.sh says when it makes the image again.
+    private static let madeAgain = "note: macOS wouldn't eject the scratch disk image; making the image again"
 
     /// Checks the disk image is one a person can install from (the app
     /// beside a link to Applications) and one the updater in an installed
@@ -867,57 +852,93 @@ final class ReleaseScriptsTests: XCTestCase {
     }
 
     /// make_dmg.sh with a diskutil that fails as `failing` says, as many
-    /// times as `times`, and then makes the image.
-    private func makingAnImage(failing: String, times: Int) throws -> (status: Int32, output: String, runs: Int) {
-        let runs = work.appendingPathComponent("runs")
+    /// times as `times`, and then makes the image. Failing, it leaves what
+    /// it had made of the image behind; `sleep` only notes how long.
+    private func makingAnImage(failing: String, times: Int, exit: Int = 1)
+        throws -> (status: Int32, output: String, runs: Int, waits: [String], image: String?) {
+        let runs = work.appendingPathComponent("runs"), waits = work.appendingPathComponent("waits")
+        let image = work.appendingPathComponent("ThockBox.dmg")
+        for file in [runs, waits, image] { try? FileManager.default.removeItem(at: file) }
         try standIn("hdiutil", "exit 1")
+        try standIn("sleep", "echo \"$1\" >> '\(waits.path)'")
         try standIn("diskutil", """
             echo run >> '\(runs.path)'
-            if [ "$(wc -l < '\(runs.path)')" -le \(times) ]; then
-                echo "[100% completed] Error: Failed to create disk image: \(failing)" >&2
-                exit 1
-            fi
             for last; do :; done
+            if [ "$(wc -l < '\(runs.path)')" -le \(times) ]; then
+                echo part > "$last"
+                echo "[100% completed] Error: Failed to create disk image: \(failing)" >&2
+                exit \(exit)
+            fi
             echo image > "$last"
             """)
         let app = work.appendingPathComponent("built/ThockBox.app")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-        let making = "\"$SCRIPTS/make_dmg.sh\" '\(app.path)' '\(work.path)/ThockBox.dmg'"
-        let (status, output) = try Self.madeAgainIfBusy(try sh(making)) { try sh(making) }
-        return (status, output, try read(runs).split(separator: "\n").count)
+        let (status, output) = try sh("\"$SCRIPTS/make_dmg.sh\" '\(app.path)' '\(image.path)'")
+        return (status, output, try read(runs).split(separator: "\n").count,
+                ((try? read(waits)) ?? "").split(separator: "\n").map(String.init), try? read(image))
     }
 
     /// Under heavy load macOS once refused to eject the scratch image
-    /// diskutil had filled, and the image wasn't made. That says nothing
-    /// about the script, so the image is made once more; an eject that
-    /// stays refused, and any other failure, fail as before.
-    func testOnlyABusyEjectIsTriedAgainAndOnlyOnce() throws {
+    /// diskutil had filled ("Dissented with status 0xC010" in the system
+    /// log: busy), and diskutil gave up the image it had all but made.
+    /// That says nothing about the app or the script, so the script makes
+    /// the image again a little later, twice at most; an eject still
+    /// refused then, and any other failure, fail as before, with nothing
+    /// left where the image was to be.
+    func testABusyEjectIsTriedAgainTwiceAtMost() throws {
         let busy = "Disk image operation failed with error code 156"
 
         let once = try makingAnImage(failing: busy, times: 1)
         XCTAssertEqual(once.status, 0, once.output)
         XCTAssertEqual(once.runs, 2)
+        XCTAssertEqual(once.waits, ["5"])
         XCTAssertTrue(once.output.contains(busy), "what went wrong the first time is still told")
-        XCTAssertTrue(once.output.contains("made the image again"), once.output)
-        XCTAssertEqual(try read(work.appendingPathComponent("ThockBox.dmg")), "image\n")
+        XCTAssertTrue(once.output.contains(Self.madeAgain), once.output)
+        XCTAssertEqual(once.image, "image\n")
 
-        try FileManager.default.removeItem(at: work.appendingPathComponent("runs"))
+        let twice = try makingAnImage(failing: busy, times: 2)
+        XCTAssertEqual(twice.status, 0, twice.output)
+        XCTAssertEqual(twice.runs, 3)
+        XCTAssertEqual(twice.waits, ["5", "10"], "a longer wait the second time")
+        XCTAssertEqual(twice.image, "image\n")
+
         let always = try makingAnImage(failing: busy, times: 9)
-        XCTAssertNotEqual(always.status, 0, always.output)
-        XCTAssertEqual(always.runs, 2, "tried again more than once")
+        XCTAssertEqual(always.status, 1, always.output)
+        XCTAssertEqual(always.runs, 3, "tried again more than twice, or less")
+        XCTAssertEqual(always.waits, ["5", "10"], "and no wait after the last")
+        XCTAssertNil(always.image, "what diskutil left of the image is cleared away")
+        XCTAssertEqual(always.output.components(separatedBy: busy).count - 1, 3, "each failure is told: \(always.output)")
 
         // Said, but the image was made all the same: nothing to make again.
-        let made = Self.madeAgainIfBusy((0, busy + "\n")) { XCTFail("made again"); return (1, "") }
-        XCTAssertEqual(made.status, 0)
-        XCTAssertEqual(made.output, busy + "\n")
+        let made = try makingAnImage(failing: busy, times: 1, exit: 0)
+        XCTAssertEqual(made.status, 0, made.output)
+        XCTAssertEqual(made.runs, 1)
+        XCTAssertFalse(made.output.contains(Self.madeAgain), made.output)
+        XCTAssertTrue(made.output.contains(busy), "what diskutil said is still passed on")
 
         for other in ["Disk image operation failed with error code 155", "No space left on device",
-                      "Disk image operation failed with error code 1560"] {
-            try FileManager.default.removeItem(at: work.appendingPathComponent("runs"))
+                      "Disk image operation failed with error code 1560",
+                      "Disk image operation failed with error code 156 (again)"] {
             let failed = try makingAnImage(failing: other, times: 1)
-            XCTAssertNotEqual(failed.status, 0, failed.output)
+            XCTAssertEqual(failed.status, 1, failed.output)
             XCTAssertEqual(failed.runs, 1, "\(other) was tried again")
-            XCTAssertFalse(failed.output.contains("made the image again"), failed.output)
+            XCTAssertEqual(failed.waits, [])
+            XCTAssertFalse(failed.output.contains(Self.madeAgain), failed.output)
+            XCTAssertTrue(failed.output.contains(other), "what went wrong is told: \(failed.output)")
+            XCTAssertNil(failed.image, "what diskutil left of the image is cleared away")
         }
+    }
+
+    /// With hdiutil making the image, diskutil isn't asked at all.
+    func testDiskutilIsLeftAloneWhereHdiutilMakesTheImage() throws {
+        let runs = work.appendingPathComponent("runs")
+        try standIn("hdiutil", "for last; do :; done; echo image > \"$last\"")
+        try standIn("diskutil", "echo run >> '\(runs.path)'; exit 1")
+        let app = work.appendingPathComponent("built/ThockBox.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        let made = try sh("\"$SCRIPTS/make_dmg.sh\" '\(app.path)' '\(work.path)/ThockBox.dmg'")
+        XCTAssertEqual(made.status, 0, made.output)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: runs.path))
+        XCTAssertEqual(try read(work.appendingPathComponent("ThockBox.dmg")), "image\n")
     }
 }

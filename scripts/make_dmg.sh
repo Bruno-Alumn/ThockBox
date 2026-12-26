@@ -20,8 +20,28 @@ rm -f "$DMG"
 # volume is always APFS, which every macOS that runs ThockBox opens.
 if ! hdiutil create -volname ThockBox -srcfolder "$stage" -fs HFS+ -format UDZO -ov -quiet "$DMG"; then
     echo "note: hdiutil didn't make the disk image; making it with diskutil" >&2
-    rm -f "$DMG"
-    diskutil image create from --format UDZO --volumeName ThockBox "$stage" "$DMG" >/dev/null
+    # diskutil copies the folder into a scratch image and ejects that. On a
+    # busy Mac macOS can refuse the eject ("error code 156": busy), and
+    # diskutil then gives up an image it had all but made. Nothing is wrong
+    # with the app or with this script, so the image is made again a little
+    # later, twice at most. An eject still refused then, and anything else
+    # that goes wrong, fails as it did, with nothing left where the image
+    # was to be.
+    tries=0
+    while :; do
+        rm -f "$DMG"
+        tries=$((tries + 1))
+        if said=$(diskutil image create from --format UDZO --volumeName ThockBox "$stage" "$DMG" 2>&1 >/dev/null); then
+            [ -z "$said" ] || printf '%s\n' "$said" >&2
+            break
+        fi
+        printf '%s\n' "$said" >&2
+        rm -f "$DMG"
+        printf '%s\n' "$said" | grep -q 'Disk image operation failed with error code 156$' || exit 1
+        [ "$tries" -lt 3 ] || exit 1
+        echo "note: macOS wouldn't eject the scratch disk image; making the image again" >&2
+        sleep $((tries * 5))
+    done
 fi
 # Only a Developer ID signs the disk image (with the secure timestamp that
 # notarization needs). Gatekeeper doesn't trust the self-signed "ThockBox
