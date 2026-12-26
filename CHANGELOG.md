@@ -35,6 +35,11 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   reason given was the disk's. The name is cut to fit, and the
   recording still plays for the key its whole name says.
 
+- A set is added when a link among your sets has the name its folder
+  would get and leads to a folder that's gone (a set kept on a drive
+  that's unplugged). It was refused, in the disk's words; the set gets
+  the next name that's free.
+
 - An update that starts installing while ThockBox is checking for one
   is left to finish. The check, when it came back, put "Version … is
   available" and its Install button over the download under way, and a

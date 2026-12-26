@@ -101,7 +101,10 @@ enum UserPacks {
     /// view it"), and left as it is. Put in other words are the ones about
     /// ThockBox's own folders, which name places nobody chose ("The file
     /// “Sounds” couldn’t be saved in the folder “ThockBox”…"), and the
-    /// ones that are a number in brackets.
+    /// ones that are a number in brackets. Not what's wrong with a name
+    /// among the sets (one too long for the disk, one that's there
+    /// already): the folder can be written to, and the system says which
+    /// name and why.
     static func explained(_ error: Error, saving directory: URL) -> Error {
         var chain = [error as NSError]
         while chain.count < 8, let under = chain[chain.count - 1].userInfo[NSUnderlyingErrorKey] as? NSError { chain.append(under) }
@@ -115,7 +118,13 @@ enum UserPacks {
         if let about = (top.userInfo[NSFilePathErrorKey] as? String) ?? (top.userInfo[NSURLErrorKey] as? URL)?.path {
             let place = URL(fileURLWithPath: about).standardizedFileURL.path
             let sets = directory.standardizedFileURL.path
-            if place == sets || place.hasPrefix(sets + "/") || sets.hasPrefix(place + "/") { return ImportError.notSaved(in: directory) }
+            let isAboutAName = top.domain == NSCocoaErrorDomain
+                && [NSFileWriteInvalidFileNameError, NSFileWriteFileExistsError].contains(top.code)
+            if place.hasPrefix(sets + "/") {
+                if !isAboutAName { return ImportError.notSaved(in: directory) }
+            } else if place == sets || sets.hasPrefix(place + "/") {
+                return ImportError.notSaved(in: directory)
+            }
         }
         // "The operation couldn’t be completed. (… error -54.)"
         if top.localizedDescription.range(of: #"\(.+ error -?\d+\.\)$"#, options: .regularExpression) != nil {
@@ -218,10 +227,11 @@ enum UserPacks {
     }
 
     /// The most a file's name holds. A Mac's disk is given the name with
-    /// its accents written apart ("é" as "e" and the accent), and takes
-    /// 255 UTF-16 units of that (asked of an APFS disk: 125 of "é" before
-    /// ".mp3" are a name, 126 aren't). Counted here in bytes of the same,
-    /// which are never fewer: a name that fits this fits that.
+    /// its accents written apart ("é" as "e" and the accent, a Hangul
+    /// syllable as its letters), and takes 255 UTF-16 units of that (asked
+    /// of an APFS disk: 125 of "é" before ".mp3" are a name, 126 aren't;
+    /// 83 of "한" are, 84 aren't). Counted in bytes it cut names that fit:
+    /// a hundred 鍵 lost seventeen.
     private static let longestName = 255
 
     /// `name` with `prefix` before it, cut before its extension to the
@@ -233,7 +243,7 @@ enum UserPacks {
         let ending = (name as NSString).pathExtension.isEmpty ? "" : "." + (name as NSString).pathExtension
         var stem = (name as NSString).deletingPathExtension
         func isTooLong() -> Bool {
-            (prefix + stem + ending).decomposedStringWithCanonicalMapping.utf8.count > longestName
+            (prefix + stem + ending).decomposedStringWithCanonicalMapping.utf16.count > longestName
         }
         while isTooLong(), !stem.isEmpty { stem.removeLast() }
         return prefix + stem + ending
@@ -497,8 +507,11 @@ enum UserPacks {
         // the folder is called. A new set given the same id is skipped as a
         // duplicate from then on: added, and never listed.
         let taken = Set(SoundPack.discover(in: directory).map(\.id))
+        // Anything there takes it, and a link is asked about itself: one
+        // to a folder that's gone (a set kept on a drive that's unplugged)
+        // was taken for nothing, and the set's folder couldn't be made.
         func isTaken(_ id: String) -> Bool {
-            fm.fileExists(atPath: directory.appendingPathComponent(id).path) || taken.contains(id)
+            (try? fm.attributesOfItem(atPath: directory.appendingPathComponent(id).path)) != nil || taken.contains(id)
         }
         if let wanted, canBeGiven(wanted), !isTaken(wanted) {
             id = wanted

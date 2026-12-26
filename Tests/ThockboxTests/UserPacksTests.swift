@@ -837,7 +837,6 @@ final class UserPacksTests: XCTestCase {
         let files = try FileManager.default.contentsOfDirectory(atPath: set.url.path).filter { $0 != "pack.json" }
         XCTAssertEqual(files.count, 9)
         for file in files {
-            XCTAssertLessThanOrEqual(file.decomposedStringWithCanonicalMapping.utf16.count, 255)
             XCTAssertEqual((file as NSString).pathExtension, "mp3", file)
             XCTAssertNotNil(UserPacks.duration(of: set.url.appendingPathComponent(file)), "plays: \(file.prefix(20))…")
         }
@@ -846,10 +845,23 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(files.filter { $0.hasPrefix("3-") }.count, 3)
         // Cut between characters, not inside one, and no more than to fit.
         XCTAssertTrue(files.contains("2-" + String(repeating: "a", count: 243) + "-relea.mp3"))
-        XCTAssertTrue(files.contains("2-" + String(repeating: "é", count: 83) + ".mp3"), "an é and not an e")
-        XCTAssertEqual(UserPacks.fitting(String(repeating: "é", count: 126) + ".mp3", after: ""), String(repeating: "é", count: 83) + ".mp3")
+        XCTAssertTrue(files.contains("2-" + String(repeating: "é", count: 122) + " spac.mp3"), "an é and not an e")
+        XCTAssertEqual(UserPacks.fitting(String(repeating: "é", count: 126) + ".mp3", after: ""), String(repeating: "é", count: 125) + ".mp3")
         XCTAssertEqual(UserPacks.fitting(String(repeating: "e\u{301}", count: 126) + ".mp3", after: "12-"),
-                       "12-" + String(repeating: "é", count: 82) + ".mp3")
+                       "12-" + String(repeating: "é", count: 124) + ".mp3")
+        // By what the disk counts, in every script: a name of a hundred
+        // 鍵 fits with room to spare and lost seventeen of them, counted in
+        // bytes. A Hangul syllable is given to the disk as its two or
+        // three letters, and counts as that many.
+        let keys = String(repeating: "鍵", count: 100) + " release.mp3"
+        XCTAssertEqual(UserPacks.fitting(keys, after: "2-"), "2-" + keys)
+        XCTAssertEqual(UserPacks.fitting(String(repeating: "한", count: 100) + ".mp3", after: "2-"),
+                       "2-" + String(repeating: "한", count: 83) + ".mp3")
+        // As the disk has it: the longest that fits is a file, and one more isn't.
+        let fits = set.url.appendingPathComponent(UserPacks.fitting(String(repeating: "한", count: 100) + ".mp3", after: "2-"))
+        XCTAssertNoThrow(try Data().write(to: fits))
+        XCTAssertThrowsError(try Data().write(to: set.url.appendingPathComponent("2-" + String(repeating: "한", count: 84) + ".mp3")))
+        try FileManager.default.removeItem(at: fits)
         XCTAssertEqual(UserPacks.fitting("key.mp3", after: "2-"), "2-key.mp3")
         XCTAssertEqual(UserPacks.fitting(String(repeating: "a", count: 300), after: "2-"), "2-" + String(repeating: "a", count: 253),
                        "a name with no extension")
@@ -900,6 +912,18 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(said(CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: library.path])), notSaved)
         XCTAssertEqual(said(CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: library.deletingLastPathComponent().path])),
                        notSaved)
+        // What's wrong with a name there is the system's to say: the
+        // folder can be written to, and checking it helps nobody.
+        for code in [CocoaError.fileWriteInvalidFileName, .fileWriteFileExists] {
+            let name = CocoaError(code, userInfo: [NSFilePathErrorKey: inside.path])
+            XCTAssertEqual(said(name), name.localizedDescription)
+            XCTAssertEqual(said(CocoaError(code, userInfo: [NSFilePathErrorKey: inside.deletingLastPathComponent().path])),
+                           CocoaError(code, userInfo: [NSFilePathErrorKey: inside.deletingLastPathComponent().path]).localizedDescription)
+        }
+        XCTAssertEqual(said(CocoaError(.fileWriteInvalidFileName, userInfo: [NSFilePathErrorKey: library.path])), notSaved,
+                       "the folder itself is another matter")
+        XCTAssertEqual(said(NSError(domain: "another", code: NSFileWriteFileExistsError, userInfo: [NSFilePathErrorKey: inside.path])),
+                       notSaved, "and so is another's error with the same number")
         // No room is no room, wherever it ran out.
         let noRoom = try XCTUnwrap(UserPacks.ImportError.noRoom.errorDescription)
         XCTAssertEqual(said(CocoaError(.fileWriteOutOfSpace, userInfo: [NSFilePathErrorKey: inside.path])), noRoom)
@@ -1008,7 +1032,19 @@ final class UserPacksTests: XCTestCase {
         manifest?["id"] = "user-cellar"
         try JSONSerialization.data(withJSONObject: try XCTUnwrap(manifest)).write(to: byHand.appendingPathComponent("pack.json"))
         XCTAssertNotEqual(try add(id: "user-cellar"), "user-cellar")
-        XCTAssertEqual(Set(SoundPack.discover(in: library).map(\.id)).count, SoundPack.discover(in: library).count, "one set for each id")
+        // Nor a link to a folder that isn't there (a set kept on a drive
+        // that's unplugged). It was taken for free, and the set was
+        // refused: there was something where its folder had to go.
+        for held in ["user-loft", "user-other-\(hostile.count + 4)"] {
+            try FileManager.default.createSymbolicLink(atPath: library.appendingPathComponent(held).path,
+                                                       withDestinationPath: "/Volumes/No Such Drive/Loft")
+        }
+        XCTAssertEqual(try add(id: "user-loft"), "user-other-\(hostile.count + 5)", "not its id, and not the next name: both are links")
+        // One set for each folder that holds one: none shares an id with another.
+        let folders = try FileManager.default.contentsOfDirectory(atPath: library.path).filter {
+            FileManager.default.fileExists(atPath: library.appendingPathComponent($0).appendingPathComponent("pack.json").path)
+        }
+        XCTAssertEqual(SoundPack.discover(in: library).count, folders.count, "one set for each id")
     }
 
     /// A copy of a bundled set's folder put among your sets by hand isn't
