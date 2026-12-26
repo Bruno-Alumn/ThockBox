@@ -21,6 +21,11 @@ final class PlaybackStatusTests: XCTestCase {
         XCTAssertTrue(status(secure: "Terminal").needsAttention)
         XCTAssertFalse(status(enabled: false).needsAttention, "turning sounds off is a choice")
         XCTAssertFalse(status(mute: .call).needsAttention)
+        // What asks for attention has nothing in it that's said another
+        // way (a day, a time, a shortcut): its title is read as it is.
+        for problem in [status(trusted: false), status(secure: "Terminal")] {
+            XCTAssertEqual(problem.spokenTitle(), problem.title)
+        }
     }
 
     /// The menu bar icon only looks "on" when keys actually make a sound.

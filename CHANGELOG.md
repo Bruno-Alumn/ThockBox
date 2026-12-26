@@ -5,11 +5,6 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
-- VoiceOver says as much of the day's count as the menu bar shows in
-  any language. In Japanese, which counts in ten thousands, "12万" was
-  said as "about 123,000" and "123万" as "about 1,200,000"; in Hindi
-  "1.2 लाख" as "about 123,000". Each is now what the text stands for.
-
 - Two counts under Muting are written in your region's digits, like
   the numbers beside them: how many calendars count ("2 of 3") and how
   many apps are playing ("2 apps"). They were in Western digits
@@ -216,7 +211,9 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 - With the day's count or the typing speed beside the menu bar icon,
   VoiceOver still says whose icon it is and whether sounds are on:
   "ThockBox, sounds on, about 1,200 keystrokes today". It read the
-  text alone, "1.2K".
+  text alone, "1.2K". As much of the count is said as is shown, however
+  the region writes it: with India's, 123,456 is "1.2L" and "about
+  120,000".
 
 ## 2.3.2
 

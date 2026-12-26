@@ -71,7 +71,6 @@ private struct AttentionSection: View {
             Section {
                 Label {
                     Text(status.title)
-                        .accessibilityLabel(status.spokenTitle())
                     if let detail = status.detail { Text(detail) }
                 } icon: {
                     Image(systemName: status.symbol)

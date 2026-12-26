@@ -186,26 +186,32 @@ enum MenuBarText {
     /// Whether `text` is `count` written out, every digit of it and in
     /// whichever digits: "1234" or "١٢٣٤", not "1.2K".
     static func showsEveryDigit(of count: Int, in text: String) -> Bool {
-        let digits = text.unicodeScalars.compactMap { scalar -> Int? in
-            scalar.properties.numericType == .decimal ? scalar.properties.numericValue.map { Int($0) } : nil
-        }
-        return digits == String(count.magnitude).compactMap(\.wholeNumberValue)
+        text.unicodeScalars.compactMap(digit) == String(count.magnitude).compactMap(\.wholeNumberValue)
+    }
+
+    /// The digit a character is: 0 to 9 in any script's decimal digits,
+    /// and in the Han ones (〇 一 二), which a region can be set to write
+    /// and which aren't decimal digits to Unicode. Not what stands for
+    /// more (十, 万), or for a part (½).
+    private static func digit(_ scalar: Unicode.Scalar) -> Int? {
+        guard let value = scalar.properties.numericValue, (0...9).contains(value), value == value.rounded() else { return nil }
+        return Int(value)
     }
 
     /// The count that the text beside the icon stands for: 1,234 is shown
     /// as "1.2K", which is 1,200. Read from the text itself: its digits,
     /// at the power of ten that comes nearest the count. "1.2K" is 12 and
-    /// 1,234 is nearest 12 hundreds; "12万" is 12 and 123,456 is nearest
+    /// 1,234 is nearest 12 hundreds; "1.2L" is 12 and 123,456 is nearest
     /// 12 ten-thousands.
     ///
-    /// It was worked out as English writes it, in thousands, millions and
-    /// so on. Japanese counts in ten thousands and Hindi in hundred
-    /// thousands: "12万" was said as "about 123,000", a digit more than is
-    /// there to see, and "123万" as "about 1,200,000", a digit less.
+    /// It was worked out in thousands, millions and so on. ThockBox
+    /// speaks English, and writes a count as the region does: India's
+    /// counts in lakhs and crores, and "1.2L" was said as "about 123,000",
+    /// a digit more than is there to see. Going by the text holds for
+    /// whatever a language writes ("12万", "1,2 Mio.").
     static func shownCount(_ count: Int, in shown: String) -> Int {
         var digits = 0
-        for scalar in shown.unicodeScalars where scalar.properties.numericType == .decimal {
-            guard let digit = scalar.properties.numericValue.map({ Int($0) }) else { continue }
+        for digit in shown.unicodeScalars.compactMap(digit) {
             let (tens, tooMany) = digits.multipliedReportingOverflow(by: 10)
             let (sum, tooMuch) = tens.addingReportingOverflow(digit)
             guard !tooMany, !tooMuch else { return count }
@@ -217,8 +223,12 @@ enum MenuBarText {
         var next = digits
         while true {
             let (larger, over) = next.multipliedReportingOverflow(by: 10)
-            // Never past the most a count can be.
-            guard !over else { break }
+            // Ten times as much is more than a count can be. If that's
+            // nearer all the same, the text was rounded up past the most
+            // one can be, and that is what's said: not a tenth of it.
+            guard !over else {
+                return abs(Double(nearest) * 10 - Double(count)) < abs(Double(nearest) - Double(count)) ? .max : nearest
+            }
             next = larger
             guard next.distance(to: count).magnitude < nearest.distance(to: count).magnitude else { break }
             nearest = next

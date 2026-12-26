@@ -69,17 +69,21 @@ final class MenuBarTextTests: XCTestCase {
         XCTAssertEqual(apart, [], "counts where one changed and the other didn't")
     }
 
-    /// As much of the count as is shown, in whatever language it's shown.
-    /// Japanese counts in ten thousands and Hindi in hundred thousands,
-    /// where English counts in thousands: "12万" was said as "about
-    /// 123,000", a digit more than is there to see, and "123万" as "about
-    /// 1,200,000", a digit less.
+    /// As much of the count as is shown, however it's shown. ThockBox
+    /// speaks English, and writes a count the way the region does: with
+    /// India's, 123,456 is "1.2L" (lakhs) and was said as "about 123,000",
+    /// a digit more than is there to see. Read from the text, it holds
+    /// for what other languages write as well: Japanese counts in ten
+    /// thousands, where "12万" would have been said the same way.
     func testTheSpokenCountIsAsMuchAsIsShownInAnyLanguage() {
         func said(_ count: Int, _ shown: String) -> String {
             MenuBarText.spoken(name: "ThockBox", today: count, wordsPerMinute: nil, shown: shown)
         }
         func about(_ count: Int) -> String { "ThockBox, about \(count.formatted()) keystrokes today" }
-        // The texts are the ones these languages write, checked below.
+        XCTAssertEqual(said(123_456, "1.2L"), about(120_000))
+        XCTAssertEqual(said(123_456_789, "12Cr"), about(120_000_000))
+        // Texts of the kind other languages write; what each really
+        // writes on this Mac is gone through below.
         XCTAssertEqual(said(12_345, "1.2万"), about(12_000))
         XCTAssertEqual(said(123_456, "12万"), about(120_000))
         XCTAssertEqual(said(1_234_567, "123万"), about(1_230_000))
@@ -96,13 +100,23 @@ final class MenuBarTextTests: XCTestCase {
         XCTAssertEqual(said(1_234, "many"), about(1_234))
         XCTAssertEqual(said(1_234, "0K"), about(1_234))
         XCTAssertEqual(said(1_234, "99999999999999999999K"), about(1_234), "more digits than a count has")
+        // Digits that aren't decimal digits to Unicode: the Han ones a
+        // region can be set to write. The whole count was said, and said
+        // anew at every key, under a text that stayed as it was.
+        XCTAssertEqual(said(12_345, "一二K"), about(12_000))
+        XCTAssertEqual(said(12_346, "一二K"), about(12_000))
+        XCTAssertEqual(said(1_050_000, "一〇五万"), about(1_050_000))
+        XCTAssertTrue(MenuBarText.showsEveryDigit(of: 1_234, in: "一二三四"))
+        XCTAssertFalse(MenuBarText.showsEveryDigit(of: 1_234, in: "一二K"))
+        XCTAssertTrue(MenuBarText.showsEveryDigit(of: 1, in: "1½"), "a half is no digit")
 
-        for language in ["en_US", "ja_JP", "hi_IN", "de_DE", "ar_EG", "zh_CN", "ko_KR", "fr_FR", "en_IN"] {
+        for language in ["en_US", "ja_JP", "hi_IN", "de_DE", "ar_EG", "zh_CN", "ko_KR", "fr_FR", "en_IN", "en_US@numbers=hanidec",
+                         "gu_IN", "my_MM"] {
             let style = IntegerFormatStyle<Int>.number.notation(.compactName).locale(Locale(identifier: language))
             var apart: [Int] = [], far: [Int] = []
             var text = 0.formatted(style), count = 0
             let counts = Array(stride(from: 1, through: 130_000, by: 7)) + Array(stride(from: 990_000, through: 1_060_000, by: 13))
-                + [1_234_567, 12_345_678, 123_456_789, 1_234_567_890, 999_499_999_999_999, 1_234_500_000_000_001, .max]
+                + [1_234_567, 12_345_678, 123_456_789, 1_234_567_890, 999_499_999_999_999, 1_234_500_000_000_001, .max - 1, .max]
             for typed in counts {
                 let nextText = typed.formatted(style)
                 let nextCount = MenuBarText.showsEveryDigit(of: typed, in: nextText) ? typed : MenuBarText.shownCount(typed, in: nextText)
@@ -115,9 +129,12 @@ final class MenuBarTextTests: XCTestCase {
             XCTAssertEqual(apart.prefix(5), [], "\(language): the text stayed and the count said changed")
             XCTAssertEqual(far.prefix(5), [], "\(language): said further from the count than its text is")
         }
-        for (count, language, text) in [(123_456, "ja_JP", "12万"), (1_234_567, "ja_JP", "123万"), (123_456, "hi_IN", "1.2\u{A0}लाख")] {
-            XCTAssertEqual(count.formatted(.number.notation(.compactName).locale(Locale(identifier: language))), text)
-        }
+        // A text rounded up past the most a count can be stands for no
+        // count there is: the most one can be is said, not a tenth of it.
+        XCTAssertEqual(MenuBarText.shownCount(.max, in: "92,234 જલધિ"), .max)
+        XCTAssertEqual(MenuBarText.shownCount(.max - 1_000, in: "92,234 જલધિ"), .max)
+        XCTAssertEqual(MenuBarText.shownCount(.max, in: "9,223,372T"), 9_223_372_000_000_000_000)
+        XCTAssertEqual(MenuBarText.shownCount(.max, in: "9.2Qi"), 9_200_000_000_000_000_000)
     }
 
     /// "About" is for a count the text beside the icon cuts short. Where
