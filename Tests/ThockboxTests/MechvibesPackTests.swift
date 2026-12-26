@@ -261,6 +261,82 @@ final class MechvibesPackTests: XCTestCase {
         }
     }
 
+    /// A pack's recordings are read whole, and held until every key's
+    /// sound is cut from them. An hour of sound named as a pack's
+    /// recording was read like any other: 254 MB for ten minutes of it,
+    /// with the app stopped meanwhile. A recording that takes a pack past
+    /// what one can hold is passed over, as one that's missing is.
+    func testARecordingTooLongForAPackIsPassedOver() throws {
+        let folder = work.appendingPathComponent("Long")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let spans = try sprite(at: folder.appendingPathComponent("sound.wav"), ["press/GENERIC_R1.mp3", "press/SPACE.mp3"])
+        let samples = Int(try AVAudioFile(forReading: folder.appendingPathComponent("sound.wav")).length)
+        try FileManager.default.copyItem(at: Self.cream.appendingPathComponent("press/ENTER.mp3"),
+                                         to: folder.appendingPathComponent("enter.mp3"))
+        let short = try AVAudioFile(forReading: folder.appendingPathComponent("enter.mp3"))
+        let room = Int(short.length) * Int(short.processingFormat.channelCount)
+        XCTAssertGreaterThan(samples, room)
+        let config: [String: Any] = ["name": "Long", "definitions": [
+            "KeyA": ["audio_file": "sound.wav", "timing": [spans[0]]],
+            "Space": ["audio_file": "sound.wav", "timing": [spans[1]]],
+            "Enter": ["audio_file": "enter.mp3"],
+        ]]
+        try JSONSerialization.data(withJSONObject: config).write(to: folder.appendingPathComponent("config.json"))
+
+        // Room for the Return key's recording, not for the long one: the
+        // pack has nothing left for ordinary keys, and says why.
+        XCTAssertThrowsError(try MechvibesPack.importPack(from: folder, into: library, mostSamples: room)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("sound.wav is too long"), error.localizedDescription)
+        }
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: library.path)) ?? [], [], "nothing half-added")
+        // Room for neither.
+        XCTAssertThrowsError(try MechvibesPack.importPack(from: folder, into: library, mostSamples: room - 1))
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: library.path)) ?? [], [])
+        // Room for both, to the sample.
+        let id = try MechvibesPack.importPack(from: folder, into: library, mostSamples: samples + room)
+        let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        XCTAssertEqual(Set(added.manifest.keys.keys), ["default", "row2", "space", "enter"])
+        // And as it's added from the app, with room for any real pack.
+        XCTAssertNoThrow(try UserPacks.importPack(from: [folder], into: library))
+
+        // Each recording takes up room: two of a size, with room for both
+        // less a sample, and only one of them is read.
+        let two = work.appendingPathComponent("Two")
+        try FileManager.default.createDirectory(at: two, withIntermediateDirectories: true)
+        for name in ["a.mp3", "space.mp3"] {
+            try FileManager.default.copyItem(at: folder.appendingPathComponent("enter.mp3"), to: two.appendingPathComponent(name))
+        }
+        try JSONSerialization.data(withJSONObject: ["name": "Two", "definitions": [
+            "KeyA": ["audio_file": "a.mp3"], "Space": ["audio_file": "space.mp3"],
+        ]]).write(to: two.appendingPathComponent("config.json"))
+        let both = try MechvibesPack.importPack(from: two, into: library, mostSamples: 2 * room)
+        XCTAssertEqual(SoundPack.discover(in: library).first { $0.id == both }?.manifest.keys["space"]?.down.count, 1)
+        let one = try? MechvibesPack.importPack(from: two, into: library, mostSamples: 2 * room - 1)
+        XCTAssertNil(one.flatMap { id in SoundPack.discover(in: library).first { $0.id == id }?.manifest.keys["space"] },
+                     "the second recording was read though the first had left no room")
+    }
+
+    /// A recording is read once however the config.json spells its name.
+    /// "a.wav" and "./a.wav" were read once each, and held once each.
+    func testARecordingNamedSeveralWaysIsReadOnce() throws {
+        let folder = work.appendingPathComponent("Spelled")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let spans = try sprite(at: folder.appendingPathComponent("sound.wav"),
+                               ["press/GENERIC_R1.mp3", "press/SPACE.mp3", "press/ENTER.mp3"])
+        let samples = Int(try AVAudioFile(forReading: folder.appendingPathComponent("sound.wav")).length)
+        let config: [String: Any] = ["name": "Spelled", "definitions": [
+            "KeyA": ["audio_file": "sound.wav", "timing": [spans[0]]],
+            "Space": ["audio_file": "./sound.wav", "timing": [spans[1]]],
+            "Enter": ["audio_file": ".//sound.wav", "timing": [spans[2]]],
+        ]]
+        try JSONSerialization.data(withJSONObject: config).write(to: folder.appendingPathComponent("config.json"))
+        // Room for the recording once: read again under another name, it
+        // wouldn't fit, and that key would go without.
+        let id = try MechvibesPack.importPack(from: folder, into: library, mostSamples: samples)
+        let added = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id })
+        XCTAssertEqual(Set(added.manifest.keys.keys), ["default", "row2", "space", "enter"])
+    }
+
     func testKeyNamesMapToRows() {
         XCTAssertEqual(MechvibesPack.keyClass(forCode: "KeyQ"), .row1)
         XCTAssertEqual(MechvibesPack.keyClass(forCode: "KeyA"), .row2)

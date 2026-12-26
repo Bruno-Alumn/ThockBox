@@ -47,6 +47,13 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   it on: a disk image called LICENSE.dmg, say. One larger than 1 MB is
   now left where it is.
 
+- A Mechvibes pack's recordings are read once each, and up to about ten
+  minutes of them in all. Each was read whole whatever its length (ten
+  minutes took 254 MB, with ThockBox stopped while it was read), and
+  once more for every way the pack's config.json spelled its name. A
+  recording that takes a pack past ten minutes is passed over, like one
+  that's missing.
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS

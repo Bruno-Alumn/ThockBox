@@ -70,7 +70,15 @@ enum MechvibesPack {
         return (name?.isEmpty == false ? name : nil, clips)
     }
 
-    static func importPack(from folder: URL, into directory: URL) throws -> String {
+    /// The most sound a pack's recordings come to, in samples as they're
+    /// held once read (four bytes each): ten minutes of stereo at 48 kHz,
+    /// about 230 MB. One recording often holds every key a few tenths of
+    /// a second apart, so it can run a minute or two, and each was read
+    /// whole whatever its length: ten minutes took 254 MB and stopped the
+    /// app while it was read, and an hour would take six times that.
+    static let mostSamples = 10 * 60 * 48_000 * 2
+
+    static func importPack(from folder: URL, into directory: URL, mostSamples: Int = mostSamples) throws -> String {
         let plan = try plan(config: Data(contentsOf: folder.appendingPathComponent("config.json")))
         // Each sound is a slice written out as a file of its own. A pack
         // has a press and a release for each key at most; a config.json
@@ -81,7 +89,10 @@ enum MechvibesPack {
         }
         let (id, pack) = try UserPacks.makeFolder(named: plan.name ?? folder.lastPathComponent, in: directory)
         do {
+            // By the file, not by how the config.json spells it: "a.wav"
+            // and "./a.wav" are one recording, and were read once each.
             var audio: [String: AVAudioPCMBuffer] = [:]
+            var held = 0
             // Many keys share one recording, often across rows; write each
             // slice once and point every key that uses it at the same file.
             struct Slice: Hashable { let file: String; let span: ClosedRange<Double>?; let up: Bool }
@@ -95,14 +106,20 @@ enum MechvibesPack {
                 let key = Slice(file: clip.file, span: clip.span, up: clip.up)
                 if written[key] == nil {
                     let source: AVAudioPCMBuffer
-                    do {
-                        source = try audio[clip.file] ?? decode(clip.file, in: folder)
-                    } catch {
-                        klog.error("Mechvibes import: skipping \(clip.file, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                        unusable[clip.file] = error
-                        continue
+                    let path = folder.appendingPathComponent(clip.file).standardizedFileURL.path
+                    if let read = audio[path] {
+                        source = read
+                    } else {
+                        do {
+                            source = try decode(clip.file, in: folder, room: mostSamples - held)
+                        } catch {
+                            klog.error("Mechvibes import: skipping \(clip.file, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                            unusable[clip.file] = error
+                            continue
+                        }
+                        held += Int(source.frameLength) * Int(source.format.channelCount)
+                        audio[path] = source
                     }
-                    audio[clip.file] = source
                     var name: String?
                     if let slice = slice(source, clip.span) {
                         name = "\(clip.up ? "release" : "press")-\(written.count + 1).wav"
@@ -158,32 +175,34 @@ enum MechvibesPack {
 
     // MARK: - Audio
 
-    private static func decode(_ name: String, in folder: URL) throws -> AVAudioPCMBuffer {
+    /// Reads a recording whole, if it's no more than `room` samples: what
+    /// is left of `mostSamples` after the pack's other recordings.
+    private static func decode(_ name: String, in folder: URL, room: Int) throws -> AVAudioPCMBuffer {
         let url = folder.appendingPathComponent(name).standardizedFileURL
         guard url.path.hasPrefix(folder.standardizedFileURL.path + "/"),
               FileManager.default.fileExists(atPath: url.path) else {
             throw UserPacks.ImportError(errorDescription: "The pack's sound file \(name) is missing.")
         }
-        do {
-            // Not a pipe, which is never done being opened (UserPacks.isFile).
-            guard UserPacks.isFile(url) else { throw UserPacks.ImportError(errorDescription: nil) }
-            let file = try AVAudioFile(forReading: url)
-            // A damaged or made-up file can claim more audio than a buffer
-            // holds (a 4 KB file saying it runs for years): that length
-            // doesn't fit the buffer's count, and converting it crashed.
-            guard let capacity = AVAudioFrameCount(exactly: file.length),
-                  let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: capacity) else {
-                throw UserPacks.ImportError(errorDescription: nil)
-            }
-            try file.read(into: buffer)
-            // The slices are written as 16-bit files, where a sample that
-            // isn't a number comes out as anything: a bang at full scale.
-            SoundEngine.silenceBrokenSamples(in: buffer)
-            return buffer
-        } catch {
+        let unreadable = UserPacks.ImportError(errorDescription:
+            "Couldn't read \(url.lastPathComponent). This version of macOS may not support its audio format.")
+        // Not a pipe, which is never done being opened (UserPacks.isFile).
+        guard UserPacks.isFile(url), let file = try? AVAudioFile(forReading: url) else { throw unreadable }
+        // A damaged or made-up file can claim more audio than a buffer
+        // holds (a 4 KB file saying it runs for years): that length
+        // doesn't fit the buffer's count, and converting it crashed.
+        guard let capacity = AVAudioFrameCount(exactly: file.length) else { throw unreadable }
+        // Before any of it is read.
+        let samples = Int(capacity).multipliedReportingOverflow(by: Int(file.processingFormat.channelCount))
+        guard !samples.overflow, samples.partialValue <= room else {
             throw UserPacks.ImportError(errorDescription:
-                "Couldn't read \(url.lastPathComponent). This version of macOS may not support its audio format.")
+                "\(url.lastPathComponent) is too long to add. A pack's recordings can come to about ten minutes in all.")
         }
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: capacity),
+              (try? file.read(into: buffer)) != nil else { throw unreadable }
+        // The slices are written as 16-bit files, where a sample that
+        // isn't a number comes out as anything: a bang at full scale.
+        SoundEngine.silenceBrokenSamples(in: buffer)
+        return buffer
     }
 
     /// The span's frames with a short fade-out, or nil if it's silent, too
