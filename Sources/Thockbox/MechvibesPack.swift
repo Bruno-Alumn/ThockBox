@@ -45,7 +45,12 @@ enum MechvibesPack {
             for (code, value) in inOrder(definitions) {
                 guard let definition = value as? [String: Any],
                       let file = definition["audio_file"] as? String ?? shared else { continue }
-                keys.append((keyClass(forCode: code), file, (definition["timing"] as? [[Double]]) ?? []))
+                // Each part by itself: a release that isn't there (null)
+                // left the key without its press. Without a press that can
+                // be read there's no timing: a release alone is no key.
+                let pairs = (definition["timing"] as? [Any])?.map { $0 as? [Double] } ?? []
+                let timing = pairs.first.flatMap { $0 } == nil ? [] : pairs.map { $0 ?? [] }
+                keys.append((keyClass(forCode: code), file, timing))
             }
             func parts(_ timing: [[Double]]) -> [(up: Bool, span: ClosedRange<Double>)] {
                 timing.prefix(2).enumerated().compactMap { index, pair in
@@ -56,14 +61,22 @@ enum MechvibesPack {
             func path(_ file: String) -> String {
                 URL(fileURLWithPath: "/").appendingPathComponent(file).standardizedFileURL.path
             }
-            // A recording that keys are cut from holds more than one key.
-            let cutFrom = Set(keys.filter { !parts($0.timing).isEmpty }.map { path($0.file) })
+            // A recording that keys' presses are cut from in different
+            // places holds several keys. Presses that overlap are of one
+            // click, cut shorter for some.
+            var presses: [String: (firstEnd: Double, lastStart: Double)] = [:]
+            for key in keys {
+                guard let press = parts(key.timing).first(where: { !$0.up })?.span else { continue }
+                let so = presses[path(key.file)] ?? (press.upperBound, press.lowerBound)
+                presses[path(key.file)] = (min(so.firstEnd, press.upperBound), max(so.lastStart, press.lowerBound))
+            }
+            let severalKeys = Set(presses.filter { $0.value.firstEnd <= $0.value.lastStart }.keys)
             for key in keys {
                 // No timing, or none that can be read, is the whole file:
                 // one click for every key, or a file of the key's own. Not
-                // the whole of a recording other keys are cut from, which
+                // the whole of a recording several keys are cut from, which
                 // is every key in it, played for this one.
-                if key.timing.isEmpty, !cutFrom.contains(path(key.file)) {
+                if key.timing.isEmpty, !severalKeys.contains(path(key.file)) {
                     clips.append(Clip(keyClass: key.keyClass, up: false, file: key.file, span: nil))
                 }
                 for (up, span) in parts(key.timing) {

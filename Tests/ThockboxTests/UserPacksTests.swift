@@ -261,6 +261,17 @@ final class UserPacksTests: XCTestCase {
         XCTAssertThrowsError(try UserPacks.importPack(from: [desk.appendingPathComponent("x.mp3"), desk.appendingPathComponent("pack.json"),
                                                              stray.appendingPathComponent("z.mp3")], into: library))
         XCTAssertEqual(SoundPack.discover(in: library).count, 0)
+        // Nor with a second set lying in the first one's folder, whichever
+        // comes first: the second was passed over without a word.
+        let inner = desk.appendingPathComponent("Inner")
+        for set in [loft, mechvibes] {
+            try FileManager.default.copyItem(at: set, to: inner)
+            for sources in [[desk.appendingPathComponent("pack.json"), inner], [inner, desk.appendingPathComponent("pack.json")]] {
+                XCTAssertThrowsError(try UserPacks.importPack(from: sources, into: library), sources[0].lastPathComponent)
+            }
+            try FileManager.default.removeItem(at: inner)
+        }
+        XCTAssertEqual(SoundPack.discover(in: library).count, 0)
         // One at a time, each as its pack.json says.
         for set in [desk, loft] {
             let id = try UserPacks.importPack(from: [set], into: library)
@@ -348,7 +359,8 @@ final class UserPacksTests: XCTestCase {
         // Not into the set's own folder, where the copy went on into its
         // own copy until the path was too long: through the link, that
         // is the folder it leads to.
-        for inside in [again.url.appendingPathComponent("Shared"), elsewhere.appendingPathComponent(other).appendingPathComponent("Shared"),
+        // Nor over that folder, which would go to the Trash.
+        for inside in [elsewhere.appendingPathComponent(other), again.url.appendingPathComponent("Shared"), elsewhere.appendingPathComponent(other).appendingPathComponent("Shared"),
                        elsewhere.appendingPathComponent(other).appendingPathComponent("press/Shared")] {
             XCTAssertThrowsError(try UserPacks.export(again, as: inside), inside.path) { error in
                 XCTAssertEqual(error.localizedDescription, "A set can't be exported into its own folder. Choose another place for it.")

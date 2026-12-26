@@ -186,11 +186,13 @@ enum UserPacks {
         var oneSet = sets.count == 1 ? sets[0] : nil
         if sets.count > 1, let set = sets.first(where: { isThockBoxPack($0) || MechvibesPack.isPack($0) }) {
             // Several things that are one set: its folder, its pack.json,
-            // the recordings in it (everything in the folder, selected).
+            // the recordings in it (everything in the folder, selected),
+            // and no other set that lies there.
             let folder = set.standardizedFileURL.path
             let isOneSet = zip(sources, sets).allSatisfy { source, stoodFor in
                 stoodFor.standardizedFileURL.path == folder
                     || source.deletingLastPathComponent().standardizedFileURL.path == folder
+                    && !isThockBoxPack(stoodFor) && !MechvibesPack.isPack(stoodFor)
             }
             // Chosen or dropped with others, it was taken for a folder of
             // recordings: its pack.json passed over, and its sounds given

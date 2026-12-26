@@ -37,14 +37,15 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   with their sounds in folders weren't added at all, with "No audio
   files found". ThockBox now says which is a set of its own, and to
   add it by itself. Folders of plain recordings still go together
-  into one set, and everything in one set's folder, selected, is that
-  set.
+  into one set, and everything in one set's folder, dropped together,
+  is that set.
 
 - A Mechvibes pack that cuts its keys from one recording no longer
   gives a key the whole recording when the key's timing is missing or
   can't be read: that key played every key in it. It's left to the
-  pack's other sounds. A recording no key is cut from is a key's
-  sound whole, as before.
+  pack's other sounds. One click for every key, cut shorter for some
+  or not, is still a key's sound whole. And a key with a press and no
+  release (null) keeps its press.
 
 - A set kept somewhere else, with a link to it among your sets, is
   exported as the set. It was exported as the link, which leads

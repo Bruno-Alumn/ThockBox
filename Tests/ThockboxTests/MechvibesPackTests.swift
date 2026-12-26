@@ -224,7 +224,7 @@ final class MechvibesPackTests: XCTestCase {
           "KeyH":{"timing":[]},
           "KeyI":{"audio_file":"i.wav","timing":[["a","b"]]},
           "KeyJ":{"audio_file":"sound.wav"},
-          "KeyK":{"audio_file":"./g.wav"},
+          "KeyK":{"audio_file":"./sound.wav"},
           "KeyL":{"audio_file":"l.wav","timing":[[50,50]]},
           "Space":{"audio_file":"space.wav","timing":[null,[60,90]]}}}
         """#.utf8)
@@ -234,10 +234,11 @@ final class MechvibesPackTests: XCTestCase {
                 (clip.up ? "up " : "down ") + (clip.span.map { "\($0.lowerBound)-\($0.upperBound)" } ?? "whole")
             }.sorted()
         }
-        XCTAssertEqual(parts("sound.wav"), ["down 0.0-100.0"], "the one key whose timing can be read, and never the whole")
+        XCTAssertEqual(parts("sound.wav"), ["down 0.0-100.0", "down 100.0-200.0"],
+                       "the keys whose press can be read, and never the whole")
         XCTAssertEqual(parts("f.wav"), ["down whole"], "a file of its own")
         XCTAssertEqual(parts("g.wav"), ["down 5.0-60.0", "up 60.0-90.0"])
-        XCTAssertEqual(parts("./g.wav"), [], "the same recording under another spelling")
+        XCTAssertEqual(parts("./sound.wav"), [], "the same recording under another spelling")
         XCTAssertEqual(parts("i.wav"), ["down whole"], "its own file, with no timing that can be read")
         XCTAssertEqual(parts("l.wav"), [], "a timing that can be read and holds nothing: as before")
         XCTAssertEqual(parts("space.wav"), ["down whole"], "as before: not a release alone, which left the key its press")
@@ -249,6 +250,30 @@ final class MechvibesPackTests: XCTestCase {
         XCTAssertEqual(all.map(\.file), ["click.wav", "click.wav", "click.wav"])
         XCTAssertEqual(all.map(\.span), [nil, nil, nil])
         XCTAssertTrue(all.contains { $0.keyClass == .space }, "Space among them")
+    }
+
+    /// One click for every key, cut shorter for some, is still one click:
+    /// the keys without a timing play it whole. Only a recording that keys
+    /// are cut from in different places holds several.
+    func testAClickCutShorterForSomeKeysIsStillTheOthersWhole() throws {
+        for (space, enter) in [("[[0,120]]", "[[0,120]]"), ("[[0,120],[120,200]]", "[[10,90]]")] {
+            let config = Data(#"{"audio_file":"click.wav","definitions":{"KeyA":{},"KeyB":{"audio_file":"click.wav"},"Space":{"timing":\#(space)},"Enter":{"timing":\#(enter)}}}"#.utf8)
+            let clips = try MechvibesPack.plan(config: config).clips
+            XCTAssertEqual(clips.filter { $0.span == nil }.count, 2, "\(space) \(enter)")
+            XCTAssertTrue(clips.contains { $0.keyClass == .row2 && $0.span == nil }, "\(space) \(enter)")
+        }
+        // Side by side in one recording, they are two keys.
+        let two = Data(#"{"audio_file":"s.wav","definitions":{"KeyA":{},"KeyS":{"timing":[[0,100]]},"KeyD":{"timing":[[100,200]]}}}"#.utf8)
+        XCTAssertEqual(try MechvibesPack.plan(config: two).clips.map(\.span), [100...200, 0...100])
+    }
+
+    /// Every key with a press and no release (null): each was given the
+    /// whole of the recording they are all cut from.
+    func testAReleaseThatIsntThereLeavesThePress() throws {
+        let config = Data(#"{"audio_file":"s.wav","definitions":{"KeyA":{"timing":[[0,100],null]},"KeyB":{"timing":[[100,200],null]}}}"#.utf8)
+        let clips = try MechvibesPack.plan(config: config).clips
+        XCTAssertEqual(clips.map(\.span), [0...100, 100...200])
+        XCTAssertEqual(clips.map(\.up), [false, false])
     }
 
     /// A pack's sounds come to ten minutes in all at most, in seconds as
