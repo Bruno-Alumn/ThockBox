@@ -229,27 +229,37 @@ final class ClosedByEscape: NSWindow {
     ///
     /// `typed` is what the key types with Command held, which is what
     /// menus go by for their own shortcuts: a Russian or Hebrew layout
-    /// types Latin then, and "Dvorak – QWERTY ⌘" types QWERTY. `plain` is
-    /// what it types without Command, Shift still counting. With Shift
-    /// held that has to be the period too, as it is on a French layout,
-    /// where the period takes Shift: on a U.S. one Command drops Shift,
-    /// so the key for ">" types "." with both held, and isn't it.
-    static func closes(keyCode: UInt16, typed: String? = nil, plain: String? = nil, flags: NSEvent.ModifierFlags) -> Bool {
+    /// types Latin then, and "Dvorak – QWERTY ⌘" types QWERTY.
+    ///
+    /// With Shift held too it's the period only where the period takes
+    /// Shift, as on a French layout. Command drops Shift on a U.S. one,
+    /// so the key for ">" types "." with both held, and isn't it. `alone`
+    /// is what the key types with Command and no Shift, where the layout
+    /// can say: Shift is the period's if that's something else. (Not by
+    /// what Shift types without Command: on a Tifinagh layout that's ">",
+    /// and the period takes Shift only with Command held.) Where it can't
+    /// say, `plain` stands in: what the key types with Shift and no
+    /// Command, a period on the French layout and its like.
+    static func closes(keyCode: UInt16, typed: String? = nil, plain: String? = nil, alone: String? = nil,
+                       flags: NSEvent.ModifierFlags) -> Bool {
         let held = flags.intersection([.command, .control, .option, .shift])
         if keyCode == escape { return held.isEmpty }
         guard typed == ".", held.subtracting(.shift) == [.command] else { return false }
-        return !held.contains(.shift) || plain == "."
+        guard held.contains(.shift) else { return true }
+        if let alone { return alone != "." }
+        return plain == "."
     }
 
-    private static func closes(_ event: NSEvent) -> Bool {
+    private static func closes(_ event: NSEvent, keyName: Shortcut.KeyName = Shortcut.layoutKeyName) -> Bool {
         closes(keyCode: event.keyCode, typed: event.characters, plain: event.charactersIgnoringModifiers,
+               alone: event.modifierFlags.contains(.shift) ? keyName(event.keyCode, .command) : nil,
                flags: event.modifierFlags)
     }
 
     /// Whether a key offered as a command is one the window takes: the
     /// press of Command-period.
-    static func takesAsCommand(_ event: NSEvent) -> Bool {
-        event.type == .keyDown && event.modifierFlags.contains(.command) && closes(event)
+    static func takesAsCommand(_ event: NSEvent, keyName: Shortcut.KeyName = Shortcut.layoutKeyName) -> Bool {
+        event.type == .keyDown && event.modifierFlags.contains(.command) && closes(event, keyName: keyName)
     }
 
     override func keyDown(with event: NSEvent) {

@@ -74,6 +74,15 @@ final class EscapeTests: XCTestCase {
         XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: ".", flags: [.command, .control]))
         XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: ">", flags: [.command, .shift]), "U.S.")
         XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: nil, flags: [.command, .shift]))
+        // Where the layout says what Command alone types with the key,
+        // that settles it: Shift is the period's if that's something else.
+        let both: NSEvent.ModifierFlags = [.command, .shift]
+        XCTAssertTrue(ClosedByEscape.closes(keyCode: 43, typed: ".", plain: ">", alone: ";", flags: both), "Tifinagh – AZERTY")
+        XCTAssertTrue(ClosedByEscape.closes(keyCode: 43, typed: ".", plain: ".", alone: ";", flags: both), "French")
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: ">", alone: ".", flags: both), "U.S.")
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: ".", alone: ".", flags: both), "Shift adds nothing")
+        XCTAssertFalse(ClosedByEscape.closes(keyCode: 43, typed: ";", plain: ".", alone: ";", flags: .command), "Tifinagh – AZERTY")
+        XCTAssertTrue(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: ".", alone: ",", flags: .command), "not asked without Shift")
         XCTAssertTrue(ClosedByEscape.closes(keyCode: 47, typed: ".", plain: nil, flags: .command))
         XCTAssertFalse(ClosedByEscape.closes(keyCode: 43, typed: ",", plain: ",", flags: .command), "Settings")
         XCTAssertFalse(ClosedByEscape.closes(keyCode: 13, typed: "w", plain: "w", flags: .command))
@@ -128,12 +137,32 @@ final class EscapeTests: XCTestCase {
         // With Shift it's the period where the period takes Shift, as on a
         // French layout. Command drops Shift on a U.S., British or Spanish
         // one, so the key for ">" or ":" types "." with both held.
-        XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(43, typed: ".", plain: ".", shift: true)), "French")
-        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(43, typed: ";", plain: ";")), "French, without Shift")
-        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: ">", shift: true)), "U.S.: Command->")
-        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: ":", shift: true)), "Spanish")
-        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(47, typed: ">", plain: "Ю", shift: true)), "Russian")
-        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(47, typed: ":", plain: ":", shift: true)), "German")
+        // The layout is asked what Command alone types with the key: on
+        // a Tifinagh layout the period needs no Shift without Command and
+        // needs it with, so what the key types with Shift alone is ">".
+        func alone(_ typed: String?) -> Shortcut.KeyName { { _, _ in typed } }
+        XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(43, typed: ".", plain: ".", shift: true), keyName: alone(";")), "French")
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(43, typed: ";", plain: ";"), keyName: alone(";")), "French, without Shift")
+        XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(43, typed: ".", plain: ">", shift: true), keyName: alone(";")),
+                      "Tifinagh – AZERTY")
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(43, typed: ";", plain: "."), keyName: alone(";")),
+                       "Tifinagh – AZERTY: that's Command-;")
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: ">", shift: true), keyName: alone(".")),
+                       "U.S.: Command->")
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: ":", shift: true), keyName: alone(".")), "Spanish")
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(47, typed: ">", plain: "Ю", shift: true), keyName: alone(".")), "Russian")
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(47, typed: ":", plain: ":", shift: true), keyName: alone(".")), "German")
+        // Where the layout can't say, it goes by what Shift alone types.
+        XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(43, typed: ".", plain: ".", shift: true), keyName: alone(nil)))
+        XCTAssertFalse(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: ">", shift: true), keyName: alone(nil)))
+        // It's asked about the key pressed, with Command and nothing else,
+        // and only when Shift is held.
+        var asked: [UInt16: NSEvent.ModifierFlags] = [:]
+        let noting: Shortcut.KeyName = { asked[$0] = $1; return ";" }
+        XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(47, typed: ".", plain: "."), keyName: noting))
+        XCTAssertEqual(asked, [:])
+        XCTAssertTrue(ClosedByEscape.takesAsCommand(try key(43, typed: ".", plain: ">", shift: true), keyName: noting))
+        XCTAssertEqual(asked, [43: .command])
     }
 
     /// A plain window does nothing with it: that's what had to change.
