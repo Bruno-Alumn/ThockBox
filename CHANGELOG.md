@@ -51,6 +51,10 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   the part that had been copied: it looked like the set and, added on
   another Mac, was taken for a folder of loose recordings.
 
+- Settings exported over an earlier export replace it once they're
+  whole. The earlier file was emptied first, so a disk that filled up
+  part-way left neither the old settings nor the new.
+
 - A named pipe with a recording's name no longer leaves ThockBox waiting
   for good. Opening one waits for something to write to it, so **Add Your
   Own** on a folder that held one never finished, and a set among yours

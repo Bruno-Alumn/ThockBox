@@ -734,7 +734,7 @@ private struct GeneralPage: View {
         do {
             // With what the sets in use are called, for a Mac that lacks one.
             let names = Dictionary(state.packs.map { ($0.id, $0.name) }) { first, _ in first }
-            try SettingsTransfer.export(from: .standard, setNames: names).write(to: url)
+            try SettingsTransfer.export(from: .standard, setNames: names, to: url)
         } catch {
             showError("Couldn't Export Settings", error)
         }

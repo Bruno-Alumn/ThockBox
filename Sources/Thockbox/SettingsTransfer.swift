@@ -36,6 +36,14 @@ enum SettingsTransfer {
         return try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
     }
 
+    /// Saves the settings as `file`. Written beside it and then put in
+    /// its place: an earlier export under that name was written over
+    /// where it lay, emptied first, and a disk that filled up part-way
+    /// left neither the old settings nor the new.
+    static func export(from defaults: UserDefaults, setNames: [String: String] = [:], to file: URL) throws {
+        try export(from: defaults, setNames: setNames).write(to: file, options: .atomic)
+    }
+
     /// The ids of the sets some settings use: the selected one, and the
     /// ones chosen for apps.
     private static func setsUsed(by values: [String: Any]) -> Set<String> {

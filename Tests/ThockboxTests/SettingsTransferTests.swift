@@ -16,6 +16,33 @@ final class SettingsTransferTests: XCTestCase {
         defaults.persistentDomain(forName: names[ObjectIdentifier(defaults)]!)?[key]
     }
 
+    /// Settings saved over an earlier export take its place once they're
+    /// whole. The earlier file was written over where it lay: emptied
+    /// first, so a disk that filled up part-way left neither the old
+    /// settings nor the new.
+    func testSettingsSavedOverAnEarlierFileReplaceItWhole() throws {
+        let (mac, cleanMac) = suite()
+        defer { cleanMac() }
+        mac.set("holy-panda", forKey: "pack")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SettingsTransferTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("ThockBox Settings.plist")
+        try Data("earlier".utf8).write(to: file)
+        // A second name for the earlier file shows what becomes of it.
+        let earlier = folder.appendingPathComponent("earlier")
+        try FileManager.default.linkItem(at: file, to: earlier)
+
+        try SettingsTransfer.export(from: mac, to: file)
+        XCTAssertEqual(try String(contentsOf: earlier, encoding: .utf8), "earlier", "not written over where it lay")
+        let (other, cleanOther) = suite()
+        defer { cleanOther() }
+        try SettingsTransfer.importSettings(Data(contentsOf: file), into: other)
+        XCTAssertEqual(other.string(forKey: "pack"), "holy-panda")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(),
+                       ["ThockBox Settings.plist", "earlier"], "and nothing else left beside it")
+    }
+
     func testSettingsTravelButMacSpecificThingsDont() throws {
         let (mac, cleanMac) = suite()
         defer { cleanMac() }
