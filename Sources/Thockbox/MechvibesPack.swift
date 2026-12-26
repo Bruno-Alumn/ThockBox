@@ -132,7 +132,9 @@ enum MechvibesPack {
                             unusable[clip.file] = error
                             continue
                         }
-                        held += Int(source.frameLength) * Int(source.format.channelCount)
+                        // What was set aside for it, which is what it said
+                        // it holds: a file can hold far less than that.
+                        held += Int(source.frameCapacity) * Int(source.format.channelCount)
                         audio[path] = source
                     }
                     var name: String?

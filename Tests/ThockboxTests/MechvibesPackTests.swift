@@ -347,6 +347,29 @@ final class MechvibesPackTests: XCTestCase {
                        ["", "1", "99999999999999999999998", "99999999999999999999999", "x"])
     }
 
+    /// A recording takes up the room it says it needs, which is what's set
+    /// aside for it. One that says it's longer than it is took up only
+    /// what it held: any number of them were let in, each given the room
+    /// it claimed.
+    func testARecordingTakesUpTheRoomItClaims() throws {
+        let folder = work.appendingPathComponent("Claims")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let claimed = 1_000_000
+        for name in ["a.caf", "space.caf"] {
+            try TestAudio.file(at: folder.appendingPathComponent(name), claiming: Int64(claimed))
+        }
+        try JSONSerialization.data(withJSONObject: ["name": "Claims", "definitions": [
+            "KeyA": ["audio_file": "a.caf"], "Space": ["audio_file": "space.caf"],
+        ]]).write(to: folder.appendingPathComponent("config.json"))
+        // Room for one and a half of what each says it holds.
+        let id = try MechvibesPack.importPack(from: folder, into: library, mostSamples: claimed * 3 / 2)
+        let keys = try XCTUnwrap(SoundPack.discover(in: library).first { $0.id == id }?.manifest.keys)
+        XCTAssertEqual(Set(keys.keys), ["default", "row2"], "the second had no room left")
+        // And for both.
+        let both = try MechvibesPack.importPack(from: folder, into: library, mostSamples: claimed * 2)
+        XCTAssertNotNil(SoundPack.discover(in: library).first { $0.id == both }?.manifest.keys["space"])
+    }
+
     /// A recording is read once however the config.json spells its name.
     /// "a.wav" and "./a.wav" were read once each, and held once each.
     func testARecordingNamedSeveralWaysIsReadOnce() throws {
