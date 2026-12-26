@@ -162,15 +162,51 @@ enum MenuBarText {
     }
 
     /// The same for VoiceOver, after the icon's own name: "ThockBox, sounds
-    /// on, 1,234 keystrokes today, 62 words per minute". The count in
-    /// full: "1.2K" is spoken as it's spelled.
-    static func spoken(name: String, today: Int?, wordsPerMinute: Int?) -> String {
+    /// on, about 1,200 keystrokes today, 62 words per minute". The count
+    /// as a number, since "1.2K" is spoken as it's spelled, and as much of
+    /// it as is shown: the name then changes when the text beside the icon
+    /// does, and not twice a second while you type.
+    ///
+    /// `shown` is the count as it's written beside the icon, which tests
+    /// give: it's cut short at a thousand in English and not until a
+    /// million in German, and "about" is only for a count cut short.
+    static func spoken(name: String, today: Int?, wordsPerMinute: Int?, shown: String? = nil) -> String {
         var parts = [name]
-        if let today { parts.append("\(KeystrokeChart.spoken(today)) today") }
+        if let today {
+            let shown = shown ?? today.formatted(.number.notation(.compactName))
+            parts.append(showsEveryDigit(of: today, in: shown) ? "\(KeystrokeChart.spoken(today)) today"
+                         : "about \(KeystrokeChart.spoken(shownCount(today))) today")
+        }
         if let wordsPerMinute {
-            parts.append(wordsPerMinute == 1 ? "1 word per minute" : "\(wordsPerMinute.formatted()) words per minute")
+            parts.append("\(wordsPerMinute.formatted()) \(wordsPerMinute == 1 ? "word" : "words") per minute")
         }
         return parts.joined(separator: ", ")
+    }
+
+    /// Whether `text` is `count` written out, every digit of it and in
+    /// whichever digits: "1234" or "١٢٣٤", not "1.2K".
+    static func showsEveryDigit(of count: Int, in text: String) -> Bool {
+        let digits = text.unicodeScalars.compactMap { scalar -> Int? in
+            scalar.properties.numericType == .decimal ? scalar.properties.numericValue.map { Int($0) } : nil
+        }
+        return digits == String(count.magnitude).compactMap(\.wholeNumberValue)
+    }
+
+    /// The count that the text beside the icon stands for: 1,234 is shown
+    /// as "1.2K", which is 1,200. Two digits while there's one before the
+    /// K (or the M, and so on) and whole thousands after that, to the
+    /// nearest, and to the even one from halfway: 1,050 is "1K" and 1,150
+    /// "1.2K".
+    static func shownCount(_ count: Int) -> Int {
+        guard count >= 1_000 else { return count }
+        var unit = 1_000
+        // Up to the T: past that it's written in thousands of them.
+        while count / unit >= 1_000, unit < 1_000_000_000_000 { unit *= 1_000 }
+        let step = count / unit < 10 ? unit / 10 : unit
+        let (whole, rest) = count.quotientAndRemainder(dividingBy: step)
+        let up = rest > step / 2 || (rest == step / 2 && whole % 2 == 1)
+        // Never past the most a count can be: that one goes down.
+        return (whole + (up ? 1 : 0)) * step
     }
 }
 

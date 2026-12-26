@@ -100,8 +100,8 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 - With the day's count or the typing speed beside the menu bar icon,
   VoiceOver still says whose icon it is and whether sounds are on:
-  "ThockBox, sounds on, 1,234 keystrokes today". It read the text
-  alone, "1.2K".
+  "ThockBox, sounds on, about 1,200 keystrokes today". It read the
+  text alone, "1.2K".
 
 ## 2.3.2
 
