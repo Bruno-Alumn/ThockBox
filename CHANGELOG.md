@@ -59,7 +59,18 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   named a key that did nothing (⌃⌘Y from a Dvorak layout is ⌃⌘T on a
   U.S. one). The shortcut itself is the same keys as before. One on
   F13 to F20, Enter, Clear or Help that was set in 2.0.1 or earlier,
-  and showed as ⌃ and an empty box ever since, has its name too.
+  and showed as ⌃ and an empty box ever since, has its name too; so
+  has any other saved with nothing to see in its name, as "Key 110".
+  The tip on a shortcut's Reset button names the keys it goes back to
+  by the layout in use as well, where it could go on naming the ones
+  of the layout before.
+
+- VoiceOver says the key of a shortcut on an accent key: "Control
+  Command Caron" for ⌃⌘ˇ on a Czech layout, and likewise ˆ, ˉ, and the
+  apostrophe that is a letter on a Ukrainian one. It said the modifiers
+  and no key. And it's told what a shortcut's Reset or Clear button
+  did, with which other shortcut gave up those keys, if one had them:
+  the button is gone once it's pressed, and nothing was said.
 
 - A shortcut names its key so it can be told from the others. The
   number pad's keys are "Keypad 1" and so on, where ⌃ with the pad's 1
@@ -68,7 +79,8 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   with another key (Σ, I). A key that types a mark, like the vowel signs
   of a Thai or Devanagari layout, shows it on a dotted circle, where it
   sat on the ⌃ before it; so does one that types a letter that joins
-  the same way (Thai's and Lao's "am"). And VoiceOver names the
+  the same way (Thai's and Lao's "am"), and a mark that stands apart
+  (three of a Myanmar layout's vowel signs). And VoiceOver names the
   punctuation of other layouts (§ ´ ¨ ¡ ¥) as it does a comma.
 
 - With **Scrolling** sounds on, every tick is the same soft tick, and

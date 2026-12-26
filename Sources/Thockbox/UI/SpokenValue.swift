@@ -37,6 +37,13 @@ extension Shortcut {
         if scalars.count > 1, scalars[0] == "\u{25CC}" { scalars.removeFirst() }
         let said = String(String.UnicodeScalarView(scalars))
         guard scalars.count == 1, let name = scalars[0].properties.name else { return said }
+        // Accents with a width of their own, and the apostrophes and
+        // primes beside them, are letters to Unicode (ˇ ˆ ʼ) and nothing
+        // a voice says: by name, without "modifier letter" before it.
+        // Not the letters written small and high before them (ʷ).
+        if ("\u{02B9}"..."\u{02FF}").contains(scalars[0]) {
+            return name.replacingOccurrences(of: "MODIFIER LETTER ", with: "").replacingOccurrences(of: "-", with: " ").capitalized
+        }
         switch scalars[0].properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
              .decimalNumber, .letterNumber, .otherNumber:

@@ -56,4 +56,24 @@ final class SpokenValueTests: XCTestCase {
             XCTAssertEqual(Shortcut(keyCode: 0, flags: [.control], key: key).spoken, "Control \(key)")
         }
     }
+
+    /// An accent with a width of its own, which the dead keys of many
+    /// layouts type alone (ˇ on a Czech one, ˆ on a French one), and the
+    /// apostrophe that is a letter on a Ukrainian one. To Unicode they
+    /// are letters, so they went to the voice as they were, and it said
+    /// nothing for them: "Control Command" and no key. The letters
+    /// written small and high (ʷ), and the ones that lengthen a sound
+    /// (ー), are still for the voice to read.
+    func testAccentsWithAWidthOfTheirOwnAreSpokenByName() {
+        let names = ["ˇ": "Caron", "ˆ": "Circumflex Accent", "ˉ": "Macron", "ˊ": "Acute Accent", "ˋ": "Grave Accent",
+                     "ʼ": "Apostrophe", "ʻ": "Turned Comma", "ʹ": "Prime", "ˮ": "Double Apostrophe",
+                     "˘": "Breve", "˙": "Dot Above", "˚": "Ring Above", "˛": "Ogonek", "˜": "Small Tilde",
+                     "˝": "Double Acute Accent"]
+        for (key, name) in names {
+            XCTAssertEqual(Shortcut(keyCode: 0, flags: [.control, .command], key: key).spoken, "Control Command \(name)")
+        }
+        for key in ["ʷ", "ʰ", "ー", "ـ", "ๆ", "々"] {
+            XCTAssertEqual(Shortcut(keyCode: 0, flags: [.control], key: key).spoken, "Control \(key)")
+        }
+    }
 }

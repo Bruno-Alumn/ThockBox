@@ -65,11 +65,22 @@ struct Shortcut: Codable, Equatable {
     /// from a Dvorak layout is ⌃⌘T on a U.S. one). A key with one name
     /// everywhere has that one, whatever it was saved under: F13 saved
     /// before it had a name stayed ⌃ and an empty box. One the layout
-    /// can't name keeps the name it has.
+    /// can't name keeps the name it has, if there's anything of it to
+    /// see: one saved as a control code, or as nothing, stayed ⌃ and an
+    /// empty box, and is the key's number like one recorded now.
     func named(by keyName: KeyName = Shortcut.layoutKeyName) -> Shortcut {
-        guard let name = Self.specialKeys[keyCode] ?? Self.name(keyCode, typing: keyName(keyCode, flags)) else { return self }
+        guard let name = Self.specialKeys[keyCode] ?? Self.name(keyCode, typing: keyName(keyCode, flags)) else {
+            let blank = key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || key.unicodeScalars.contains(where: Self.unseen.contains)
+            return blank ? Shortcut(keyCode: keyCode, flags: flags, key: "Key \(keyCode)") : self
+        }
         return Shortcut(keyCode: keyCode, flags: flags, key: name)
     }
+
+    /// What has nothing to see in a key's name: control codes, and the
+    /// private codes of keys without a character.
+    private static let unseen = CharacterSet.controlCharacters.union(.illegalCharacters)
+        .union(CharacterSet(charactersIn: "\u{E000}"..."\u{F8FF}"))
 
     /// Exact match: ⌃⌘K doesn't fire for ⌃⇧⌘K.
     func matches(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
@@ -149,15 +160,19 @@ struct Shortcut: Codable, Equatable {
     /// as it is: the German ß became "SS".
     static func shown(_ characters: String?) -> String? {
         guard let characters, !characters.isEmpty else { return nil }
-        let invisible = CharacterSet.whitespacesAndNewlines.union(.controlCharacters).union(.illegalCharacters)
-            .union(CharacterSet(charactersIn: "\u{E000}"..."\u{F8FF}"))
+        let invisible = CharacterSet.whitespacesAndNewlines.union(unseen)
         guard !characters.unicodeScalars.contains(where: invisible.contains) else { return nil }
         // A mark that goes on the letter before it (the vowel signs of a
         // Thai or a Devanagari layout have keys of their own) went on the
         // last modifier's symbol: it's shown on the dotted circle that
         // stands for such a letter. By what it does there, not by its
         // class: Thai's and Lao's "am" join the same way, and are letters.
-        if ("⌘" + characters).count == characters.count { return "\u{25CC}" + characters }
+        // And by its class as well: a few marks stand apart from the
+        // letter before them (three of a Myanmar layout's vowel signs),
+        // and have nothing to stand on alone either.
+        let marks: [Unicode.GeneralCategory] = [.nonspacingMark, .spacingMark, .enclosingMark]
+        let isMark = characters.unicodeScalars.first.map { marks.contains($0.properties.generalCategory) } ?? false
+        if isMark || ("⌘" + characters).count == characters.count { return "\u{25CC}" + characters }
         // In capitals if the capital is this letter's alone. ς and σ share
         // Σ on a Greek layout, and ı and i share I on a Turkish one: two
         // keys were shown as one.

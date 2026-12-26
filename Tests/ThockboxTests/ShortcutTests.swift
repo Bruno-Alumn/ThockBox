@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import SwiftUI
 import XCTest
 @testable import Thockbox
 
@@ -89,6 +90,7 @@ final class ShortcutTests: XCTestCase {
         // once: held back until ThockBox is next the active app, as such
         // words are by default, it left the menu with the old names.
         state.keyName = qwerty
+        XCTAssertEqual(state.layoutObserver?.name, "com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged")
         try XCTUnwrap(state.layoutObserver).heard()
         XCTAssertEqual(state.allShortcuts.map(\.display), ["⌃⌘K", "⌃⌘T", "⌃⌘1", "⌃⌘/"])
         XCTAssertEqual(kept.keyCode, 17)
@@ -100,6 +102,89 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(AppState(defaults: none, keyName: dvorak).toggleShortcut.display, "⌃⌘T")
         // On no Mac's own layout is that key this one.
         XCTAssertEqual(AppState(defaults: none, keyName: { _, _ in "ж" }).toggleShortcut.display, "⌃⌘Ж")
+    }
+
+    /// A layout that renames the usual keys and none of the shortcuts in
+    /// use is news too: the Reset button says which keys it goes back to,
+    /// and went on naming the ones of the layout before.
+    func testALayoutThatRenamesOnlyTheUsualKeysIsNews() throws {
+        let suite = TestStore.name()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let one = try XCTUnwrap(Shortcut(event: event(18, "1", [.control, .command]), keyName: qwerty))
+        defaults.set(try JSONEncoder().encode(one), forKey: "toggleShortcut")
+        let state = AppState(defaults: defaults, keyName: qwerty)
+        XCTAssertEqual(ShortcutRecorder.resetHelp(Shortcut.standard.named(by: state.keyName)).shown, "Reset to ⌃⌘K")
+
+        var published = 0
+        let watching = state.objectWillChange.sink { published += 1 }
+        defer { watching.cancel() }
+        state.keyName = dvorak
+        state.keyboardLayoutChanged()
+        XCTAssertEqual(state.toggleShortcut.display, "⌃⌘1", "the same name on both")
+        XCTAssertEqual(published, 1, "what Reset goes back to has another")
+        XCTAssertEqual(ShortcutRecorder.resetHelp(Shortcut.standard.named(by: state.keyName)).shown, "Reset to ⌃⌘T")
+        XCTAssertEqual(ShortcutRecorder.resetHelp(Shortcut.standard.named(by: state.keyName)).spoken, "Reset to Control Command T")
+        state.keyboardLayoutChanged()
+        XCTAssertEqual(published, 1, "said once")
+        state.keyName = qwerty
+        state.keyboardLayoutChanged()
+        XCTAssertEqual(published, 2)
+    }
+
+    /// Reset after another layout was chosen: the usual keys, under the
+    /// name they have now, taken from whichever shortcut was recorded on
+    /// them since, and VoiceOver is told both. The button is gone once
+    /// it's pressed, and nothing was said.
+    func testResetUnderALayoutChosenSince() throws {
+        let suite = TestStore.name()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults, keyName: qwerty)
+        state.toggleShortcut = try XCTUnwrap(Shortcut(event: event(18, "1", [.control, .command]), keyName: qwerty))
+        state.nextSetShortcut = try XCTUnwrap(Shortcut(event: event(40, "k", [.control, .command]), keyName: qwerty))
+        state.volumeUpShortcut = try XCTUnwrap(Shortcut(event: event(17, "t", [.control, .command]), keyName: qwerty))
+        XCTAssertEqual(state.allShortcuts.map(\.display), ["⌃⌘1", "⌃⌘K", "⌃⌘T"])
+
+        state.keyName = dvorak
+        state.keyboardLayoutChanged()
+        XCTAssertEqual(state.allShortcuts.map(\.display), ["⌃⌘1", "⌃⌘T", "⌃⌘Y"])
+        let said = ShortcutRecorder.reset(nil, to: .standard, in: state)
+        XCTAssertEqual(state.toggleShortcut.keyCode, 40)
+        XCTAssertEqual(state.toggleShortcut.display, "⌃⌘T", "the key K is on a U.S. layout, by its name here")
+        XCTAssertNil(state.nextSetShortcut, "which had those keys")
+        XCTAssertEqual(state.volumeUpShortcut?.display, "⌃⌘Y", "and not the one that has the name they had: other keys")
+        XCTAssertEqual(said, "Reset to Control Command T. Next switch set has no shortcut now.")
+        let saved = try JSONDecoder().decode(Shortcut.self, from: try XCTUnwrap(defaults.data(forKey: "toggleShortcut")))
+        XCTAssertEqual(saved.key, "T")
+        XCTAssertEqual(saved.keyCode, 40)
+        XCTAssertNil(defaults.data(forKey: "nextSetShortcut"))
+        XCTAssertEqual(state.toggleShortcut, .standard, "the usual one, whatever it's called")
+
+        // And the layout before again.
+        state.keyName = qwerty
+        state.keyboardLayoutChanged()
+        XCTAssertEqual(state.allShortcuts.map(\.display), ["⌃⌘K", "⌃⌘T"])
+
+        // Two that had the usual keys can't be, but each is asked.
+        state.toggleShortcut = try XCTUnwrap(Shortcut(event: event(18, "1", [.control, .command]), keyName: qwerty))
+        state.volumeDownShortcut = .standard
+        XCTAssertEqual(ShortcutRecorder.reset(nil, to: .standard, in: state),
+                       "Reset to Control Command K. Volume down has no shortcut now.")
+        XCTAssertNil(state.volumeDownShortcut)
+        state.toggleShortcut = try XCTUnwrap(Shortcut(event: event(18, "1", [.control, .command]), keyName: qwerty))
+        state.volumeUpShortcut = .standard
+        XCTAssertEqual(ShortcutRecorder.reset(nil, to: .standard, in: state),
+                       "Reset to Control Command K. Volume up has no shortcut now.")
+        state.toggleShortcut = try XCTUnwrap(Shortcut(event: event(18, "1", [.control, .command]), keyName: qwerty))
+        XCTAssertEqual(ShortcutRecorder.reset(nil, to: .standard, in: state), "Reset to Control Command K.")
+
+        // A shortcut that has no usual keys is cleared.
+        state.volumeUpShortcut = try XCTUnwrap(Shortcut(event: event(17, "t", [.control, .command]), keyName: qwerty))
+        let up = Binding(get: { state.volumeUpShortcut }, set: { state.volumeUpShortcut = $0 })
+        XCTAssertEqual(ShortcutRecorder.reset(up, to: nil, in: state), "Shortcut cleared.")
+        XCTAssertNil(state.volumeUpShortcut)
+        XCTAssertEqual(state.toggleShortcut, .standard, "and no other with it")
     }
 
     func testRecordsCombinationsWithACommandKey() {
@@ -248,6 +333,13 @@ final class ShortcutTests: XCTestCase {
             XCTAssertEqual(joined.display.count, 1 + joined.key.count, "the key stands apart from the ⌃")
             XCTAssertEqual(joined.spoken, "Control " + am, "said without the circle it's shown on")
         }
+        // A mark by its class is one too, whether or not it joins: three
+        // of a Myanmar layout's vowel signs stand apart from what's before
+        // them, and were shown bare.
+        for mark in ["\u{102B}", "\u{102C}", "\u{1038}"] {
+            XCTAssertEqual(Shortcut.shown(mark), "\u{25CC}" + mark)
+        }
+        XCTAssertEqual(Shortcut(keyCode: 0, flags: [.control], key: "\u{25CC}\u{102C}").spoken, "Control Myanmar Vowel Sign Aa")
         // What only looks like one stays as it is: a letter, a symbol, an
         // accent with a width of its own.
         for alone in ["ก", "ˇ", "´", "🇩", "ᅡ"] { XCTAssertEqual(Shortcut.shown(alone), alone) }
@@ -264,6 +356,23 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(Shortcut.shown("1"), "1")
         for nothing in ["", " ", "\u{3}", "\u{F739}", "\t"] { XCTAssertNil(Shortcut.shown(nothing)) }
         XCTAssertNil(Shortcut.shown(nil))
+    }
+
+    /// A name with nothing to see in it, saved by a version that kept
+    /// whatever the key typed, stayed where the layout can't name the key
+    /// either: ⌃ and an empty box. It's the key's number then, as for a
+    /// key recorded now. A name there is to see is kept.
+    func testANameWithNothingToSeeIsntKept() {
+        let unnamed: Shortcut.KeyName = { _, _ in nil }
+        XCTAssertEqual(Shortcut(keyCode: 110, flags: [.control], key: "\u{10}").named(by: unnamed).display, "⌃Key 110")
+        XCTAssertEqual(Shortcut(keyCode: 10, flags: [.control], key: "\u{F8FF}").named(by: unnamed).display, "⌃Key 10")
+        XCTAssertEqual(Shortcut(keyCode: 10, flags: [.control], key: "").named(by: unnamed).display, "⌃Key 10")
+        XCTAssertEqual(Shortcut(keyCode: 10, flags: [.control], key: " ").named(by: unnamed).display, "⌃Key 10")
+        for kept in ["K", "Keypad 1", "Key 50", "§", "\u{25CC}\u{0E31}", "ß"] {
+            XCTAssertEqual(Shortcut(keyCode: 10, flags: [.control], key: kept).named(by: unnamed).key, kept)
+        }
+        XCTAssertEqual(Shortcut(keyCode: 110, flags: [.control], key: "\u{10}").named(by: { _, _ in "x" }).display, "⌃X",
+                       "and the layout's name comes first")
     }
 
     /// Keypad Enter, Clear and Help carry codes with no glyph, like F13:

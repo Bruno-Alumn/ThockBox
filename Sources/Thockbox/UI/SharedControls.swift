@@ -373,17 +373,7 @@ struct ShortcutRecorder: View {
             // column whether or not it has something to clear.
             if monitor == nil && value.wrappedValue != standard {
                 Button {
-                    // Going back to the standard keys takes them from any
-                    // other shortcut recorded on them since; two the same
-                    // would leave that one dead.
-                    if let standard {
-                        if state.nextSetShortcut == standard { state.nextSetShortcut = nil }
-                        if state.volumeUpShortcut == standard { state.volumeUpShortcut = nil }
-                        if state.volumeDownShortcut == standard { state.volumeDownShortcut = nil }
-                    }
-                    // Under the name the layout in use gives its key, which
-                    // can be another than when ThockBox started.
-                    value.wrappedValue = standard?.named(by: state.keyName)
+                    announce(Self.reset(shortcut, to: standard, in: state))
                 } label: {
                     Image(systemName: standard == nil ? "xmark.circle.fill" : "arrow.counterclockwise.circle.fill")
                         .foregroundStyle(.secondary)
@@ -421,6 +411,38 @@ struct ShortcutRecorder: View {
         .onReceive(state.$recordingShortcut) { owner in
             if owner != title { stop(releasing: false) }
         }
+    }
+
+    /// Puts a shortcut back to `standard`, or clears one that has none,
+    /// and returns what VoiceOver is told: the button is gone once it's
+    /// pressed, and nothing said what it had done. `shortcut` is the one
+    /// a recorder is for; nil is the one that turns sounds on or off.
+    static func reset(_ shortcut: Binding<Shortcut?>?, to standard: Shortcut?, in state: AppState) -> String {
+        guard let standard else {
+            shortcut?.wrappedValue = nil
+            return "Shortcut cleared."
+        }
+        // Going back to the standard keys takes them from any other
+        // shortcut recorded on them since; two the same would leave that
+        // one dead. Which one is said: it wasn't the one asked about.
+        var left: [String] = []
+        if state.nextSetShortcut == standard {
+            state.nextSetShortcut = nil
+            left.append("Next switch set")
+        }
+        if state.volumeUpShortcut == standard {
+            state.volumeUpShortcut = nil
+            left.append("Volume up")
+        }
+        if state.volumeDownShortcut == standard {
+            state.volumeDownShortcut = nil
+            left.append("Volume down")
+        }
+        // Under the name the layout in use gives its key, which can be
+        // another than when ThockBox started.
+        let named = standard.named(by: state.keyName)
+        if let shortcut { shortcut.wrappedValue = named } else { state.toggleShortcut = named }
+        return (["Reset to \(named.spoken)."] + left.map { "\($0) has no shortcut now." }).joined(separator: " ")
     }
 
     /// What the button that puts a shortcut back says it does, to someone

@@ -5,18 +5,23 @@ import Foundation
 /// them when it is active again. ThockBox seldom is: it has no Dock icon,
 /// and no window most of the time.
 final class ImmediateObserver: NSObject {
+    /// What it listens for.
+    let name: String
     private let handler: () -> Void
+    private let centre: DistributedCentre
 
-    init(of name: String, handler: @escaping () -> Void) {
+    init(of name: String, in centre: DistributedCentre = DistributedNotificationCenter.default(),
+         handler: @escaping () -> Void) {
+        self.name = name
         self.handler = handler
+        self.centre = centre
         super.init()
-        DistributedNotificationCenter.default().addObserver(
-            self, selector: #selector(heard), name: NSNotification.Name(name), object: nil,
-            suspensionBehavior: .deliverImmediately)
+        centre.addObserver(self, selector: #selector(heard), name: NSNotification.Name(name), object: nil,
+                           suspensionBehavior: .deliverImmediately)
     }
 
     deinit {
-        DistributedNotificationCenter.default().removeObserver(self)
+        centre.removeObserver(self)
     }
 
     /// What the notification calls. Tests call it too: they may not post
@@ -25,3 +30,13 @@ final class ImmediateObserver: NSObject {
         if Thread.isMainThread { handler() } else { DispatchQueue.main.async(execute: handler) }
     }
 }
+
+/// Where such notifications are asked for: the system's, or a test's
+/// own, which shows what was asked of it.
+protocol DistributedCentre: AnyObject {
+    func addObserver(_ observer: Any, selector: Selector, name: NSNotification.Name?, object: String?,
+                     suspensionBehavior: DistributedNotificationCenter.SuspensionBehavior)
+    func removeObserver(_ observer: Any)
+}
+
+extension DistributedNotificationCenter: DistributedCentre {}

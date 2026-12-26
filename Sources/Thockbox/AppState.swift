@@ -546,12 +546,24 @@ final class AppState: ObservableObject {
     /// shortcut: the same keys are the same shortcut whatever they're
     /// called, and nothing is published for a name that stays.
     func keyboardLayoutChanged() {
+        let names = allShortcuts.map(\.key)
         let toggle = toggleShortcut.named(by: keyName)
         if toggle.key != toggleShortcut.key { toggleShortcut = toggle }
         if let next = nextSetShortcut?.named(by: keyName), next.key != nextSetShortcut?.key { nextSetShortcut = next }
         if let up = volumeUpShortcut?.named(by: keyName), up.key != volumeUpShortcut?.key { volumeUpShortcut = up }
         if let down = volumeDownShortcut?.named(by: keyName), down.key != volumeDownShortcut?.key { volumeDownShortcut = down }
+        // The usual keys have a name too, which the Reset button gives
+        // for what it goes back to. With none of the shortcuts in use
+        // renamed, nothing was published, and it went on giving the name
+        // of the layout before.
+        let usual = Shortcut.standard.named(by: keyName).key
+        let renamed = usual != usualKey
+        usualKey = usual
+        if renamed, allShortcuts.map(\.key) == names { objectWillChange.send() }
     }
+
+    /// What the layout last called the usual shortcut's key.
+    private var usualKey = ""
 
     /// Every shortcut in use, so the recorder can refuse duplicates.
     var allShortcuts: [Shortcut] {
@@ -843,7 +855,7 @@ final class AppState: ObservableObject {
     private var idleMode = IdleMode()
     private var dynamics = TypingDynamics()
     private var scrollTicker = ScrollTicker()
-    private var screenLocked = false
+    private(set) var screenLocked = false
     private var screenShared = false
     private var screenShareTimer: Timer?
     /// Whether something captures the screen right now; tests replace it.
@@ -888,6 +900,7 @@ final class AppState: ObservableObject {
          keyName: @escaping Shortcut.KeyName = Shortcut.layoutKeyName) {
         self.defaults = defaults
         self.keyName = keyName
+        usualKey = Shortcut.standard.named(by: keyName).key
         if let outputResponds { self.outputResponds = outputResponds }
         defaults.register(defaults: [
             "enabled": true, "volume": 0.55, "pack": "cream",
@@ -1008,17 +1021,7 @@ final class AppState: ObservableObject {
         updateAutomaticMute()
         syncEngineState()
 
-        let distributed = DistributedNotificationCenter.default()
-        distributed.addObserver(
-            forName: NSNotification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
-        ) { [weak self] _ in
-            self?.setScreenLocked(true)
-        }
-        distributed.addObserver(
-            forName: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
-        ) { [weak self] _ in
-            self?.setScreenLocked(false)
-        }
+        watchScreenLock()
         updateIdleTimer()
 
         // NSEvent monitor callbacks arrive on the main thread already; calling
@@ -1631,6 +1634,20 @@ final class AppState: ObservableObject {
     func setScreenShared(_ shared: Bool) {
         screenShared = shared
         updateAutomaticMute()
+    }
+
+    /// Hear the screen being locked and unlocked.
+    private(set) var lockObservers: [ImmediateObserver] = []
+
+    /// Starts listening for the screen's lock (and by tests). At once,
+    /// like a change of keyboard layout: ThockBox is seldom the active
+    /// app, and word held back until it is would leave keys sounding at
+    /// the lock screen with "Screen is locked" set to mute.
+    func watchScreenLock() {
+        lockObservers = [
+            ImmediateObserver(of: "com.apple.screenIsLocked") { [weak self] in self?.setScreenLocked(true) },
+            ImmediateObserver(of: "com.apple.screenIsUnlocked") { [weak self] in self?.setScreenLocked(false) },
+        ]
     }
 
     func setScreenLocked(_ locked: Bool) {
