@@ -216,8 +216,28 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
 }
 
 /// A window with something to read and a Done button, which Escape closes
-/// as Done does. Left to itself a window passes Escape by.
+/// as Done does. Left to itself a window passes Escape by: with nothing in
+/// it that takes keys, the press comes to the window, which does nothing
+/// with it but sound the alert.
 final class ClosedByEscape: NSWindow {
+    static let escape: UInt16 = 53
+
+    /// Escape on its own. With a modifier held it's something else:
+    /// ⌥⌘Esc is Force Quit.
+    static func closes(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+        keyCode == escape && flags.intersection([.command, .control, .option, .shift]).isEmpty
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if Self.closes(keyCode: event.keyCode, flags: event.modifierFlags) {
+            close()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    /// What Escape and Command-period are for wherever keys are read as
+    /// commands, as in a text field.
     override func cancelOperation(_ sender: Any?) {
         close()
     }
