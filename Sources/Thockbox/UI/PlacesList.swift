@@ -113,7 +113,9 @@ struct PlacesList: View {
 
     /// What VoiceOver is told once the search is over.
     static func spoken(problem: String?, added: Place?) -> String {
-        if let problem { return problem }
+        // Where to go in System Settings, with commas: a voice says "›"
+        // by its name, or skips it and runs the places together.
+        if let problem { return problem.replacingOccurrences(of: " › ", with: ", ") }
         guard let name = added?.name, !name.isEmpty else { return "Added this place." }
         return "Added \(name)."
     }

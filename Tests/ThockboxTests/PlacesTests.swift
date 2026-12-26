@@ -147,6 +147,14 @@ final class PlacesTests: XCTestCase {
         answer?(nil)
         XCTAssertEqual(said, ["Finding your location.", "Added Kitchen Table."])
         XCTAssertEqual(shown, [nil])
+
+        // The new one is the one that wasn't there, wherever the list has
+        // it: first, here.
+        said = []
+        PlacesList.add(using: { answer = $0 }, places: { places }, announce: { said.append($0) }) { _ in }
+        places.insert(Place(name: "Cabin", latitude: 60.1, longitude: 10.2), at: 0)
+        answer?(nil)
+        XCTAssertEqual(said.last, "Added Cabin.")
     }
 
     /// What went wrong is spoken as it's shown. An answer that comes at
@@ -156,9 +164,11 @@ final class PlacesTests: XCTestCase {
         var said: [String] = [], shown: [String?] = []
         PlacesList.add(using: { state.addCurrentPlace(servicesEnabled: false, $0) }, places: { state.places },
                        announce: { said.append($0) }) { shown.append($0) }
-        XCTAssertEqual(said.count, 1)
-        XCTAssertTrue(said[0].contains("Location Services is off for this Mac"), said[0])
-        XCTAssertEqual(shown, [said[0]])
+        XCTAssertEqual(said, ["Location Services is off for this Mac. Turn it on in System Settings, "
+                              + "Privacy & Security, Location Services, then try again."],
+                       "where to go, as a voice can say it: \"›\" is said as its name, or left out")
+        XCTAssertEqual(shown, ["Location Services is off for this Mac. Turn it on in System Settings › "
+                               + "Privacy & Security › Location Services, then try again."])
 
         var answer: ((String?) -> Void)?
         said = []
@@ -177,6 +187,9 @@ final class PlacesTests: XCTestCase {
                        "Added this place.")
         XCTAssertEqual(PlacesList.spoken(problem: nil, added: nil), "Added this place.")
         XCTAssertEqual(PlacesList.spoken(problem: "No.", added: office), "No.")
+        XCTAssertEqual(PlacesList.spoken(problem: "Allow it in System Settings › Privacy & Security › Location Services.",
+                                         added: nil),
+                       "Allow it in System Settings, Privacy & Security, Location Services.")
     }
 
     /// A name field writes to its own place wherever that place now is in
