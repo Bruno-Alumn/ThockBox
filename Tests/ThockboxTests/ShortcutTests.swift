@@ -91,6 +91,8 @@ final class ShortcutTests: XCTestCase {
         let none = try XCTUnwrap(UserDefaults(suiteName: fresh))
         defer { none.removePersistentDomain(forName: fresh) }
         XCTAssertEqual(AppState(defaults: none, keyName: dvorak).toggleShortcut.display, "⌃⌘T")
+        // On no Mac's own layout is that key this one.
+        XCTAssertEqual(AppState(defaults: none, keyName: { _, _ in "ж" }).toggleShortcut.display, "⌃⌘Ж")
     }
 
     func testRecordsCombinationsWithACommandKey() {
@@ -228,6 +230,22 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(shortcut.display, "⌃\u{25CC}\u{0E31}")
         XCTAssertEqual(shortcut.named(by: thai).key, shortcut.key, "named the same again")
         XCTAssertEqual(shortcut.spoken, "Control Thai Character Mai Han Akat")
+
+        // Two that join the letter before them are letters by their class,
+        // not marks: Thai's and Lao's "am". And a key can type several
+        // marks at once (Myanmar's "aw" with its killer).
+        for (code, am) in [(14, "\u{0E33}"), (14, "\u{0EB3}"), (30, "\u{1031}\u{102C}\u{103A}")] {
+            let layout: Shortcut.KeyName = { asked, _ in asked == UInt16(code) ? am : nil }
+            let joined = try XCTUnwrap(Shortcut(event: event(UInt16(code), am, [.control]), keyName: layout))
+            XCTAssertEqual(joined.display, "⌃\u{25CC}" + am)
+            XCTAssertEqual(joined.display.count, 1 + joined.key.count, "the key stands apart from the ⌃")
+            XCTAssertEqual(joined.spoken, "Control " + am, "said without the circle it's shown on")
+        }
+        // What only looks like one stays as it is: a letter, a symbol, an
+        // accent with a width of its own.
+        for alone in ["ก", "ˇ", "´", "🇩", "ᅡ"] { XCTAssertEqual(Shortcut.shown(alone), alone) }
+        XCTAssertEqual(Shortcut(keyCode: 0, flags: [.control], key: "\u{25CC}").spoken, "Control Dotted Circle",
+                       "a key that types the circle itself")
     }
 
     /// A key is shown in capitals, unless it has no single capital (ß), and
@@ -283,6 +301,16 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(recorded(event(105, "\u{F710}", [.control]))?.display, "⌃F13")
         XCTAssertEqual(recorded(event(80, "\u{F716}", [.control, .command]))?.display, "⌃⌘F19")
         XCTAssertEqual(recorded(event(90, "\u{F717}", [.control]))?.spoken, "Control F20")
+
+        // One saved before they had names is given its name too, whatever
+        // the layout says: it stayed ⌃ and an empty box.
+        for (code, saved, name) in [(105, "\u{F710}", "F13"), (76, "\u{3}", "Enter"), (71, "\u{F739}", "Clear"),
+                                    (114, "\u{F746}", "Help")] {
+            let old = Shortcut(keyCode: UInt16(code), flags: [.control], key: saved)
+            XCTAssertEqual(old.named(by: { _, _ in nil }).key, name)
+            XCTAssertEqual(old.named(by: { _, _ in "x" }).key, name)
+            XCTAssertEqual(old.named(by: { _, _ in nil }), old, "the same keys")
+        }
     }
 
     func testIgnoresNonModifierFlags() {

@@ -52,7 +52,7 @@ final class SpokenValueTests: XCTestCase {
         // and keys with names of their own are said as they are.
         XCTAssertEqual(Shortcut(keyCode: 47, flags: [.control], key: ".").spoken, "Control Period")
         XCTAssertEqual(Shortcut(keyCode: 27, flags: [.control], key: "-").spoken, "Control Hyphen")
-        for key in ["K", "Л", "ς", "ß", "5", "٣", "F12", "Space", "Enter", "Key 50", "あ"] {
+        for key in ["K", "Л", "ς", "ß", "5", "٣", "F12", "Space", "Enter", "Key 50", "あ", "ǅ", "ʷ", "Ⅷ", "²"] {
             XCTAssertEqual(Shortcut(keyCode: 0, flags: [.control], key: key).spoken, "Control \(key)")
         }
     }

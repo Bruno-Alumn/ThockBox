@@ -56,7 +56,9 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   It kept the name it was recorded under: after a change of layout, or
   with settings brought from a Mac on another, Settings and the menu
   named a key that did nothing (⌃⌘Y from a Dvorak layout is ⌃⌘T on a
-  U.S. one). The shortcut itself is the same keys as before.
+  U.S. one). The shortcut itself is the same keys as before. One on
+  F13 to F20, Enter, Clear or Help that was set in 2.0.1 or earlier,
+  and showed as ⌃ and an empty box ever since, has its name too.
 
 - A shortcut names its key so it can be told from the others. The
   number pad's keys are "Keypad 1" and so on, where ⌃ with the pad's 1
@@ -64,8 +66,9 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   keep their own letter, where each showed as the capital it shares
   with another key (Σ, I). A key that types a mark, like the vowel signs
   of a Thai or Devanagari layout, shows it on a dotted circle, where it
-  sat on the ⌃ before it. And VoiceOver names the punctuation of other
-  layouts (§ ´ ¨ ¡ ¥) as it does a comma.
+  sat on the ⌃ before it; so does one that types a letter that joins
+  the same way (Thai's and Lao's "am"). And VoiceOver names the
+  punctuation of other layouts (§ ´ ¨ ¡ ¥) as it does a comma.
 
 - With **Scrolling** sounds on, every tick is the same soft tick, and
   typing after it sounds as it should. The first eight ticks after typing

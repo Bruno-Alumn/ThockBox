@@ -63,9 +63,11 @@ struct Shortcut: Codable, Equatable {
     /// another layout chosen since, or in settings brought from a Mac on
     /// another, Settings and the menu showed a key that did nothing (⌃⌘Y
     /// from a Dvorak layout is ⌃⌘T on a U.S. one). A key with one name
-    /// everywhere keeps it, and so does one the layout can't name.
+    /// everywhere has that one, whatever it was saved under: F13 saved
+    /// before it had a name stayed ⌃ and an empty box. One the layout
+    /// can't name keeps the name it has.
     func named(by keyName: KeyName = Shortcut.layoutKeyName) -> Shortcut {
-        guard Self.specialKeys[keyCode] == nil, let name = Self.name(keyCode, typing: keyName(keyCode, flags)) else { return self }
+        guard let name = Self.specialKeys[keyCode] ?? Self.name(keyCode, typing: keyName(keyCode, flags)) else { return self }
         return Shortcut(keyCode: keyCode, flags: flags, key: name)
     }
 
@@ -140,20 +142,14 @@ struct Shortcut: Codable, Equatable {
         // A mark that goes on the letter before it (the vowel signs of a
         // Thai or a Devanagari layout have keys of their own) went on the
         // last modifier's symbol: it's shown on the dotted circle that
-        // stands for such a letter.
-        if let first = characters.unicodeScalars.first, isMark(first) { return "\u{25CC}" + characters }
+        // stands for such a letter. By what it does there, not by its
+        // class: Thai's and Lao's "am" join the same way, and are letters.
+        if ("⌘" + characters).count == characters.count { return "\u{25CC}" + characters }
         // In capitals if the capital is this letter's alone. ς and σ share
         // Σ on a Greek layout, and ı and i share I on a Turkish one: two
         // keys were shown as one.
         let capitals = characters.uppercased()
         return capitals.count == characters.count && capitals.lowercased() == characters.lowercased() ? capitals : characters
-    }
-
-    static func isMark(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.properties.generalCategory {
-        case .nonspacingMark, .spacingMark, .enclosingMark: true
-        default: false
-        }
     }
 
     /// A key's name from what it types: as it's shown, and "Keypad 1" for

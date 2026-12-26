@@ -32,14 +32,15 @@ extension Shortcut {
         // Punctuation of other layouts (§ ´ ¨ ¡ ¥) went to the voice as it
         // was, like the comma once did. Each has a name in Unicode, and a
         // mark shown on a dotted circle has the mark's. Letters and digits
-        // are for the voice to read.
+        // are for the voice to read, without the circle they're shown on.
         var scalars = Array(key.unicodeScalars)
-        if scalars.count == 2, scalars[0] == "\u{25CC}", isMark(scalars[1]) { scalars.removeFirst() }
-        guard scalars.count == 1, let name = scalars[0].properties.name else { return key }
+        if scalars.count > 1, scalars[0] == "\u{25CC}" { scalars.removeFirst() }
+        let said = String(String.UnicodeScalarView(scalars))
+        guard scalars.count == 1, let name = scalars[0].properties.name else { return said }
         switch scalars[0].properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
              .decimalNumber, .letterNumber, .otherNumber:
-            return key
+            return said
         default:
             return name.replacingOccurrences(of: "-", with: " ").capitalized
         }
