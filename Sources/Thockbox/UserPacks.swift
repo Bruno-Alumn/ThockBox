@@ -171,7 +171,9 @@ enum UserPacks {
     }
 
     /// Copies a ThockBox set's sounds as its pack.json lists them, under an
-    /// id of its own so it never replaces a set you already have.
+    /// id of its own so it never replaces a set you already have: the one
+    /// it has, if it's one given here and nothing has it, and else one made
+    /// from its name.
     private static func importThockBoxPack(from source: URL, into directory: URL) throws -> String {
         let data = try Data(contentsOf: source.appendingPathComponent("pack.json"))
         // With what's wrong, for a pack.json written by hand: "isn't valid"
@@ -204,7 +206,12 @@ enum UserPacks {
         // The name is a row in every list of sets: not a blank one.
         let name = manifest.name.trimmingCharacters(in: .whitespacesAndNewlines)
         manifest.name = name.isEmpty ? source.lastPathComponent : name
-        let (id, folder) = try makeFolder(named: manifest.name, in: directory)
+        // Under the id it had where it was exported, if that's free: the
+        // settings from that Mac name it by that id, for the set selected
+        // and the sets chosen for apps. Made from the name alone, the id
+        // of "Desk Board" came out "user-desk-board" where the other Mac
+        // had "user-desk-board-2", and those choices never found it.
+        let (id, folder) = try makeFolder(named: manifest.name, keeping: manifest.id, in: directory)
         do {
             let fm = FileManager.default
             // Only what the set plays. The folder can hold anything else: a
@@ -370,34 +377,61 @@ enum UserPacks {
     /// Persian put between letters.
     private static let idScalars = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "\u{200C}\u{200D}"))
 
-    /// A new, empty pack folder with an id made from `name` ("My Board" →
-    /// "user-my-board", then "user-my-board-2" if that's taken).
-    static func makeFolder(named name: String, in directory: URL) throws -> (id: String, url: URL) {
-        let fm = FileManager.default
-        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        // Letters and digits, through and through: a few letters join
-        // whatever follows them into a single character, which is still a
-        // letter, and took a "/" or a "." into the id with them.
-        var slug = String(name.lowercased().map { character -> Character in
+    /// What every id given here starts with.
+    private static let own = "user-"
+
+    /// `name` as the letters and digits of an id, with one hyphen wherever
+    /// something else was. Letters and digits, through and through: a few
+    /// letters join whatever follows them into a single character, which
+    /// is still a letter, and took a "/" or a "." into the id with them.
+    private static func slug(_ name: String) -> String {
+        String(name.lowercased().map { character -> Character in
             let whole = character.unicodeScalars.allSatisfy { idScalars.contains($0) }
             return (character.isLetter || character.isNumber) && whole ? character : "-"
         }).split(separator: "-").joined(separator: "-")
+    }
+
+    /// Whether `id` is one a set can be given here: "user-", then what a
+    /// name is made into, no longer than that and a number after it can
+    /// be. A pack.json can say anything, and its id names a folder: not
+    /// "../x", and not the id of a bundled set, which don't start so.
+    static func canBeGiven(_ id: String) -> Bool {
+        guard id.hasPrefix(own) else { return false }
+        let rest = String(id.dropFirst(own.count))
+        return !rest.isEmpty && slug(rest) == rest && rest.utf8.count <= longestID + 12
+    }
+
+    /// A new, empty pack folder with an id made from `name` ("My Board" →
+    /// "user-my-board", then "user-my-board-2" if that's taken), or with
+    /// the id in `keeping` if a set can be given it and nothing has it.
+    static func makeFolder(named name: String, keeping wanted: String? = nil,
+                           in directory: URL) throws -> (id: String, url: URL) {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        var slug = slug(name)
         // A folder's name holds 255 bytes and a set's name can be longer
         // (a pack.json's can be anything; a folder's own, once "user-" is
         // before it). The folder was refused, in the disk's words. Its
         // name is cut to fit; the set's own name is in its pack.json.
         while slug.utf8.count > longestID { slug.removeLast() }
         while slug.hasSuffix("-") { slug.removeLast() }
-        let base = "user-" + (slug.isEmpty ? "switches" : slug)
+        let base = own + (slug.isEmpty ? "switches" : slug)
         var id = base
         var suffix = 2
         // A folder put here by hand keeps the id in its pack.json, whatever
         // the folder is called. A new set given the same id is skipped as a
         // duplicate from then on: added, and never listed.
         let taken = Set(SoundPack.discover(in: directory).map(\.id))
-        while fm.fileExists(atPath: directory.appendingPathComponent(id).path) || taken.contains(id) {
-            id = "\(base)-\(suffix)"
-            suffix += 1
+        func isTaken(_ id: String) -> Bool {
+            fm.fileExists(atPath: directory.appendingPathComponent(id).path) || taken.contains(id)
+        }
+        if let wanted, canBeGiven(wanted), !isTaken(wanted) {
+            id = wanted
+        } else {
+            while isTaken(id) {
+                id = "\(base)-\(suffix)"
+                suffix += 1
+            }
         }
         let folder = directory.appendingPathComponent(id)
         try fm.createDirectory(at: folder, withIntermediateDirectories: false)

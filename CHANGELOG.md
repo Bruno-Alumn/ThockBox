@@ -5,6 +5,12 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- A set exported from one Mac and added on another keeps its place in
+  the settings brought with it. The second of two sets with one name is
+  "…-2" behind the scenes, and arrived on the other Mac without the
+  number: the apps given that set, or the set selected, went on playing
+  another. It now keeps the id it had wherever that's free.
+
 - A shortcut is shown under the key's name on the keyboard layout in use.
   It kept the name it was recorded under: after a change of layout, or
   with settings brought from a Mac on another, Settings and the menu

@@ -812,6 +812,93 @@ final class UserPacksTests: XCTestCase {
         XCTAssertEqual(state.playingPack?.name, "Desk Board", "and Terminal plays it again")
     }
 
+    /// The same when the set's id ends in a number, as the second of two
+    /// sets with one name does. The id was made from the name alone on the
+    /// Mac the set was added to: it arrived as "user-desk-board", and what
+    /// was chosen for "user-desk-board-2" stayed without its set.
+    func testASetKeepsTheIdItsChoicesWereMadeFor() throws {
+        let (other, otherDefaults, bundled) = try stateWithSets()
+        let folder = try recordings("Desk Board", ["a.mp3": "press/GENERIC_R1.mp3"])
+        try other.importSwitchSet(from: [folder], bundled: bundled, added: library)
+        try other.importSwitchSet(from: [folder], bundled: bundled, added: library)
+        XCTAssertEqual(other.currentPack?.id, "user-desk-board-2")
+        other.appPacks = ["com.apple.Terminal": "user-desk-board-2"]
+        let exported = work.appendingPathComponent("Shared/Desk Board")
+        try FileManager.default.createDirectory(at: exported.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try UserPacks.export(try XCTUnwrap(other.currentPack), as: exported)
+        let settings = try SettingsTransfer.export(from: otherDefaults)
+
+        let suite = TestStore.name()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        try SettingsTransfer.importSettings(settings, into: defaults)
+        let here = work.appendingPathComponent("Library Here")
+        let state = AppState(defaults: defaults)
+        state.postsNotifications = false
+        state.reloadPacks(bundled: bundled, added: here)
+        try state.importSwitchSet(from: [exported], bundled: bundled, added: here)
+        XCTAssertEqual(state.currentPack?.id, "user-desk-board-2")
+        state.selectedPackID = "oreo"
+        state.setFrontApp(id: "com.apple.Terminal", name: "Terminal")
+        XCTAssertEqual(state.playingPack?.name, "Desk Board", "Terminal plays it again")
+
+        // Added again it's a set of its own, as it always was: named after
+        // the set, with the next number that's free.
+        XCTAssertEqual(try UserPacks.importPack(from: [exported], into: here), "user-desk-board")
+        XCTAssertEqual(try UserPacks.importPack(from: [exported], into: here), "user-desk-board-3")
+        XCTAssertEqual(SoundPack.discover(in: here).map(\.id).sorted(), ["user-desk-board", "user-desk-board-2", "user-desk-board-3"])
+    }
+
+    /// An id is kept only if it's one a set gets here, and nothing has it.
+    /// A pack.json can say anything: its id names the set's folder.
+    func testAnIdIsKeptOnlyIfItCouldBeGivenHere() throws {
+        var made = 0
+        func add(id: String, name: String = "Other") throws -> String {
+            made += 1
+            let folder = work.appendingPathComponent("Made \(made)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: Self.cream.appendingPathComponent("press/GENERIC_R1.mp3"),
+                                             to: folder.appendingPathComponent("a.mp3"))
+            let pack: [String: Any] = ["id": id, "name": name, "keys": ["default": ["down": ["a.mp3"]]]]
+            try JSONSerialization.data(withJSONObject: pack).write(to: folder.appendingPathComponent("pack.json"))
+            return try UserPacks.importPack(from: [folder], into: library)
+        }
+        XCTAssertEqual(try add(id: "user-shelf-7"), "user-shelf-7")
+        XCTAssertEqual(try add(id: "user-shelf-7"), "user-other", "taken")
+        XCTAssertEqual(try add(id: "user-полка"), "user-полка", "in any script, as the ids made here are")
+        XCTAssertEqual(try add(id: "user-" + String(repeating: "a", count: 100) + "-12"), "user-" + String(repeating: "a", count: 100) + "-12",
+                       "as long as one made here can be")
+
+        let hostile = ["../x", "user-../x", "user-a/b", "user-a/../../b", "cream", "oreo", "", "user-", "user--a", "user-a--b", "user-a-",
+                       "user-A", "USER-a", "user-a b", "user-a.b", ".user-a", "user-a\u{0}b", "user-a\nb", "user-a:b", "/tmp/user-a",
+                       "user-" + String(repeating: "a", count: 300), "user-" + String(repeating: "a", count: 120), "User-a", " user-a"]
+        for id in hostile {
+            let given = try add(id: id)
+            XCTAssertNotEqual(given, id)
+            XCTAssertTrue(given == "user-other" || given.hasPrefix("user-other-"), "\(id.debugDescription) became \(given)")
+        }
+        // Each is a folder among the sets, under its id, and nowhere else.
+        let sets = SoundPack.discover(in: library)
+        XCTAssertEqual(sets.count, 3 + 1 + hostile.count)
+        for set in sets {
+            XCTAssertEqual(set.url.deletingLastPathComponent().standardizedFileURL.path, library.standardizedFileURL.path)
+            XCTAssertEqual(set.url.lastPathComponent, set.id)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: work.path).filter { !$0.hasPrefix("Made ") }, ["Library"])
+
+        // Nothing has it: not a folder that holds something else, and not
+        // a set in a folder of another name (put there by hand).
+        try FileManager.default.createDirectory(at: library.appendingPathComponent("user-attic"), withIntermediateDirectories: true)
+        XCTAssertNotEqual(try add(id: "user-attic"), "user-attic")
+        let byHand = library.appendingPathComponent("By Hand")
+        try FileManager.default.copyItem(at: library.appendingPathComponent("user-shelf-7"), to: byHand)
+        var manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: byHand.appendingPathComponent("pack.json"))) as? [String: Any]
+        manifest?["id"] = "user-cellar"
+        try JSONSerialization.data(withJSONObject: try XCTUnwrap(manifest)).write(to: byHand.appendingPathComponent("pack.json"))
+        XCTAssertNotEqual(try add(id: "user-cellar"), "user-cellar")
+        XCTAssertEqual(Set(SoundPack.discover(in: library).map(\.id)).count, SoundPack.discover(in: library).count, "one set for each id")
+    }
+
     /// A copy of a bundled set's folder put among your sets by hand isn't
     /// listed: there's one Cream, the bundled one, and no row under Your
     /// Sets whose Remove would take the apps' choices of Cream with it.
