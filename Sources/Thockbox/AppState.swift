@@ -1519,15 +1519,24 @@ final class AppState: ObservableObject {
     /// failure is found out: after it.
     private static func alertLoginItemProblem(turningOn: Bool, reason: String) {
         DispatchQueue.main.async {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = turningOn ? "Couldn't Set ThockBox to Open at Login"
-                                          : "Couldn't Stop ThockBox Opening at Login"
-            alert.informativeText = loginItemProblemText(reason: reason)
-            alert.addButton(withTitle: "Open Login Items Settings")
-            alert.addButton(withTitle: "OK")
-            if alert.runModal() == .alertFirstButtonReturn { SMAppService.openSystemSettingsLoginItems() }
+            if loginItemAlert(turningOn: turningOn, reason: reason).runModal() == .alertFirstButtonReturn {
+                SMAppService.openSystemSettingsLoginItems()
+            }
         }
+    }
+
+    /// Return opens the settings, and Escape closes the alert. macOS gives
+    /// Escape only to a button named Cancel, so with this pair no key
+    /// closed it: only a click on OK did.
+    static func loginItemAlert(turningOn: Bool, reason: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = turningOn ? "Couldn't Set ThockBox to Open at Login"
+                                      : "Couldn't Stop ThockBox Opening at Login"
+        alert.informativeText = loginItemProblemText(reason: reason)
+        alert.addButton(withTitle: "Open Login Items Settings")
+        alert.addButton(withTitle: "OK").keyEquivalent = "\u{1b}"
+        return alert
     }
 
     /// macOS's reason comes with or without a full stop.

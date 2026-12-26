@@ -61,6 +61,10 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 - With **Reduce Motion** on, the app icon in the Welcome window dims
   when pressed and no longer sinks.
 
+- Escape closes What's New, and the alert shown when macOS won't let
+  ThockBox open at login. No key closed that alert before: only a click
+  on OK did.
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS

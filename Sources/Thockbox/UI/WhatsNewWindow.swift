@@ -187,12 +187,7 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
             self?.window?.close()
         })
         host.sizingOptions = .preferredContentSize
-        let window = NSWindow(contentViewController: host)
-        window.title = "What's New in ThockBox"
-        window.titleVisibility = .hidden
-        window.styleMask = [.titled, .closable]
-        window.isReleasedWhenClosed = false
-        window.delegate = self
+        let window = Self.window(showing: host, delegate: self)
         self.window = window
         NSApp.setActivationPolicy(.regular)
         // Its full size before centering: SwiftUI sizes the window later,
@@ -204,8 +199,27 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// The window, not yet on screen.
+    static func window(showing content: NSViewController, delegate: NSWindowDelegate?) -> NSWindow {
+        let window = ClosedByEscape(contentViewController: content)
+        window.title = "What's New in ThockBox"
+        window.titleVisibility = .hidden
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        window.delegate = delegate
+        return window
+    }
+
     func windowWillClose(_ notification: Notification) {
         MainWindow.backToMenuBar(closing: notification.object as? NSWindow)
+    }
+}
+
+/// A window with something to read and a Done button, which Escape closes
+/// as Done does. Left to itself a window passes Escape by.
+final class ClosedByEscape: NSWindow {
+    override func cancelOperation(_ sender: Any?) {
+        close()
     }
 }
 
