@@ -170,23 +170,27 @@ struct OutputDevicePicker: View {
 /// the button that matches it.
 struct UpdateStatusView: View {
     @ObservedObject var updater: Updater
+    /// Tells VoiceOver how a check asked for here came out.
+    var announce: (String) -> Void = Announcement.say
 
     var body: some View {
         LabeledContent {
             controls
         } label: {
             Text("Version \(AppVersion.current)")
-            Text(statusText)
+            Text(Self.text(for: updater.status, waitingForQuiet: updater.isWaitingForQuiet))
         }
     }
 
-    private var statusText: String {
-        switch updater.status {
+    /// The line under the version. `waitingForQuiet`: an update found is
+    /// one ThockBox installs by itself, later.
+    static func text(for status: Updater.Status, waitingForQuiet: Bool) -> String {
+        switch status {
         case .idle: "Checks GitHub for new releases."
         case .checking: "Checking…"
         case .upToDate: "You're up to date."
         case .available(let release):
-            updater.isWaitingForQuiet
+            waitingForQuiet
                 ? "Version \(release.version) installs itself once nobody is using the Mac."
                 : "Version \(release.version) is available."
         case .downloading: "Downloading…"
@@ -195,9 +199,18 @@ struct UpdateStatusView: View {
         }
     }
 
+    /// A check asked for with the button, and its answer told to VoiceOver:
+    /// it shows in the line beside the button, where VoiceOver isn't. The
+    /// checks ThockBox makes by itself don't come this way and say nothing.
+    @MainActor
+    static func checkNow(_ updater: Updater, announce: (String) -> Void) async {
+        await updater.check(userInitiated: true)
+        announce(text(for: updater.status, waitingForQuiet: updater.isWaitingForQuiet))
+    }
+
     @ViewBuilder private var controls: some View {
         switch updater.status {
-        case .checking, .downloading, .installing:
+        case .downloading, .installing:
             ProgressView().controlSize(.small)
         case .available(let release):
             HStack {
@@ -212,7 +225,14 @@ struct UpdateStatusView: View {
                     .buttonStyle(.borderedProminent)
             }
         default:
-            Button("Check Now") { Task { await updater.check(userInitiated: true) } }
+            // The button stays through the check, beside the spinner. It
+            // used to give way to it, and took the keyboard's and
+            // VoiceOver's place on the page away with it; a press during
+            // the check starts no second one.
+            HStack {
+                if updater.status == .checking { ProgressView().controlSize(.small) }
+                Button("Check Now") { Task { await Self.checkNow(updater, announce: announce) } }
+            }
         }
     }
 }

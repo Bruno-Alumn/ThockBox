@@ -70,6 +70,12 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   cancelled, or refused, with what would work. A key that was refused
   used to get a beep and nothing else.
 
+- VoiceOver says how **Check Now** and **Add Current Location** came
+  out: up to date or not, the place added by name, or what went wrong.
+  The answer used to appear beside the button and go unspoken. Check Now
+  also stays where it is during the check; it used to give way to a
+  spinner, and VoiceOver and the keyboard lost their place on the page.
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS

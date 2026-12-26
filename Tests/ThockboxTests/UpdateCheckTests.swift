@@ -52,6 +52,39 @@ final class UpdateCheckTests: XCTestCase {
         """
     }
 
+    /// Check Now tells VoiceOver how the check came out: the line that
+    /// says so is beside the button, not on it.
+    func testACheckAskedForSaysHowItCameOut() async {
+        var said: [String] = []
+        let updater = updater()
+        StubGitHub.reply = .success((200, release("v1.0.0")))
+        await UpdateStatusView.checkNow(updater) { said.append($0) }
+        XCTAssertEqual(said, ["You're up to date."])
+        StubGitHub.reply = .failure(URLError(.notConnectedToInternet))
+        await UpdateStatusView.checkNow(updater) { said.append($0) }
+        XCTAssertEqual(said.last, "Your Mac isn't connected to the internet.")
+        StubGitHub.reply = .success((200, release("v1.1.0")))
+        await UpdateStatusView.checkNow(updater) { said.append($0) }
+        XCTAssertEqual(said.last, "Version 1.1.0 is available.")
+        XCTAssertEqual(said.count, 3, "one line for each check")
+    }
+
+    /// The line under the version, for everything a check can come to.
+    func testWhatTheUpdateRowSays() throws {
+        let found = try JSONDecoder().decode(Release.self, from: Data(release("v1.1.0").utf8))
+        func text(_ status: Updater.Status, quiet: Bool = false) -> String {
+            UpdateStatusView.text(for: status, waitingForQuiet: quiet)
+        }
+        XCTAssertEqual(text(.idle), "Checks GitHub for new releases.")
+        XCTAssertEqual(text(.checking), "Checking…")
+        XCTAssertEqual(text(.upToDate), "You're up to date.")
+        XCTAssertEqual(text(.available(found)), "Version 1.1.0 is available.")
+        XCTAssertEqual(text(.available(found), quiet: true),
+                       "Version 1.1.0 installs itself once nobody is using the Mac.")
+        XCTAssertEqual(text(.failed("No."), quiet: true), "No.")
+        XCTAssertEqual(text(.installFailed(found, "It didn't fit.")), "It didn't fit.")
+    }
+
     func testNewerReleaseIsOffered() async {
         StubGitHub.reply = .success((200, release("v1.1.0")))
         let updater = updater()
