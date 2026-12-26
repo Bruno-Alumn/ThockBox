@@ -331,6 +331,8 @@ struct ShortcutRecorder: View {
     var standard: Shortcut? = .standard
     /// What VoiceOver calls this recorder; matches its row title.
     var title: String = "Turn sounds on or off"
+    /// Tells VoiceOver what a key came to.
+    var announce: (String) -> Void = Announcement.say
     @State private var monitor: Any?
 
     private var value: Binding<Shortcut?> {
@@ -367,7 +369,8 @@ struct ShortcutRecorder: View {
                     .frame(minWidth: 76)
             }
             .accessibilityLabel(monitor == nil ? title : "Recording \(title)")
-            .accessibilityValue(monitor == nil ? (value.wrappedValue?.spoken ?? "None") : "Press the new keys")
+            .accessibilityValue(monitor == nil ? (value.wrappedValue?.spoken ?? "None")
+                                               : "Press the new keys, or Escape to cancel")
         }
         .onDisappear { stop() }
         // Recording turns the shortcut off; don't leave it off while the
@@ -391,31 +394,22 @@ struct ShortcutRecorder: View {
     private func start() {
         refusal = nil
         state.recordingShortcut = title
+        announce(Recording.startedSpoken)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == 53 { // Esc
+            let outcome = Recording.outcome(of: event, current: value.wrappedValue, taken: state.allShortcuts)
+            switch outcome {
+            case .cancelled:
                 stop()
-            } else if let recorded = Shortcut(event: event) {
-                if takenByTheOther(recorded) {
-                    NSSound.beep()
-                    refusal = "\(recorded.display) is already another ThockBox shortcut."
-                } else {
-                    value.wrappedValue = recorded
-                    stop()
-                }
-            } else if !event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
-                // A real attempt that would clash: say what works.
+            case .recorded(let recorded):
+                value.wrappedValue = recorded
+                stop()
+            case .refused(let shown, _):
                 NSSound.beep()
-                refusal = Shortcut.requirement
-            } else {
-                NSSound.beep()
+                if let shown { refusal = shown }
             }
+            announce(outcome.spoken)
             return nil
         }
-    }
-
-    /// Two shortcuts can't be the same keys.
-    private func takenByTheOther(_ recorded: Shortcut) -> Bool {
-        recorded != value.wrappedValue && state.allShortcuts.contains(recorded)
     }
 
     /// `releasing` is false when another row took over the recording.

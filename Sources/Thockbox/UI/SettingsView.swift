@@ -311,12 +311,9 @@ private struct KeysPage: View {
             } header: {
                 Text("Shortcuts")
             } footer: {
-                if let shortcutRefusal {
-                    formFooter(shortcutRefusal)
-                } else if !Shortcut.isAllowed(state.toggleShortcut.flags) {
-                    // Saved before the current rule: it still works, but the
-                    // app in front gets the key too.
-                    formFooter("The app in front also gets \(state.toggleShortcut.display). Record one with ⌃, or ⌘ with ⌥, to keep it to ThockBox.")
+                if let footer = Recording.footer(refusal: shortcutRefusal, recording: state.isRecordingShortcut,
+                                                 toggle: state.toggleShortcut) {
+                    formFooter(footer)
                 }
             }
 

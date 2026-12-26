@@ -65,6 +65,11 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   ThockBox open at login. No key closed that alert before: only a click
   on OK did.
 
+- While a shortcut is recorded, the Keys page says that Esc cancels.
+  VoiceOver is told so too, and what each key came to: recorded,
+  cancelled, or refused, with what would work. A key that was refused
+  used to get a beep and nothing else.
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS
