@@ -124,6 +124,16 @@ final class UpdateCheckTests: XCTestCase {
         guard case .failed = updater.status else { return XCTFail("got \(updater.status)") }
     }
 
+    /// Who signed this copy is read when it's first asked for, not as the
+    /// updater is made (on the main thread, as the app starts). It's the
+    /// same answer, and tests can still give their own.
+    func testWhoSignedThisCopyIsReadWhenAskedFor() {
+        let updater = updater()
+        XCTAssertEqual(updater.signedAdHoc, Updater.isAdHocSigned)
+        updater.signedAdHoc.toggle()
+        XCTAssertNotEqual(updater.signedAdHoc, Updater.isAdHocSigned, "a value given stays")
+    }
+
     // MARK: - Installing without being asked
 
     /// An updater that installs updates itself, on a Mac nobody has touched

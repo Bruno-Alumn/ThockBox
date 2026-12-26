@@ -175,6 +175,13 @@ final class Updater: ObservableObject {
     }
 
     func startUp() {
+        // Whether this copy is ad-hoc signed is read from its signature:
+        // 12 to 16 ms for the bundle, measured in a process that hadn't
+        // read one before. That was on the main thread as the app
+        // started, and macOS logged two faults for it at every launch
+        // ("should not be called on the main thread"). Read here, it's
+        // ready before Settings or an update asks.
+        DispatchQueue.global(qos: .utility).async { _ = Self.isAdHocSigned }
         scheduleChecks()
     }
 
@@ -656,8 +663,9 @@ final class Updater: ObservableObject {
     var installUnattended: ((Release) -> Void)?
 
     /// Whether this copy is ad-hoc signed. Tests replace it: what signed
-    /// the test runner isn't theirs to say.
-    var signedAdHoc = Updater.isAdHocSigned
+    /// the test runner isn't theirs to say. Read when it's first asked
+    /// for, not as the app starts: see `startUp`.
+    lazy var signedAdHoc = Updater.isAdHocSigned
 
     private var neededQuiet: TimeInterval {
         #if DEBUG
@@ -833,7 +841,7 @@ final class Updater: ObservableObject {
     /// rather than accepting any signature.
     /// Read once: a running app's signature doesn't change, and Settings
     /// asks each time it draws the Updates section.
-    static let isAdHocSigned: Bool = {
+    nonisolated static let isAdHocSigned: Bool = {
         var me: SecCode?
         var staticMe: SecStaticCode?
         var info: CFDictionary?
