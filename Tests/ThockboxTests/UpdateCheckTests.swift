@@ -7,6 +7,26 @@ private final class StubGitHub: URLProtocol {
     static var lastRequest: URLRequest?
     static var requests = 0
 
+    /// A reply is kept back from `hold()` to `letGo()`, so that what a test
+    /// does during a check is done during one. Left to themselves the
+    /// replies come at once, and on a busy Mac a check had been and gone
+    /// before the test next looked.
+    private static let gate = NSCondition()
+    private static var isHeld = false
+
+    static func hold() {
+        gate.lock()
+        isHeld = true
+        gate.unlock()
+    }
+
+    static func letGo() {
+        gate.lock()
+        isHeld = false
+        gate.broadcast()
+        gate.unlock()
+    }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -14,6 +34,11 @@ private final class StubGitHub: URLProtocol {
     override func startLoading() {
         Self.lastRequest = request
         Self.requests += 1
+        // Not for ever: a test that forgot to let go fails, and the rest run.
+        Self.gate.lock()
+        let patience = Date() + 60
+        while Self.isHeld, Self.gate.wait(until: patience) {}
+        Self.gate.unlock()
         switch Self.reply {
         case .success(let reply):
             let response = HTTPURLResponse(url: request.url!, statusCode: reply.status,
@@ -38,7 +63,24 @@ final class UpdateCheckTests: XCTestCase {
     }
 
     override func tearDown() {
+        StubGitHub.letGo()
         defaults.removePersistentDomain(forName: suite)
+    }
+
+    /// Starts a check and comes back with it under way, where it stays
+    /// until `StubGitHub.letGo()`. The wait is by the clock: a count of
+    /// turns given up ran out on a busy Mac.
+    private func checkUnderWay(_ updater: Updater, asked: Bool = false) async -> Task<Void, Never> {
+        StubGitHub.hold()
+        let check = Task { await updater.check(userInitiated: asked) }
+        await wait { updater.status == .checking }
+        XCTAssertEqual(updater.status, .checking)
+        return check
+    }
+
+    private func wait(until done: () -> Bool) async {
+        let patience = Date() + 30
+        while !done(), Date() < patience { await Task.yield() }
     }
 
     private func updater(version: String = "1.0.0") -> Updater {
@@ -78,11 +120,14 @@ final class UpdateCheckTests: XCTestCase {
         var said: [String] = []
         let updater = updater()
         StubGitHub.reply = .success((200, release("v1.1.0")))
-        let own = Task { await updater.check(userInitiated: false) }
-        for _ in 0..<1_000 where updater.status != .checking { await Task.yield() }
-        XCTAssertEqual(updater.status, .checking)
+        let sent = StubGitHub.requests
+        let own = await checkUnderWay(updater)
+        // Nothing waits between the two lines: the press is in before the
+        // reply let go can be heard.
+        StubGitHub.letGo()
         await UpdateStatusView.checkNow(updater) { said.append($0) }
         await own.value
+        XCTAssertEqual(StubGitHub.requests, sent + 1, "the press came during the check, and started no other")
         XCTAssertEqual(said, ["Version 1.1.0 is available."])
     }
 
@@ -92,11 +137,14 @@ final class UpdateCheckTests: XCTestCase {
         var said: [String] = []
         let updater = updater()
         StubGitHub.reply = .failure(URLError(.notConnectedToInternet))
-        let own = Task { await updater.check(userInitiated: false) }
-        for _ in 0..<1_000 where updater.status != .checking { await Task.yield() }
-        XCTAssertEqual(updater.status, .checking)
+        let sent = StubGitHub.requests
+        let own = await checkUnderWay(updater)
+        // Nothing waits between the two lines: the press is in before the
+        // reply let go can be heard.
+        StubGitHub.letGo()
         await UpdateStatusView.checkNow(updater) { said.append($0) }
         await own.value
+        XCTAssertEqual(StubGitHub.requests, sent + 1, "the press came during the check, and started no other")
         XCTAssertEqual(said, ["Your Mac isn't connected to the internet."])
         XCTAssertEqual(updater.status, .failed("Your Mac isn't connected to the internet."))
         // And the next of its own is quiet again.
@@ -121,10 +169,9 @@ final class UpdateCheckTests: XCTestCase {
                 defaults.removeObject(forKey: "lastUpdateCheck")
                 let updater = updater()
                 StubGitHub.reply = reply
-                let check = Task { await updater.check(userInitiated: asked) }
-                for _ in 0..<1_000 where updater.status != .checking { await Task.yield() }
-                XCTAssertEqual(updater.status, .checking)
+                let check = await checkUnderWay(updater, asked: asked)
                 updater.downloadBegan()
+                StubGitHub.letGo()
                 await check.value
                 XCTAssertEqual(updater.status, .downloading, "reply \(index), asked for: \(asked)")
                 XCTAssertNil(defaults.object(forKey: "lastUpdateCheck"), "nothing came of it: it isn't the day's check")
@@ -148,11 +195,14 @@ final class UpdateCheckTests: XCTestCase {
         await updater.check(userInitiated: false)
         XCTAssertEqual(updater.availableRelease?.version, "1.1.0")
         StubGitHub.reply = .failure(URLError(.timedOut))
-        let own = Task { await updater.check(userInitiated: false) }
-        for _ in 0..<1_000 where updater.status != .checking { await Task.yield() }
-        XCTAssertEqual(updater.status, .checking)
+        let sent = StubGitHub.requests
+        let own = await checkUnderWay(updater)
+        // Nothing waits between the two lines: the press is in before the
+        // reply let go can be heard.
+        StubGitHub.letGo()
         await UpdateStatusView.checkNow(updater) { said.append($0) }
         await own.value
+        XCTAssertEqual(StubGitHub.requests, sent + 1, "the press came during the check, and started no other")
         XCTAssertEqual(updater.availableRelease?.version, "1.1.0")
         XCTAssertEqual(said, ["Version 1.1.0 is available."])
     }
@@ -203,10 +253,14 @@ final class UpdateCheckTests: XCTestCase {
         // After that, one that finds an update, pressed while ThockBox is
         // making a check of its own.
         StubGitHub.reply = .success((200, release("v1.1.0")))
-        let own = Task { await updater.check(userInitiated: false) }
-        for _ in 0..<1_000 where updater.status != .checking { await Task.yield() }
-        await press(times: 3)
+        let sent = StubGitHub.requests
+        let own = await checkUnderWay(updater)
+        let pressed = Task { await press(times: 3) }
+        await wait { updater.answerIsAwaited }
+        StubGitHub.letGo()
+        await pressed.value
         await own.value
+        XCTAssertEqual(StubGitHub.requests, sent + 1, "the presses came during the check, and started no other")
         XCTAssertEqual(said.count, 3)
         XCTAssertEqual(said.last, "Version 1.1.0 is available.")
         // And once more, with nothing under way.
