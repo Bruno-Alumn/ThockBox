@@ -202,7 +202,10 @@ enum UserPacks {
                 && !fm.fileExists(atPath: folder.appendingPathComponent(item.lastPathComponent).path) {
                 let values = try? item.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
                 guard values?.isRegularFile == true, let size = values?.fileSize, size <= largestLicense else { continue }
-                try fm.copyItem(at: item, to: folder.appendingPathComponent(item.lastPathComponent))
+                // Its text, and nothing attached to it: a copy of the file
+                // brings its resource fork, which has no size to look at
+                // here and can be any size at all.
+                try Data(contentsOf: item).write(to: folder.appendingPathComponent(item.lastPathComponent))
             }
             manifest.id = id
             try write(manifest, to: folder)

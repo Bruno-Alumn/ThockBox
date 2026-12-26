@@ -51,7 +51,8 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 - Only a licence comes along with a set. Adding a set took any file
   named LICENSE with it, whatever its size, and exporting the set passed
   it on: a disk image called LICENSE.dmg, say. One larger than 1 MB is
-  now left where it is.
+  now left where it is, and a licence comes as its text alone, without
+  anything else the file carries (a resource fork).
 
 - A Mechvibes pack's recordings are read once each, and up to about ten
   minutes of them in all. Each was read whole whatever its length (ten

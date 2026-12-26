@@ -447,6 +447,30 @@ final class UserPacksTests: XCTestCase {
                        ["LICENSE", "LICENSE.txt", "a.mp3", "pack.json"], "the set is added, without what's too large to be a licence")
     }
 
+    /// A licence is its text. A file can have more attached to it than it
+    /// holds (a resource fork, as files from an old Mac or its zips have):
+    /// that came along too, megabytes of it behind a licence of a few
+    /// bytes, and went on with the set each time it was exported.
+    func testALicenceComesAlongWithoutItsResourceFork() throws {
+        let folder = try recordings("Forked", ["a.mp3": "press/GENERIC_R1.mp3"])
+        let forked = folder.appendingPathComponent("LICENSE.md")
+        try Data("MIT".utf8).write(to: forked)
+        do {
+            try Data(count: 2 * UserPacks.largestLicense).write(to: URL(fileURLWithPath: forked.path + "/..namedfork/rsrc"))
+        } catch {
+            throw XCTSkip("no resource forks on this disk")
+        }
+        XCTAssertEqual(try forked.resourceValues(forKeys: [.fileSizeKey]).fileSize, 3, "a licence's size, to look at")
+        let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: nil)]
+        try UserPacks.write(SoundPackManifest(id: "x", name: "Forked", keys: keys), to: folder)
+        let id = try UserPacks.importPack(from: [folder], into: library)
+        let copy = library.appendingPathComponent(id).appendingPathComponent("LICENSE.md")
+        XCTAssertEqual(try String(contentsOf: copy, encoding: .utf8), "MIT")
+        XCTAssertEqual(try copy.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize.map { $0 < 100_000 }, true,
+                       "what was attached to it came too")
+        XCTAssertEqual((try? Data(contentsOf: URL(fileURLWithPath: copy.path + "/..namedfork/rsrc")))?.count ?? 0, 0)
+    }
+
     /// A set's id is its folder's name, so it's letters, digits and
     /// hyphens whatever the set is called. Some letters join the character
     /// after them into one, and took a slash into the id with them: the
