@@ -905,4 +905,35 @@ final class SleepWakeTests: XCTestCase {
             XCTAssertTrue(try keyTries(), "five seconds after sounds were turned off and on")
         }
     }
+
+    /// With no picked device to give up, the wake alone is what brings the
+    /// keys' wait back to five seconds, for an engine started in a sleep.
+    func testAWakeAloneBringsTheKeysWaitBack() throws {
+        let engine = try engineStartedAsleep()
+        defer { engine.stop() }
+        engine.retryDelay = 0.0005
+        var now: TimeInterval = 1_000
+        engine.uptime = { now }
+        var tries = 0
+        engine.startFailure = { tries += 1; return NotReady() }
+        func roundOver(from before: Int) {
+            wait { tries >= before + 6 }
+            for _ in 0..<30 { CFRunLoopRunInMode(.defaultMode, 0.002, false) }
+            XCTAssertEqual(tries, before + 6)
+        }
+        engine.stopUnderneath()
+        for _ in 0..<2 {
+            let before = tries
+            XCTAssertNil(try press(engine))
+            roundOver(from: before)
+            now += 10
+        }
+        now -= 10
+        let before = tries, revivals = engine.revivals
+        engine.systemDidWake()
+        roundOver(from: before)
+        now += SoundEngine.revivalInterval
+        XCTAssertNil(try press(engine))
+        XCTAssertEqual(engine.revivals, revivals + 1, "five seconds after a wake")
+    }
 }
