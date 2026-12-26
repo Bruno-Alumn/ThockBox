@@ -1906,7 +1906,9 @@ final class AppState: ObservableObject {
                              applied: appliedOutputDevice) {
             applyOutputDevice()
         }
-        let current = picked ?? devices.first { $0.id == defaultOutput() }
+        // Asked again: giving it to the engine is where a device is found
+        // not to answer, and then it isn't the one sound goes to.
+        let current = pickedDevice(in: devices) ?? devices.first { $0.id == defaultOutput() }
         setActiveOutput(uid: current?.uid)
         if let current {
             if current.id != dataSourceDevice {
@@ -2002,12 +2004,18 @@ final class AppState: ObservableObject {
             return
         }
         outputChangedWhileDisabled = false
+        let notAnswering = unresponsiveOutputUID
         var picked = AudioDevices.id(forUID: outputDeviceUID, in: listOutputs())
         if let id = picked, let uid = outputDeviceUID, !answers(id, uid: uid) { picked = nil }
         // setOutputDevice(nil) pins the engine to the default as it is now,
         // so remember that device, not "default".
         appliedOutputDevice = picked ?? defaultOutput()
         engine.setOutputDevice(picked)
+        // A device found not to answer just now: the volume, and whether
+        // sound is out loud, are the default's from here. They stayed the
+        // picked one's, so headphones that came back without answering
+        // had keys playing on the speakers with sounds for headphones only.
+        if unresponsiveOutputUID != notAnswering { outputRouteChanged() }
     }
 
     /// The picked device, while its driver isn't answering: sound goes to

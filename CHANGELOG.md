@@ -124,6 +124,13 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   and less often, up to once a minute. They asked every five seconds,
   six tries each time, for as long as the output stayed away.
 
+- With sounds for headphones only, a picked output that stops
+  answering doesn't play on the speakers. Sound goes to the Mac's own
+  output then, and that is the one asked whether it plays out loud,
+  and whose volume is used. It was still the picked one: headphones
+  that came back with a driver that didn't answer had keys playing on
+  the speakers, unmuted.
+
 - Sounds come back on the device there is. If the one ThockBox was
   playing through left while sounds were off or muted (headphones put
   back in their case) and the sound engine then failed to start on it,

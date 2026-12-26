@@ -307,4 +307,68 @@ final class OutputHotPlugTests: XCTestCase {
         XCTAssertEqual(state.activeOutputUID, "speakers")
         XCTAssertTrue(try plays(state))
     }
+
+    /// Headphones picked, with sounds for headphones only, come back
+    /// with a driver that doesn't answer: sound goes to the default,
+    /// and it is the default that's asked whether it plays out loud.
+    /// The headphones were: keys played on the speakers, unmuted.
+    func testAPickedDeviceThatDoesntAnswerIsNotWhereSoundGoes() throws {
+        let mac = Mac([speakers, headphones])
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        state.outputDeviceUID = "headphones"
+        state.headphonesOnly = true
+        XCTAssertFalse(state.isAutomaticallyMuted)
+        XCTAssertTrue(try plays(state))
+
+        var late: (() -> Void)?
+        state.outputResponds = { _, onLate in late = onLate; return false }
+        mac.devices = [speakers, headphonesAgain]
+        XCTAssertEqual(pointings(state) { state.outputRouteChanged() }, 1)
+        XCTAssertEqual(state.unresponsiveOutputUID, "headphones")
+        XCTAssertNil(state.engine.outputDeviceID, "the engine is given the default")
+        XCTAssertEqual(state.activeOutputUID, "speakers", "whose volume it is from here")
+        XCTAssertTrue(state.outputIsSpeaker)
+        XCTAssertTrue(state.isAutomaticallyMuted, "out loud, and sounds are for headphones only")
+        XCTAssertFalse(state.engine.isRunning)
+        XCTAssertFalse(try plays(state))
+        XCTAssertEqual(pointings(state) { for _ in 0..<3 { state.outputRouteChanged() } }, 0, "and stays so")
+        XCTAssertEqual(state.activeOutputUID, "speakers")
+        XCTAssertTrue(state.isAutomaticallyMuted)
+
+        // It answers after all.
+        state.outputResponds = { _, _ in true }
+        try XCTUnwrap(late)()
+        XCTAssertNil(state.unresponsiveOutputUID)
+        XCTAssertEqual(state.activeOutputUID, "headphones")
+        XCTAssertFalse(state.outputIsSpeaker)
+        XCTAssertFalse(state.isAutomaticallyMuted)
+        XCTAssertEqual(state.engine.outputDeviceID, headphonesAgain.id)
+        XCTAssertTrue(try plays(state))
+    }
+
+    /// The same with the mute already on: the headphones had left, and
+    /// come back not answering. Their return ended the mute, and it was
+    /// in starting to play that they were found out: on the speakers.
+    func testAPickedDeviceThatComesBackNotAnsweringLeavesTheMuteOn() throws {
+        let mac = Mac([speakers, headphones])
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        state.outputDeviceUID = "headphones"
+        state.headphonesOnly = true
+        mac.devices = [speakers]
+        state.outputRouteChanged()
+        XCTAssertTrue(state.isAutomaticallyMuted)
+
+        state.outputResponds = { _, _ in false }
+        mac.devices = [speakers, headphonesAgain]
+        state.outputRouteChanged()
+        XCTAssertEqual(state.unresponsiveOutputUID, "headphones")
+        XCTAssertEqual(state.activeOutputUID, "speakers")
+        XCTAssertTrue(state.outputIsSpeaker)
+        XCTAssertTrue(state.isAutomaticallyMuted)
+        XCTAssertFalse(state.engine.isRunning)
+        XCTAssertFalse(try plays(state))
+        XCTAssertEqual(state.outputDeviceUID, "headphones", "still the picked one")
+    }
 }
