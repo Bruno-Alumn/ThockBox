@@ -447,6 +447,52 @@ final class UserPacksTests: XCTestCase {
                        ["LICENSE", "LICENSE.txt", "a.mp3", "pack.json"], "the set is added, without what's too large to be a licence")
     }
 
+    /// A set's id is its folder's name, so it's letters, digits and
+    /// hyphens whatever the set is called. Some letters join the character
+    /// after them into one, and took a slash into the id with them: the
+    /// set went into a folder inside a folder, and was never listed.
+    func testASetsNameNeverPutsASlashInItsId() throws {
+        for (index, name) in ["\u{0D4E}/x", "a\u{0D4E}/\u{0D4E}/b", "\u{0D4E}.\u{0D4E}/\u{0D4E}."].enumerated() {
+            let folder = try recordings("Joined \(index)", ["a.mp3": "press/GENERIC_R1.mp3"])
+            let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: nil)]
+            try UserPacks.write(SoundPackManifest(id: "x", name: name, keys: keys), to: folder)
+            let id = try UserPacks.importPack(from: [folder], into: library)
+            XCTAssertNil(id.rangeOfCharacter(from: CharacterSet(charactersIn: "/.")), id)
+            XCTAssertTrue(id.unicodeScalars.allSatisfy { $0 == "-" || CharacterSet.alphanumerics.contains($0) }, id)
+            XCTAssertEqual(SoundPack.discover(in: library).first { $0.id == id }?.name, name, "listed, under its own name")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.path).count, 3, "one folder each")
+    }
+
+    /// And is what it always was for a name with a picture in it, or with
+    /// letters that are joined by a character of their own.
+    func testAnIdIsWhatItWasForOrdinaryNames() throws {
+        let names = [
+            ("Cream \u{2764}\u{FE0F}", "user-cream"),             // a heart, drawn as a picture
+            ("\u{2328}\u{FE0F}", "user-switches"),                // a keyboard and nothing else
+            ("Cafe\u{301} Cre\u{300}me", "user-cafe\u{301}-cre\u{300}me"),   // accents apart from their letters
+            ("\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}",
+             "user-\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}"),   // Persian, with its joiner
+            ("\u{7A0B}\u{5E8F}\u{5458} 2", "user-\u{7A0B}\u{5E8F}\u{5458}-2"),
+            ("My Board (v2.1)", "user-my-board-v2-1"),
+            ("\u{200D}", "user-switches"),                        // a joiner with nothing to join
+        ]
+        for (index, (name, expected)) in names.enumerated() {
+            let (id, _) = try UserPacks.makeFolder(named: name, in: library.appendingPathComponent("\(index)"))
+            XCTAssertEqual(Array(id.unicodeScalars), Array(expected.unicodeScalars), name)
+        }
+    }
+
+    /// Cut to fit, an id doesn't end where the cut fell if that's a hyphen.
+    func testAnIdCutAtAHyphenDoesNotEndWithIt() throws {
+        let name = String(repeating: "a", count: UserPacks.longestID - 1) + " b"
+        let folder = try recordings("Cut", ["a.mp3": "press/GENERIC_R1.mp3"])
+        let keys = ["default": SoundPackManifest.KeySounds(down: ["a.mp3"], up: nil)]
+        try UserPacks.write(SoundPackManifest(id: "x", name: name, keys: keys), to: folder)
+        XCTAssertEqual(try UserPacks.importPack(from: [folder], into: library),
+                       "user-" + String(repeating: "a", count: UserPacks.longestID - 1))
+    }
+
     /// A set's folder is named after the set, and a folder's name holds
     /// 255 bytes. A name longer than that (a pack.json's can be anything,
     /// and a folder's own gets "user-" put before it) was refused with
@@ -695,12 +741,18 @@ enum TestAudio {
     /// 8 kHz, about 4 years: longer than any key, and more frames than a
     /// buffer's 32-bit count can hold.
     static func fileClaimingYears(at url: URL) throws {
+        try file(at: url, claiming: Int64(1) << 40)
+    }
+
+    /// The same half second of sound, in a file that says it holds
+    /// `frames` of it.
+    static func file(at url: URL, claiming frames: Int64) throws {
         func bytes<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.bigEndian) { Data($0) } }
         var caf = Data("caff".utf8) + bytes(UInt16(1)) + bytes(UInt16(0))
         caf += Data("desc".utf8) + bytes(Int64(32)) + bytes(Double(8_000).bitPattern) + Data("lpcm".utf8)
         // Format flags, bytes and frames per packet, channels, bits per channel.
         caf += bytes(UInt32(0)) + bytes(UInt32(1)) + bytes(UInt32(1)) + bytes(UInt32(1)) + bytes(UInt32(8))
-        caf += Data("data".utf8) + bytes(Int64(1) << 40) + bytes(UInt32(0)) + Data(repeating: 10, count: 4_000)
+        caf += Data("data".utf8) + bytes(frames) + bytes(UInt32(0)) + Data(repeating: 10, count: 4_000)
         try caf.write(to: url)
     }
 }

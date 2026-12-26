@@ -42,6 +42,12 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   84 Chinese or Japanese characters) was refused with an error about
   the file name. The set keeps its whole name.
 
+- A set is listed whatever letters its name has. A few letters, in
+  Malayalam for one, join the character after them into one. Followed
+  by a "/" in a set's name, such a letter took the "/" into the name of
+  the set's folder: the set went into a folder inside another, and never
+  appeared in the list.
+
 - Only a licence comes along with a set. Adding a set took any file
   named LICENSE with it, whatever its size, and exporting the set passed
   it on: a disk image called LICENSE.dmg, say. One larger than 1 MB is

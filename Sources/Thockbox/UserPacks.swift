@@ -301,13 +301,23 @@ enum UserPacks {
     /// folder's name: room to spare under a folder name's 255.
     static let longestID = 100
 
+    /// What a letter or digit in an id is made of: letters, digits, the
+    /// marks written on them, and the two joiners that scripts such as
+    /// Persian put between letters.
+    private static let idScalars = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "\u{200C}\u{200D}"))
+
     /// A new, empty pack folder with an id made from `name` ("My Board" →
     /// "user-my-board", then "user-my-board-2" if that's taken).
     static func makeFolder(named name: String, in directory: URL) throws -> (id: String, url: URL) {
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        var slug = String(name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" })
-            .split(separator: "-").joined(separator: "-")
+        // Letters and digits, through and through: a few letters join
+        // whatever follows them into a single character, which is still a
+        // letter, and took a "/" or a "." into the id with them.
+        var slug = String(name.lowercased().map { character -> Character in
+            let whole = character.unicodeScalars.allSatisfy { idScalars.contains($0) }
+            return (character.isLetter || character.isNumber) && whole ? character : "-"
+        }).split(separator: "-").joined(separator: "-")
         // A folder's name holds 255 bytes and a set's name can be longer
         // (a pack.json's can be anything; a folder's own, once "user-" is
         // before it). The folder was refused, in the disk's words. Its
