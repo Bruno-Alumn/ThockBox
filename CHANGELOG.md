@@ -59,7 +59,9 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   minutes took 254 MB, with ThockBox stopped while it was read), and
   once more for every way the pack's config.json spelled its name. A
   recording that takes a pack past ten minutes is passed over, like one
-  that's missing.
+  that's missing, and it's the same one each time: which were read
+  first changed from one launch to the next. A pack whose keys come to
+  more than ten minutes of sound once cut apart isn't added.
 
 - With **Increase Contrast** on in System Settings › Accessibility ›
   Display, the menu bar icon is drawn solid while sounds are off or

@@ -108,6 +108,11 @@ enum MechvibesPack {
             // and "./a.wav" are one recording, and were read once each.
             var audio: [String: AVAudioPCMBuffer] = [:]
             var held = 0
+            // And what's cut from them, which has the same room: each sound
+            // is a file in the set, held whole while the set is in use. A
+            // short recording cut into hundreds of long keys that overlap
+            // came to far more than the recording.
+            var cut = 0
             // Many keys share one recording, often across rows; write each
             // slice once and point every key that uses it at the same file.
             struct Slice: Hashable { let file: String; let span: ClosedRange<Double>?; let up: Bool }
@@ -139,6 +144,11 @@ enum MechvibesPack {
                     }
                     var name: String?
                     if let slice = slice(source, clip.span) {
+                        cut += Int(slice.frameLength) * Int(slice.format.channelCount)
+                        guard cut <= mostSamples else {
+                            throw UserPacks.ImportError(errorDescription:
+                                "This pack's sounds come to more than about ten minutes in all.")
+                        }
                         name = "\(clip.up ? "release" : "press")-\(written.count + 1).wav"
                         try write(slice, to: pack.appendingPathComponent(name!))
                     }

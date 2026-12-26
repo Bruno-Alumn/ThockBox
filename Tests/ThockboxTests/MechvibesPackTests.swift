@@ -370,6 +370,34 @@ final class MechvibesPackTests: XCTestCase {
         XCTAssertNotNil(SoundPack.discover(in: library).first { $0.id == both }?.manifest.keys["space"])
     }
 
+    /// The sounds cut from the recordings have the same room in all: each
+    /// is a file written, and held whole whenever the set is in use. A
+    /// short recording cut into hundreds of long, overlapping keys came to
+    /// far more than the recording itself.
+    func testTheSoundsCutFromARecordingHaveTheSameRoom() throws {
+        let folder = work.appendingPathComponent("Overlapping")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = try sprite(at: folder.appendingPathComponent("sound.wav"),
+                       ["press/GENERIC_R1.mp3", "press/SPACE.mp3", "press/ENTER.mp3"])
+        let samples = Int(try AVAudioFile(forReading: folder.appendingPathComponent("sound.wav")).length)
+        // Five keys, each given most of the recording, no two the same.
+        let length = Double(samples) / 48 * 0.8
+        var definitions: [String: Any] = [:]
+        for (index, code) in ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE"].enumerated() {
+            definitions[code] = ["audio_file": "sound.wav", "timing": [[Double(index), Double(index) + length]]]
+        }
+        try JSONSerialization.data(withJSONObject: ["name": "Overlapping", "definitions": definitions])
+            .write(to: folder.appendingPathComponent("config.json"))
+        // Room for the recording and for three of the five.
+        XCTAssertThrowsError(try MechvibesPack.importPack(from: folder, into: library, mostSamples: samples * 3)) { error in
+            XCTAssertEqual(error.localizedDescription,
+                           "This pack's sounds come to more than about ten minutes in all.")
+        }
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: library.path)) ?? [], [], "nothing half-added")
+        // And for all five.
+        XCTAssertNoThrow(try MechvibesPack.importPack(from: folder, into: library, mostSamples: samples * 5))
+    }
+
     /// A recording is read once however the config.json spells its name.
     /// "a.wav" and "./a.wav" were read once each, and held once each.
     func testARecordingNamedSeveralWaysIsReadOnce() throws {
