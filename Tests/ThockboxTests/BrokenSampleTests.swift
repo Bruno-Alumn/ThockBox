@@ -108,7 +108,7 @@ final class BrokenSampleTests: XCTestCase {
         try engine.start()
         defer { engine.stop() }
         XCTAssertTrue(engine.playKey(keyClass: .row2, up: false, x: 0.5))
-        let out = try engine.render(frames: 9_600)
+        let out = try engine.renderSound(frames: 9_600)
         XCTAssertTrue((out.left + out.right).allSatisfy(\.isFinite), "only numbers reach the sound device")
         XCTAssertGreaterThan(out.left.map(abs).max() ?? 0, 0.01, "and the key is heard")
     }

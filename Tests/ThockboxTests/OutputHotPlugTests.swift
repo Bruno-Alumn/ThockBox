@@ -64,7 +64,7 @@ final class OutputHotPlugTests: XCTestCase {
     /// Whether a key is heard.
     private func plays(_ state: AppState) throws -> Bool {
         guard state.engine.isRunning, state.engine.playKey(keyClass: .space, up: false, x: 0.5) else { return false }
-        let out = try state.engine.render(frames: 4_800)
+        let out = try state.engine.renderSound(frames: 4_800)
         for _ in 0..<3 { CFRunLoopRunInMode(.defaultMode, 0, false) }
         return zip(out.left, out.right).contains { $0.0 != 0 || $0.1 != 0 }
     }

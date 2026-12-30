@@ -40,7 +40,7 @@ final class SleepWakeTests: XCTestCase {
 
     /// The loudest sample of a fifth of a second, in decibels; nil for silence.
     private func heard(_ engine: SoundEngine) throws -> Float? {
-        let out = try engine.render(frames: 9_600)
+        let out = try engine.renderSound(frames: 9_600)
         settle(engine, rendered: !out.left.isEmpty)
         let peak = zip(out.left, out.right).reduce(Float(0)) { max($0, abs($1.0), abs($1.1)) }
         return peak > 0 ? 20 * log10(peak) : nil

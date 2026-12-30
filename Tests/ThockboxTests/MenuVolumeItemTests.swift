@@ -190,7 +190,7 @@ final class MenuVolumeItemTests: XCTestCase {
         try state.engine.start()
         XCTAssertTrue(state.engine.isRunning)
         func heard() throws -> Bool {
-            let out = try state.engine.render(frames: 4_800)
+            let out = try state.engine.renderSound(frames: 4_800)
             return zip(out.left, out.right).contains { $0.0 != 0 || $0.1 != 0 }
         }
         XCTAssertFalse(try heard(), "silence before")

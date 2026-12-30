@@ -38,7 +38,7 @@ final class SoundLevelTests: XCTestCase {
     /// free for the next one.
     private func level(_ engine: SoundEngine, _ play: () -> Void) throws -> Float {
         play()
-        let out = try engine.render(frames: 9_600)
+        let out = try engine.renderSound(frames: 9_600)
         // A sound's end is reported on the main queue.
         for _ in 0..<3 { CFRunLoopRunInMode(.defaultMode, 0, false) }
         let peak = zip(out.left, out.right).reduce(Float(0)) { max($0, abs($1.0), abs($1.1)) }

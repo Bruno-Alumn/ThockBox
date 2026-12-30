@@ -153,7 +153,7 @@ final class NotAFileTests: XCTestCase {
         defer { engine.stop() }
         var heard = 0
         for _ in 0..<8 where engine.playKey(keyClass: .default, up: false, x: 0.5) {
-            let out = try engine.render(frames: 9_600)
+            let out = try engine.renderSound(frames: 9_600)
             for _ in 0..<3 { CFRunLoopRunInMode(.defaultMode, 0, false) }
             if (out.left + out.right).contains(where: { $0 != 0 }) { heard += 1 }
         }
