@@ -3,7 +3,7 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
-## Unreleased
+## 2.3.3
 
 - Two counts under Muting are written in your region's digits, like
   the numbers beside them: how many calendars count ("2 of 3") and how
