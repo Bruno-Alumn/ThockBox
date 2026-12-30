@@ -562,28 +562,32 @@ final class AnyInputTests: XCTestCase {
 
     // MARK: - Saved settings
 
-    /// Any value settings can hold. With `writable`, no date is one an
-    /// exported file can't have: which of those are refused is up to macOS.
+    /// Any value settings can hold. With `writable`, only ones an exported
+    /// file can have too: no date far off, number that isn't one, or NUL.
+    /// Which of the others are refused is up to macOS.
     private func savedValue(_ dice: inout Dice, writable: Bool = false, depth: Int = 0) -> Any {
-        let numbers: [Double] = [0, 1, -1, 0.5, 60, 1_440, -1e9, 1e19, -1e19, 1e300, .greatestFiniteMagnitude,
-                                 .nan, .infinity, -.infinity]
+        var numbers: [Double] = [0, 1, -1, 0.5, 60, 1_440, -1e9, 1e19, -1e19, 1e300]
+        if !writable { numbers += [.greatestFiniteMagnitude, .nan, .infinity, -.infinity] }
+        let words = writable ? Self.words.filter { $0 != "\u{0}" } : Self.words
         switch Int.random(in: 0..<(depth < 2 ? 12 : 8), using: &dice) {
         case 0: return Bool.random(using: &dice)
         case 1: return numbers.randomElement(using: &dice)!
         case 2: return [Int.min, -1, 0, 1, 7, 24 * 60, Int.max].randomElement(using: &dice)!
-        case 3: return Self.words.randomElement(using: &dice)!
+        case 3: return words.randomElement(using: &dice)!
         case 4:
             let near = [0, 1.9e9, 2.1e9, 1, 1e9, 1.5e9, 1.7e9, 1.8e9, 2e9]
             let any = [0, 1.9e9, 2.1e9, -6e10, 2.5e11, 1e19, .nan, .infinity, -.infinity]
             return Date(timeIntervalSince1970: (writable ? near : any).randomElement(using: &dice)!)
         case 5: return Data((0..<Int.random(in: 0...8, using: &dice)).map { _ in UInt8.random(in: 0...255, using: &dice) })
         case 6: return Data(anything(&dice).utf8)
-        case 7: return Float(numbers.randomElement(using: &dice)!)
+        case 7:
+            let number = Float(numbers.randomElement(using: &dice)!) // 1e300 is infinite as one
+            return writable && !number.isFinite ? 0 : number
         case 8, 9: return (0..<Int.random(in: 0...4, using: &dice)).map { _ in savedValue(&dice, writable: writable, depth: depth + 1) }
         default:
             var group: [String: Any] = [:]
             for _ in 0..<Int.random(in: 0...4, using: &dice) {
-                group[Self.words.randomElement(using: &dice)!] = savedValue(&dice, writable: writable, depth: depth + 1)
+                group[words.randomElement(using: &dice)!] = savedValue(&dice, writable: writable, depth: depth + 1)
             }
             return group
         }
@@ -608,8 +612,9 @@ final class AnyInputTests: XCTestCase {
             let suite = TestStore.name()
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
+            let writable = round % 4 == 0
             for key in keys where Int.random(in: 0..<3, using: &dice) > 0 {
-                defaults.set(savedValue(&dice, writable: round % 4 == 0), forKey: key)
+                defaults.set(savedValue(&dice, writable: writable), forKey: key)
             }
             // The keys below would each tap the trackpad of the Mac the tests run on.
             defaults.set(false, forKey: "hapticFeedback")
@@ -651,14 +656,14 @@ final class AnyInputTests: XCTestCase {
             let other = TestStore.name()
             let target = try XCTUnwrap(UserDefaults(suiteName: other))
             defer { target.removePersistentDomain(forName: other) }
-            if let exported = try? SettingsTransfer.export(from: defaults),
-               (try? SettingsTransfer.importSettings(exported, into: target)) != nil {
+            let brought = Result { try SettingsTransfer.importSettings(SettingsTransfer.export(from: defaults), into: target) }
+            if case .failure(let error) = brought, writable { XCTFail("round \(round): not exported and brought back: \(error)") }
+            if case .success = brought {
                 travelled += 1
                 let there = AppState(defaults: target)
                 XCTAssertTrue((0...1).contains(there.volume), "round \(round): volume \(there.volume)")
             }
         }
-        print("settings exported and brought back in \(travelled) rounds")
-        XCTAssertGreaterThan(travelled, 10 * Self.depth, "the test made settings that can be exported")
+        XCTAssertGreaterThanOrEqual(travelled, 15 * Self.depth, "the test made settings that can be exported")
     }
 }
