@@ -134,6 +134,64 @@ final class PlacesTests: XCTestCase {
         XCTAssertEqual(state.places.count, 2, "nothing was added")
     }
 
+    /// Add Current Location tells VoiceOver that it's looking, and then
+    /// what it found: the new place by name.
+    func testAddingAPlaceIsSpoken() {
+        var places = [office, library]
+        var said: [String] = [], shown: [String?] = []
+        var answer: ((String?) -> Void)?
+        PlacesList.add(using: { answer = $0 }, places: { places }, announce: { said.append($0) }) { shown.append($0) }
+        XCTAssertEqual(said, ["Finding your location."])
+        XCTAssertEqual(shown.count, 0, "still looking")
+        places.append(Place(name: "Kitchen Table", latitude: 51.7, longitude: -0.2))
+        answer?(nil)
+        XCTAssertEqual(said, ["Finding your location.", "Added Kitchen Table."])
+        XCTAssertEqual(shown, [nil])
+
+        // The new one is the one that wasn't there, wherever the list has
+        // it: first, here.
+        said = []
+        PlacesList.add(using: { answer = $0 }, places: { places }, announce: { said.append($0) }) { _ in }
+        places.insert(Place(name: "Cabin", latitude: 60.1, longitude: 10.2), at: 0)
+        answer?(nil)
+        XCTAssertEqual(said.last, "Added Cabin.")
+    }
+
+    /// What went wrong is spoken as it's shown. An answer that comes at
+    /// once, as with Location Services off, isn't said to be looked for.
+    func testAPlaceThatCouldNotBeAddedIsSpoken() {
+        let state = makeState()
+        var said: [String] = [], shown: [String?] = []
+        PlacesList.add(using: { state.addCurrentPlace(servicesEnabled: false, $0) }, places: { state.places },
+                       announce: { said.append($0) }) { shown.append($0) }
+        XCTAssertEqual(said, ["Location Services is off for this Mac. Turn it on in System Settings, "
+                              + "Privacy & Security, Location Services, then try again."],
+                       "where to go, as a voice can say it: \"›\" is said as its name, or left out")
+        XCTAssertEqual(shown, ["Location Services is off for this Mac. Turn it on in System Settings › "
+                               + "Privacy & Security › Location Services, then try again."])
+
+        var answer: ((String?) -> Void)?
+        said = []
+        PlacesList.add(using: { answer = $0 }, places: { state.places }, announce: { said.append($0) }) { _ in }
+        answer?("Couldn't find your location. Check that Wi-Fi is on, then try again.")
+        XCTAssertEqual(said, ["Finding your location.",
+                              "Couldn't find your location. Check that Wi-Fi is on, then try again."],
+                       "not \"Added\": the places are as they were")
+    }
+
+    /// The place added is the one that wasn't there before, wherever the
+    /// list has it, and a place macOS has no name for is still spoken of.
+    func testThePlaceAddedIsTheNewOne() {
+        XCTAssertEqual(PlacesList.spoken(problem: nil, added: office), "Added Office.")
+        XCTAssertEqual(PlacesList.spoken(problem: nil, added: Place(name: "", latitude: 0, longitude: 0)),
+                       "Added this place.")
+        XCTAssertEqual(PlacesList.spoken(problem: nil, added: nil), "Added this place.")
+        XCTAssertEqual(PlacesList.spoken(problem: "No.", added: office), "No.")
+        XCTAssertEqual(PlacesList.spoken(problem: "Allow it in System Settings › Privacy & Security › Location Services.",
+                                         added: nil),
+                       "Allow it in System Settings, Privacy & Security, Location Services.")
+    }
+
     /// A name field writes to its own place wherever that place now is in
     /// the list, and nowhere once the place is removed. Tied to its row, a
     /// write from a field still being edited as its place is removed goes

@@ -42,19 +42,41 @@ struct TryItField: View {
     }
 }
 
+/// How the app icon shows that it's pressed.
+struct IconPress: Equatable {
+    var scale: CGFloat = 1
+    var opacity: Double = 1
+    /// How it gets there and back; nil is at once.
+    var animation: Animation?
+
+    /// It sinks, as a key does. With Reduce Motion on in System Settings ›
+    /// Accessibility › Motion nothing moves: it dims instead, at once.
+    init(pressed: Bool, reduceMotion: Bool) {
+        if reduceMotion {
+            opacity = pressed ? 0.75 : 1
+        } else {
+            scale = pressed ? 0.92 : 1
+            animation = .easeOut(duration: 0.08)
+        }
+    }
+}
+
 /// The app icon, pressable like a key: it sinks and plays the current set's
 /// space bar on press and release. A small thing for idle clicks.
 struct TappableAppIcon: View {
     @ObservedObject var state: AppState
     var size: CGFloat = 64
     @State private var pressed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let look = IconPress(pressed: pressed, reduceMotion: reduceMotion)
         Image(nsImage: NSApp.applicationIconImage)
             .resizable()
             .frame(width: size, height: size)
-            .scaleEffect(pressed ? 0.92 : 1)
-            .animation(.easeOut(duration: 0.08), value: pressed)
+            .scaleEffect(look.scale)
+            .opacity(look.opacity)
+            .animation(look.animation, value: pressed)
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { _ in
                     guard !pressed else { return }
@@ -148,23 +170,27 @@ struct OutputDevicePicker: View {
 /// the button that matches it.
 struct UpdateStatusView: View {
     @ObservedObject var updater: Updater
+    /// Tells VoiceOver how a check asked for here came out.
+    var announce: (String) -> Void = Announcement.say
 
     var body: some View {
         LabeledContent {
             controls
         } label: {
             Text("Version \(AppVersion.current)")
-            Text(statusText)
+            Text(Self.text(for: updater.status, waitingForQuiet: updater.isWaitingForQuiet))
         }
     }
 
-    private var statusText: String {
-        switch updater.status {
+    /// The line under the version. `waitingForQuiet`: an update found is
+    /// one ThockBox installs by itself, later.
+    static func text(for status: Updater.Status, waitingForQuiet: Bool) -> String {
+        switch status {
         case .idle: "Checks GitHub for new releases."
         case .checking: "Checking…"
         case .upToDate: "You're up to date."
         case .available(let release):
-            updater.isWaitingForQuiet
+            waitingForQuiet
                 ? "Version \(release.version) installs itself once nobody is using the Mac."
                 : "Version \(release.version) is available."
         case .downloading: "Downloading…"
@@ -173,9 +199,26 @@ struct UpdateStatusView: View {
         }
     }
 
+    /// A check asked for with the button, and its answer told to VoiceOver:
+    /// it shows in the line beside the button, where VoiceOver isn't. The
+    /// checks ThockBox makes by itself don't come this way and say nothing.
+    @MainActor
+    static func checkNow(_ updater: Updater, announce: (String) -> Void) async {
+        // Pressed again while the first press waits: the same check, and
+        // the answer that press will give. Each used to give it again.
+        guard !updater.answerIsAwaited else { return }
+        updater.answerIsAwaited = true
+        defer { updater.answerIsAwaited = false }
+        await updater.check(userInitiated: true)
+        // One of ThockBox's own may have been under way, and this press
+        // started no second one: "Checking…" was all that was said.
+        await updater.checkEnded()
+        announce(text(for: updater.status, waitingForQuiet: updater.isWaitingForQuiet))
+    }
+
     @ViewBuilder private var controls: some View {
         switch updater.status {
-        case .checking, .downloading, .installing:
+        case .downloading, .installing:
             ProgressView().controlSize(.small)
         case .available(let release):
             HStack {
@@ -190,7 +233,14 @@ struct UpdateStatusView: View {
                     .buttonStyle(.borderedProminent)
             }
         default:
-            Button("Check Now") { Task { await updater.check(userInitiated: true) } }
+            // The button stays through the check, beside the spinner. It
+            // used to give way to it, and took the keyboard's and
+            // VoiceOver's place on the page away with it; a press during
+            // the check starts no second one.
+            HStack {
+                if updater.status == .checking { ProgressView().controlSize(.small) }
+                Button("Check Now") { Task { await Self.checkNow(updater, announce: announce) } }
+            }
         }
     }
 }
@@ -302,13 +352,15 @@ struct MutedAppsList: View {
 struct ShortcutRecorder: View {
     @ObservedObject var state: AppState
     /// Why the last combination was refused, so the page can say what works.
-    @Binding var refusal: String?
+    @Binding var refusal: Recording.Refusal?
     /// Which shortcut this records; the on/off one unless given.
     var shortcut: Binding<Shortcut?>? = nil
     /// What Reset goes back to; nil means the shortcut can be cleared.
     var standard: Shortcut? = .standard
     /// What VoiceOver calls this recorder; matches its row title.
     var title: String = "Turn sounds on or off"
+    /// Tells VoiceOver what a key came to.
+    var announce: (String) -> Void = Announcement.say
     @State private var monitor: Any?
 
     private var value: Binding<Shortcut?> {
@@ -321,22 +373,16 @@ struct ShortcutRecorder: View {
             // column whether or not it has something to clear.
             if monitor == nil && value.wrappedValue != standard {
                 Button {
-                    // Going back to the standard keys takes them from any
-                    // other shortcut recorded on them since; two the same
-                    // would leave that one dead.
-                    if let standard {
-                        if state.nextSetShortcut == standard { state.nextSetShortcut = nil }
-                        if state.volumeUpShortcut == standard { state.volumeUpShortcut = nil }
-                        if state.volumeDownShortcut == standard { state.volumeDownShortcut = nil }
-                    }
-                    value.wrappedValue = standard
+                    announce(Self.reset(shortcut, to: standard, in: state))
                 } label: {
                     Image(systemName: standard == nil ? "xmark.circle.fill" : "arrow.counterclockwise.circle.fill")
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
-                .help(standard == nil ? "Clear" : "Reset to \(standard?.display ?? "")")
+                .help(Self.resetHelp(standard?.named(by: state.keyName)).shown)
                 .accessibilityLabel(standard == nil ? "Clear Shortcut for \(title)" : "Reset Shortcut for \(title)")
+                // After the tip, which a voice is given too: the keys by name.
+                .accessibilityHint(Self.resetHelp(standard?.named(by: state.keyName)).spoken)
             }
             Button {
                 monitor == nil ? start() : stop()
@@ -345,7 +391,8 @@ struct ShortcutRecorder: View {
                     .frame(minWidth: 76)
             }
             .accessibilityLabel(monitor == nil ? title : "Recording \(title)")
-            .accessibilityValue(monitor == nil ? (value.wrappedValue?.spoken ?? "None") : "Press the new keys")
+            .accessibilityValue(monitor == nil ? (value.wrappedValue?.spoken ?? "None")
+                                               : "Press the new keys, or Escape to cancel")
         }
         .onDisappear { stop() }
         // Recording turns the shortcut off; don't leave it off while the
@@ -366,34 +413,66 @@ struct ShortcutRecorder: View {
         }
     }
 
+    /// Puts a shortcut back to `standard`, or clears one that has none,
+    /// and returns what VoiceOver is told: the button is gone once it's
+    /// pressed, and nothing said what it had done. `shortcut` is the one
+    /// a recorder is for; nil is the one that turns sounds on or off.
+    static func reset(_ shortcut: Binding<Shortcut?>?, to standard: Shortcut?, in state: AppState) -> String {
+        guard let standard else {
+            shortcut?.wrappedValue = nil
+            return "Shortcut cleared."
+        }
+        // Going back to the standard keys takes them from any other
+        // shortcut recorded on them since; two the same would leave that
+        // one dead. Which one is said: it wasn't the one asked about.
+        var left: [String] = []
+        if state.nextSetShortcut == standard {
+            state.nextSetShortcut = nil
+            left.append("Next switch set")
+        }
+        if state.volumeUpShortcut == standard {
+            state.volumeUpShortcut = nil
+            left.append("Volume up")
+        }
+        if state.volumeDownShortcut == standard {
+            state.volumeDownShortcut = nil
+            left.append("Volume down")
+        }
+        // Under the name the layout in use gives its key, which can be
+        // another than when ThockBox started.
+        let named = standard.named(by: state.keyName)
+        if let shortcut { shortcut.wrappedValue = named } else { state.toggleShortcut = named }
+        return (["Reset to \(named.spoken)."] + left.map { "\($0) has no shortcut now." }).joined(separator: " ")
+    }
+
+    /// What the button that puts a shortcut back says it does, to someone
+    /// pointing at it and to VoiceOver.
+    static func resetHelp(_ standard: Shortcut?) -> (shown: String, spoken: String) {
+        guard let standard else { return ("Clear", "Clear") }
+        return ("Reset to \(standard.display)", "Reset to \(standard.spoken)")
+    }
+
     private func start() {
         refusal = nil
         state.recordingShortcut = title
+        announce(Recording.startedSpoken)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == 53 { // Esc
+            let outcome = Recording.outcome(of: event, current: value.wrappedValue, taken: state.allShortcuts)
+            switch outcome {
+            case .cancelled:
                 stop()
-            } else if let recorded = Shortcut(event: event) {
-                if takenByTheOther(recorded) {
-                    NSSound.beep()
-                    refusal = "\(recorded.display) is already another ThockBox shortcut."
-                } else {
-                    value.wrappedValue = recorded
-                    stop()
-                }
-            } else if !event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
-                // A real attempt that would clash: say what works.
+            case .recorded(let recorded):
+                value.wrappedValue = recorded
+                stop()
+            case .refused(let shown, let spoken):
                 NSSound.beep()
-                refusal = Shortcut.requirement
-            } else {
-                NSSound.beep()
+                if let shown { refusal = Recording.Refusal(shown: shown, spoken: spoken) }
+            case .held:
+                break
             }
+            if let words = outcome.spoken { announce(words) }
             return nil
         }
-    }
-
-    /// Two shortcuts can't be the same keys.
-    private func takenByTheOther(_ recorded: Shortcut) -> Bool {
-        recorded != value.wrappedValue && state.allShortcuts.contains(recorded)
     }
 
     /// `releasing` is false when another row took over the recording.

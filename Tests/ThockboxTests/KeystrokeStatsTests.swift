@@ -21,6 +21,38 @@ final class KeystrokeStatsTests: XCTestCase {
         return c.date!
     }
 
+    /// Counts no keyboard has reached, in settings written by hand or
+    /// damaged: each is taken as the most a count can be, and one below
+    /// zero as none. Counted on from, added up or averaged they were past
+    /// what a number holds, which crashed ThockBox at the next key, or
+    /// when the menu or the Activity page showed them.
+    func testCountsNoKeyboardReachedAreShownAndCountedOn() {
+        defaults.set(Int.max, forKey: "statsToday")
+        defaults.set(Int.max, forKey: "statsTotal")
+        defaults.set("2026-11-21", forKey: "statsTodayStamp")
+        defaults.set(Array(repeating: Int.max, count: 24), forKey: "statsTodayByHour")
+        defaults.set(45.0, forKey: "statsTypingSeconds")
+        defaults.set(["2026-11-20": Int.max, "2026-11-19": Int.max, "2026-11-18": Int.min], forKey: "statsHistory")
+        defaults.set(["2026-11-17": Int.max], forKey: "statsHistoryLeaving")
+
+        var stats = KeystrokeStats(defaults: defaults, now: day("2026-11-21"))
+        let most = KeystrokeStats.mostKeys
+        XCTAssertEqual([stats.today, stats.total], [most, most])
+        stats.record(now: day("2026-11-21"))
+        XCTAssertEqual([stats.today, stats.total], [most + 1, most + 1], "and counted on from there")
+        XCTAssertEqual(stats.dailyAverage, most, "the day below zero isn't one with typing")
+        XCTAssertEqual(stats.bestDay?.count, most + 1)
+        XCTAssertNotNil(stats.wordsPerMinute)
+        XCTAssertEqual(stats.lastWeek(now: day("2026-11-21")).map(\.count), [0, 0, 0, 0, most, most, most + 1])
+        XCTAssertTrue(stats.csv().contains("2026-11-18,0\n"), stats.csv())
+
+        // The next day, with the day that was leaving back among the rest.
+        stats.record(now: day("2026-11-22"))
+        XCTAssertEqual(stats.today, 1)
+        XCTAssertEqual(stats.total, most + 2)
+        XCTAssertEqual(stats.dailyAverage, most, "three days at the most, and one a key over")
+    }
+
     /// The date can go back: flying west over midnight, or the clock set
     /// back. The day gone back to carries on from its count; it used to
     /// start again at zero, and the next midnight then replaced what had

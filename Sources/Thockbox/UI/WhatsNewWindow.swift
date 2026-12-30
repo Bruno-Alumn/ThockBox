@@ -187,12 +187,7 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
             self?.window?.close()
         })
         host.sizingOptions = .preferredContentSize
-        let window = NSWindow(contentViewController: host)
-        window.title = "What's New in ThockBox"
-        window.titleVisibility = .hidden
-        window.styleMask = [.titled, .closable]
-        window.isReleasedWhenClosed = false
-        window.delegate = self
+        let window = Self.window(showing: host, delegate: self)
         self.window = window
         NSApp.setActivationPolicy(.regular)
         // Its full size before centering: SwiftUI sizes the window later,
@@ -204,8 +199,105 @@ final class WhatsNewWindow: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// The window, not yet on screen.
+    static func window(showing content: NSViewController, delegate: NSWindowDelegate?) -> NSWindow {
+        let window = ClosedByEscape(contentViewController: content)
+        window.title = "What's New in ThockBox"
+        window.titleVisibility = .hidden
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        window.delegate = delegate
+        return window
+    }
+
     func windowWillClose(_ notification: Notification) {
         MainWindow.backToMenuBar(closing: notification.object as? NSWindow)
+    }
+}
+
+/// A window with something to read and a Done button, which Escape closes
+/// as Done does. Left to itself a window passes Escape by: with nothing in
+/// it that takes keys, the press comes to the window, which does nothing
+/// with it but sound the alert.
+final class ClosedByEscape: NSWindow {
+    static let escape: UInt16 = 53
+
+    /// Escape on its own, or Command-period: the two keys that mean
+    /// Cancel. Escape with a modifier held is something else (⌥⌘Esc is
+    /// Force Quit). The period goes by its character: it's another key on
+    /// other layouts.
+    ///
+    /// `typed` is what the key types with Command held, which is what
+    /// menus go by for their own shortcuts: a Russian or Hebrew layout
+    /// types Latin then, and "Dvorak – QWERTY ⌘" types QWERTY.
+    ///
+    /// With Shift held too it's the period only where the period takes
+    /// Shift, as on a French layout. Command drops Shift on a U.S. one,
+    /// so the key for ">" types "." with both held, and isn't it. `alone`
+    /// is what the key types with Command and no Shift, where the layout
+    /// can say: Shift is the period's if that's something else. (Not by
+    /// what Shift types without Command: on a Tifinagh layout that's ">",
+    /// and the period takes Shift only with Command held.) Where it can't
+    /// say, `plain` stands in: what the key types with Shift and no
+    /// Command, a period on the French layout and its like.
+    static func closes(keyCode: UInt16, typed: String? = nil, plain: String? = nil, alone: String? = nil,
+                       flags: NSEvent.ModifierFlags) -> Bool {
+        let held = flags.intersection([.command, .control, .option, .shift])
+        if keyCode == escape { return held.isEmpty }
+        guard typed == ".", held.subtracting(.shift) == [.command] else { return false }
+        guard held.contains(.shift) else { return true }
+        if let alone { return alone != "." }
+        return plain == "."
+    }
+
+    /// Caps Lock is no part of Command-period, and changes what the
+    /// event says was typed: with it on, Command and the period's key
+    /// type Ю on a "Russian – PC" layout and ">" or ":" on others, and
+    /// did nothing, while Command-slash types "." on a Kyrgyz one and
+    /// closed the window. With Caps Lock on, the layout is asked what the
+    /// key types without it (`typing`, which holds Command and Shift as
+    /// the event does); where it can't say, the event stands.
+    private static func closes(_ event: NSEvent, keyName: Shortcut.KeyName = Shortcut.layoutKeyName,
+                               typing: Shortcut.KeyName = Shortcut.layoutTyped) -> Bool {
+        let flags = event.modifierFlags
+        var typed = event.characters, plain = event.charactersIgnoringModifiers
+        if flags.contains(.capsLock) {
+            typed = typing(event.keyCode, flags.intersection([.command, .shift])) ?? typed
+            plain = typing(event.keyCode, flags.intersection(.shift)) ?? plain
+        }
+        return closes(keyCode: event.keyCode, typed: typed, plain: plain,
+                      alone: flags.contains(.shift) ? keyName(event.keyCode, .command) : nil, flags: flags)
+    }
+
+    /// Whether a key offered as a command is one the window takes: the
+    /// press of Command-period.
+    static func takesAsCommand(_ event: NSEvent, keyName: Shortcut.KeyName = Shortcut.layoutKeyName,
+                               typing: Shortcut.KeyName = Shortcut.layoutTyped) -> Bool {
+        event.type == .keyDown && event.modifierFlags.contains(.command)
+            && closes(event, keyName: keyName, typing: typing)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if Self.closes(event) {
+            close()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    /// A key with Command held is offered as a command first, to the
+    /// window and then to the menu bar. Command-period was nobody's, and
+    /// came back as a key press that nothing took: the alert sound.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard Self.takesAsCommand(event) else { return super.performKeyEquivalent(with: event) }
+        close()
+        return true
+    }
+
+    /// What Escape and Command-period are for wherever keys are read as
+    /// commands, as in a text field.
+    override func cancelOperation(_ sender: Any?) {
+        close()
     }
 }
 

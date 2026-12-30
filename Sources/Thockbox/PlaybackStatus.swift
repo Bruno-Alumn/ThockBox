@@ -135,6 +135,14 @@ enum PlaybackStatus: Equatable {
         }
     }
 
+    /// The title as VoiceOver is given it: the same words, with the day
+    /// and the month of a timed off in full. "Wed" and "Jun" are for the
+    /// eye, and a voice reads them as they stand.
+    func spokenTitle(now: Date = Date(), calendar: Calendar = .current) -> String {
+        guard case .off(_, let until?) = self else { return title }
+        return "Sounds off until \(Self.resumeTime(until, now: now, calendar: calendar, spoken: true))"
+    }
+
     /// When a timed off ends, in as few words as leave no doubt which day.
     /// A script can set it days ahead, and the Shortcuts action's 24 hours
     /// ends at the time it is now: "Sounds off until 14:30", read at 14:30.
@@ -143,8 +151,9 @@ enum PlaybackStatus: Equatable {
     /// the day of the week, and past a week the date. Not "tomorrow": the
     /// line isn't written again at midnight, when that stops being true.
     /// `bareTimePrefix` goes before a time that stands alone ("at 14:30").
+    /// `spoken` is for VoiceOver: the day and the month in full.
     static func resumeTime(_ until: Date, now: Date = Date(), calendar: Calendar = .current,
-                           bareTimePrefix: String = "") -> String {
+                           bareTimePrefix: String = "", spoken: Bool = false) -> String {
         let style = Date.FormatStyle(locale: calendar.locale ?? .current, calendar: calendar, timeZone: calendar.timeZone)
         let today = calendar.startOfDay(for: now)
         let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: until)).day ?? 0
@@ -152,10 +161,11 @@ enum PlaybackStatus: Equatable {
             return bareTimePrefix + until.formatted(style.hour().minute())
         }
         // Six days on at most: a week on is today's name again.
-        if days < 7 { return until.formatted(style.weekday(.abbreviated).hour().minute()) }
+        if days < 7 { return until.formatted(style.weekday(spoken ? .wide : .abbreviated).hour().minute()) }
         let sameYear = calendar.component(.year, from: until) == calendar.component(.year, from: now)
-        return until.formatted(sameYear ? style.month(.abbreviated).day().hour().minute()
-                                        : style.year().month(.abbreviated).day().hour().minute())
+        let month: Date.FormatStyle.Symbol.Month = spoken ? .wide : .abbreviated
+        return until.formatted(sameYear ? style.month(month).day().hour().minute()
+                                        : style.year().month(month).day().hour().minute())
     }
 
     /// One sentence of explanation, when the title alone isn't enough.

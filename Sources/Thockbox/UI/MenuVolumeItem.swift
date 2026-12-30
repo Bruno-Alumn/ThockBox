@@ -27,9 +27,21 @@ final class MenuVolumeItem: NSObject {
     /// Whether this opening already has its new slider; the menu calls
     /// back several times per opening, as its items arrive.
     private var isFresh = false
-    private var slider = NSSlider()
+    private var slider: NSSlider = VolumeSlider()
     private weak var state: AppState?
     private var unsaved: Float?
+    /// A sample that's due once the knob has stopped being stepped.
+    private var duePreview: DispatchWorkItem?
+    var previewIsDue: Bool { duePreview != nil }
+    /// How many samples were played for a new volume (for tests).
+    private(set) var previews = 0
+    /// How long after a step its sample plays: long enough that a run of
+    /// steps is one sample. (A variable so tests need not wait for it.)
+    var previewDelay: TimeInterval = 0.3
+    /// The event the app is on as the slider sends its action, and the
+    /// trackpad's tap at each tenth: here so tests can stand in for them.
+    var currentEvent: () -> NSEvent.EventType? = { NSApp.currentEvent?.type }
+    var tap: () -> Void = { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
     /// Where the knob was, for a trackpad tap at each 10% (as in Settings).
     private var lastValue: Double = 0.55
 
@@ -78,7 +90,7 @@ final class MenuVolumeItem: NSObject {
     }
 
     private func makeItem() {
-        slider = NSSlider(value: 0.55, minValue: 0, maxValue: 1, target: self, action: #selector(slid(_:)))
+        slider = VolumeSlider(value: 0.55, minValue: 0, maxValue: 1, target: self, action: #selector(slid(_:)))
         slider.isContinuous = true
         slider.controlSize = .small
         slider.setAccessibilityLabel("Volume")
@@ -97,17 +109,53 @@ final class MenuVolumeItem: NSObject {
     }
 
     @objc private func slid(_ sender: NSSlider) {
-        if SliderDetents.crossed(from: lastValue, to: sender.doubleValue, in: 0...1, step: 0.1) {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        }
+        if SliderDetents.crossed(from: lastValue, to: sender.doubleValue, in: 0...1, step: 0.1) { tap() }
         lastValue = sender.doubleValue
         unsaved = sender.floatValue
         // VoiceOver says "55%", as it does for the slider in Settings. A
         // slider that runs from 0 to 1 otherwise gives it the number, 0.55.
         sender.setAccessibilityValueDescription(SpokenValue.percent(sender.floatValue))
         state?.engine.volume = sender.floatValue
-        // Play a sample once the knob is let go, so the new level can be heard.
-        if NSApp.currentEvent?.type == .leftMouseUp { state?.playSwitchPreview() }
+        switch Self.preview(dragged: (sender as? VolumeSlider)?.isDragged == true, event: currentEvent()) {
+        case .now:
+            duePreview?.cancel()
+            duePreview = nil
+            playPreview()
+        case .soon:
+            duePreview?.cancel()
+            let due = DispatchWorkItem { [weak self] in
+                self?.duePreview = nil
+                self?.playPreview()
+            }
+            duePreview = due
+            DispatchQueue.main.asyncAfter(deadline: .now() + previewDelay, execute: due)
+        case .none:
+            // The mouse has the knob, and gets its sample when it lets go:
+            // one still due from a step just before isn't played in the
+            // middle of the drag.
+            duePreview?.cancel()
+            duePreview = nil
+        }
+    }
+
+    private func playPreview() {
+        previews += 1
+        state?.playSwitchPreview()
+    }
+
+    /// When a sample plays, so the new level can be heard.
+    enum Preview: Equatable {
+        case now, soon, none
+    }
+
+    /// With the mouse, once the knob is let go. Moved any other way, a
+    /// moment after it stops: by VoiceOver, which steps it a tenth at a
+    /// time, by the arrow keys or by scrolling. Those used to play nothing,
+    /// so the level they set could only be heard by closing the menu and
+    /// typing.
+    static func preview(dragged: Bool, event: NSEvent.EventType?) -> Preview {
+        guard dragged else { return .soon }
+        return event == .leftMouseUp ? .now : .none
     }
 
     private func closed(_ menu: NSMenu?) {
@@ -116,5 +164,26 @@ final class MenuVolumeItem: NSObject {
         guard let value = unsaved else { return }
         unsaved = nil
         state?.saveVolume(value)
+    }
+}
+
+/// The menu's slider, which knows while the mouse has hold of it. What
+/// moved the knob can't be told from the event the app is on: a step from
+/// VoiceOver isn't one, and leaves the last one standing, a click as likely
+/// as not.
+final class VolumeSlider: NSSlider {
+    private(set) var isDragged = false
+
+    /// Returns when the button is let go: the slider follows the mouse
+    /// from in here, sending its action as it goes and once more at the end.
+    override func mouseDown(with event: NSEvent) {
+        held { super.mouseDown(with: event) }
+    }
+
+    /// Runs `follow` with the slider saying the mouse has hold of it.
+    func held(_ follow: () -> Void) {
+        isDragged = true
+        defer { isDragged = false }
+        follow()
     }
 }

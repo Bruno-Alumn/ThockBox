@@ -21,6 +21,11 @@ final class PlaybackStatusTests: XCTestCase {
         XCTAssertTrue(status(secure: "Terminal").needsAttention)
         XCTAssertFalse(status(enabled: false).needsAttention, "turning sounds off is a choice")
         XCTAssertFalse(status(mute: .call).needsAttention)
+        // What asks for attention has nothing in it that's said another
+        // way (a day, a time, a shortcut): its title is read as it is.
+        for problem in [status(trusted: false), status(secure: "Terminal")] {
+            XCTAssertEqual(problem.spokenTitle(), problem.title)
+        }
     }
 
     /// The menu bar icon only looks "on" when keys actually make a sound.
@@ -80,6 +85,28 @@ final class PlaybackStatusTests: XCTestCase {
         XCTAssertFalse(aWeekOn.contains("2027"), "this year goes without saying")
         let nextYear = text(try date(3, 9, month: 1, year: 2028), at: afternoon)
         XCTAssertTrue(nextYear.contains("Jan 3") && nextYear.contains("2028"), nextYear)
+
+        // As VoiceOver is given it: the day and the month in full. "Wed"
+        // and "Jun" are for the eye, and a voice reads them as they are.
+        func said(_ until: Date, at now: Date, prefix: String = "") -> String {
+            PlaybackStatus.resumeTime(until, now: now, calendar: calendar, bareTimePrefix: prefix, spoken: true)
+                .replacingOccurrences(of: "\u{202F}", with: " ")
+        }
+        XCTAssertEqual(said(try date(1, 15, 30), at: afternoon, prefix: "at "), "at 3:30 PM", "a time is a time")
+        let saidADayOn = said(try date(2, 14, 30), at: afternoon, prefix: "at ")
+        XCTAssertTrue(saidADayOn.hasPrefix("Wednesday") && saidADayOn.hasSuffix("2:30 PM"), saidADayOn)
+        XCTAssertTrue(said(try date(7, 9), at: afternoon).hasPrefix("Monday"))
+        let saidAWeekOn = said(try date(8, 9), at: afternoon)
+        XCTAssertTrue(saidAWeekOn.contains("June 8") && saidAWeekOn.hasSuffix("9:00 AM") && !saidAWeekOn.contains("2027"), saidAWeekOn)
+        let saidNextYear = said(try date(3, 9, month: 1, year: 2028), at: afternoon)
+        XCTAssertTrue(saidNextYear.contains("January 3") && saidNextYear.contains("2028"), saidNextYear)
+        let off = PlaybackStatus.off(shortcut: "⌃⌘K", until: try date(2, 14, 30))
+        XCTAssertEqual(off.spokenTitle(now: afternoon, calendar: calendar).replacingOccurrences(of: "\u{202F}", with: " "),
+                       "Sounds off until \(saidADayOn)")
+        // The rest is said as it's shown.
+        for other in [PlaybackStatus.needsAccess, .off(shortcut: "⌃⌘K"), .blocked(app: "Terminal"), .muted(.call), .playing(pack: "Cream")] {
+            XCTAssertEqual(other.spokenTitle(), other.title)
+        }
 
         // What the menu and the sidebar show.
         let now = Date()

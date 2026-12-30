@@ -53,7 +53,12 @@ final class CalendarMonitorTests: XCTestCase {
             CalendarMonitor.CalendarInfo(id: $0, title: $0, account: "iCloud")
         }
         XCTAssertEqual(CalendarMonitor.summary(calendars, ignoring: []), "All")
-        XCTAssertEqual(CalendarMonitor.summary(calendars, ignoring: ["holidays"]), "2 of 3")
+        XCTAssertEqual(CalendarMonitor.summary(calendars, ignoring: ["holidays"], locale: Locale(identifier: "en_US")), "2 of 3")
+        // In the region's digits, as the numbers beside it are.
+        XCTAssertEqual(CalendarMonitor.summary(calendars, ignoring: ["holidays"], locale: Locale(identifier: "en@numbers=arab")), "٢ of ٣")
+        XCTAssertEqual(CalendarMonitor.summary(calendars, ignoring: ["holidays"], locale: Locale(identifier: "hi_IN@numbers=deva")),
+                       "२ of ३")
+        XCTAssertEqual(CalendarMonitor.summary(calendars, ignoring: [], locale: Locale(identifier: "en@numbers=arab")), "All")
         XCTAssertEqual(CalendarMonitor.summary(calendars, ignoring: ["work", "home", "holidays"]), "None")
         XCTAssertEqual(CalendarMonitor.summary(calendars, ignoring: ["gone"]), "All",
                        "a removed calendar doesn't count against the others")

@@ -3,6 +3,290 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.3
+
+- Two counts under Muting are written in your region's digits, like
+  the numbers beside them: how many calendars count ("2 of 3") and how
+  many apps are playing ("2 apps"). They were in Western digits
+  wherever the Mac was set up.
+
+- VoiceOver is given words where it was given abbreviations and
+  symbols: the day and month in full when sounds are off until a later
+  day ("Wednesday", "June 8") in the sidebar and under the switch in
+  Settings, and for the best day on the Activity page; the keys by
+  name in the line under the shortcuts and in the tip on a shortcut's
+  Reset button, which had ⌃ ⌘ ⌥ and "Esc". What is shown is unchanged.
+
+- When a set can't be added because of ThockBox's own folder, it says
+  so in its own words, with where the folder is. It used to pass on
+  the system's ("The file “Sounds” couldn’t be saved in the folder
+  “ThockBox”…"), or a number in brackets. A full disk is called that.
+  And a file that isn't a settings file at all is refused as "not a
+  ThockBox settings file", like any other that isn't one.
+
+- A recording with nothing in it to play isn't taken into a set. One
+  that opens and says how long it is, with no sound after that (a copy
+  that stopped part-way), was taken at its word: alone, it made a set
+  that was added, selected, and silent on every key. It's left out
+  like any file that isn't audio, and a set that lists it is refused
+  by name.
+
+- Two sets chosen or dropped together are no longer added as one. The
+  pack.json of each was passed over and the recordings of both were
+  given keys by their file names, under the first one's name; sets
+  with their sounds in folders weren't added at all, with "No audio
+  files found". ThockBox now says which is a set of its own, and to
+  add it by itself. Folders of plain recordings still go together
+  into one set, and everything in one set's folder, dropped together,
+  is that set.
+
+- A Mechvibes pack that cuts its keys from one recording no longer
+  gives a key the whole recording when the key's timing is missing or
+  can't be read: that key played every key in it. It's left to the
+  pack's other sounds. One click for every key, cut shorter for some
+  or not, is still a key's sound whole. And a key with a press and no
+  release (null) keeps its press.
+
+- A set kept somewhere else, with a link to it among your sets, is
+  exported as the set. It was exported as the link, which leads
+  nowhere on another Mac. And a set can't be exported into its own
+  folder, where the copy went on into its own copy until the path was
+  too long.
+
+- A set's recordings can come to ten minutes in all, whichever way
+  it's added. Each could be ten seconds and there could be five
+  hundred, read whole when the set was chosen and at every launch
+  (about 1.9 GB). And a pack.json or config.json of more than 4 MB
+  isn't read: one of any size was, into memory.
+
+- In a folder of recordings, a recording's name is cut to fit when
+  it's longer here than on the disk it came from (a USB stick keeps
+  accents in one piece that a Mac's disk writes apart). The set wasn't
+  added, and the reason given was the disk's.
+
+- Recordings with one name in two folders are both added when the name
+  is as long as a file's name can be. The second is kept as "2-" and
+  the name, which was then too long: the set wasn't added, and the
+  reason given was the disk's. The name is cut to fit, and the
+  recording still plays for the key its whole name says.
+
+- A set is added when a link among your sets has the name its folder
+  would get and leads to a folder that's gone (a set kept on a drive
+  that's unplugged). It was refused, in the disk's words; the set gets
+  the next name that's free.
+
+- An update that starts installing while ThockBox is checking for one
+  is left to finish. The check, when it came back, put "Version … is
+  available" and its Install button over the download under way, and a
+  click there started a second install beside the first.
+
+- Mouse clicks and scrolling bring a stopped sound engine back, as a
+  key does. If the engine had stopped though sounds were on (sound that
+  wasn't ready after a wake, with nothing else to play through), only a
+  key started it again: with the mouse alone in use, clicks and
+  scrolling stayed silent until something was typed.
+
+- A set exported from one Mac and added on another keeps its place in
+  the settings brought with it. The second of two sets with one name is
+  "…-2" behind the scenes, and arrived on the other Mac without the
+  number: the apps given that set, or the set selected, went on playing
+  another. It now keeps the id it had wherever that's free.
+
+- A shortcut is shown under the key's name on the keyboard layout in use,
+  from the moment the layout is changed.
+  It kept the name it was recorded under: after a change of layout, or
+  with settings brought from a Mac on another, Settings and the menu
+  named a key that did nothing (⌃⌘Y from a Dvorak layout is ⌃⌘T on a
+  U.S. one). The shortcut itself is the same keys as before. One on
+  F13 to F20, Enter, Clear or Help that was set in 2.0.1 or earlier,
+  and showed as ⌃ and an empty box ever since, has its name too; so
+  has any other saved with nothing to see in its name, as "Key 110".
+  The tip on a shortcut's Reset button names the keys it goes back to
+  by the layout in use as well, where it could go on naming the ones
+  of the layout before.
+
+- VoiceOver says the key of a shortcut on an accent key: "Control
+  Command Caron" for ⌃⌘ˇ on a Czech layout, and likewise ˆ, ˉ, and the
+  apostrophe that is a letter on a Ukrainian one. It said the modifiers
+  and no key. And it's told what a shortcut's Reset or Clear button
+  did, with which other shortcut gave up those keys, if one had them:
+  the button is gone once it's pressed, and nothing was said.
+
+- A shortcut names its key so it can be told from the others. The
+  number pad's keys are "Keypad 1" and so on, where ⌃ with the pad's 1
+  and ⌃1 both showed as ⌃1. A Greek layout's ς and a Turkish one's ı
+  keep their own letter, where each showed as the capital it shares
+  with another key (Σ, I). A key that types a mark, like the vowel signs
+  of a Thai or Devanagari layout, shows it on a dotted circle, where it
+  sat on the ⌃ before it; so does one that types a letter that joins
+  the same way (Thai's and Lao's "am"), and a mark that stands apart
+  (three of a Myanmar layout's signs). And VoiceOver names the
+  punctuation of other layouts (§ ´ ¨ ¡ ¥) as it does a comma.
+
+- With **Scrolling** sounds on, every tick is the same soft tick, and
+  typing after it sounds as it should. The first eight ticks after typing
+  came out nearly three times as loud as the ones that followed, and the
+  first eight keys after scrolling quieter than the rest, by about a
+  third. Mouse clicks were a little off in the same way.
+
+- A set with a trim of its own (`"gainDb"` in its pack.json) plays at
+  that level from its first key. After a switch from another set, as
+  when an app with a set of its own comes to the front, the first keys
+  still played at the other set's level.
+
+- A recording with damaged samples no longer spoils its set. A
+  floating-point WAV can hold values that aren't sound at all ("not a
+  number", or one far beyond full scale). One such sample made every key
+  of the set silent, or was sent to the speakers with each press of its
+  key. They are now played as silence, in sets of your own and in
+  Mechvibes packs.
+
+- Keystroke counts that no keyboard has reached, in settings written by
+  hand or damaged, no longer crash ThockBox. Counted on from, or added
+  up for the menu and the Activity page, they came to more than a number
+  holds: it quit at the next key, or as the page opened. Each is now
+  taken as the most a count can be.
+
+- The Activity page names your best day wherever you are. Where the
+  clocks go forward at midnight (Cairo, Beirut, Havana, Santiago), the
+  day they do has no midnight, and the page showed that day as
+  "2026-04-24", and never as "today".
+
+- Sounds that come back while the Mac sleeps are started afresh when
+  it wakes. A mute can end as the lid closes (the music stops, a call
+  lets go of the microphone): the sound engine was started there and
+  then, ran through the sleep, and was left as it was on waking, which
+  could leave the first seconds of typing after it silent. The check
+  for an engine that plays nothing had spent its three tries during the
+  sleep as well, so one that stalled after the wake stayed silent until
+  sounds were turned off and on. And turning them off and on, which is
+  what's left if a wake is ever missed, works the first time when the
+  output changed meanwhile: it took two. The engine that starts is
+  looked after from then on as on a Mac that's awake: it's started
+  again when the output changes or a key finds it stopped, and a start
+  that fails is tried again. Each of those left it stopped until sounds
+  were turned off and on once more. And a picked output that wouldn't
+  start as the Mac went to sleep is tried afresh on waking: the tries
+  made before were counted on, so the first one after the wake could
+  send sound to the Mac's own output with the device there again. They
+  are counted afresh as the Mac goes to sleep, when sounds are turned
+  off or on, and when another output is picked, too: a try left
+  waiting as sounds were turned off, or on again, was made once the
+  engine was running, and started it over. And keys that find nothing
+  to start ask less and less often, up to once a minute. They made six
+  more tries as soon as the last six were over, some fifteen seconds
+  each time, for as long as the output stayed away.
+
+- With sounds for headphones only, a picked output that stops
+  answering doesn't play on the speakers. Sound goes to the Mac's own
+  output then, and that is the one asked whether it plays out loud,
+  and whose volume is used. It was still the picked one: headphones
+  that came back with a driver that didn't answer had keys playing on
+  the speakers, unmuted.
+
+- Sounds come back on the device there is. If the one ThockBox was
+  playing through left while sounds were off or muted (headphones put
+  back in their case) and the sound engine then failed to start on it,
+  it wasn't pointed anywhere else: keys could stay silent until a
+  device was plugged in or taken out.
+
+- An export of a set that can't be finished leaves nothing behind. If
+  the disk filled or was taken out part-way, the folder stayed with
+  the part that had been copied: it looked like the set and, added on
+  another Mac, was taken for a folder of loose recordings.
+
+- Settings exported over an earlier export replace it once they're
+  whole. The earlier file was emptied first, so a disk that filled up
+  part-way left neither the old settings nor the new.
+
+- A named pipe with a recording's name no longer leaves ThockBox waiting
+  for good. Opening one waits for something to write to it, so **Add Your
+  Own** on a folder that held one never finished, and a set among yours
+  that listed one stopped the app as it was chosen or at launch. Anything
+  that isn't a file is now passed over like a recording that can't be
+  read.
+
+- A set with a very long name can be added. A set's folder is named
+  after it, and a name longer than a folder's can be (some 250 letters
+  in a pack.json or a Mechvibes pack, or a folder of your own named in
+  84 Chinese or Japanese characters) was refused with an error about
+  the file name. The set keeps its whole name.
+
+- A set is listed whatever letters its name has. A few letters, in
+  Malayalam for one, join the character after them into one. Followed
+  by a "/" in a set's name, such a letter took the "/" into the name of
+  the set's folder: the set went into a folder inside another, and never
+  appeared in the list.
+
+- Only a licence comes along with a set. Adding a set took any file
+  named LICENSE with it, whatever its size, and exporting the set passed
+  it on: a disk image called LICENSE.dmg, say. One larger than 1 MB is
+  now left where it is, and a licence comes as its text alone, without
+  anything else the file carries (a resource fork). A licence that
+  can't be read no longer keeps the set from being added: the set comes
+  without it.
+
+- A recording comes into a set as its sound, and no more of it than
+  sound can be. Each was copied with whatever was attached to the file
+  (a resource fork, notes kept on it), and whatever its size: a file
+  that plays for half a second can hold anything else besides. What's
+  attached now stays behind, and a file over 64 MB (ten seconds at
+  192 kHz, 32 bits and eight channels come to 61 MB) is left out of a
+  folder of recordings; a set that lists one isn't added.
+
+- A Mechvibes pack's recordings are read once each, and up to about ten
+  minutes of them in all. Each was read whole whatever its length (ten
+  minutes took 254 MB, with ThockBox stopped while it was read), and
+  once more for every way the pack's config.json spelled its name. A
+  recording that takes a pack past ten minutes is passed over, like one
+  that's missing, and it's the same one each time: which were read
+  first changed from one launch to the next. A pack whose keys come to
+  more than ten minutes of sound once cut apart isn't added.
+
+- With **Increase Contrast** on in System Settings › Accessibility ›
+  Display, the menu bar icon is drawn solid while sounds are off or
+  muted. Dimmed, as it is otherwise, it was hard to find at all.
+
+- With **Reduce Motion** on, the app icon in the Welcome window dims
+  when pressed and no longer sinks.
+
+- Escape closes What's New, and so does Command-period, and Escape
+  closes the alert shown when macOS won't let ThockBox open at login.
+  No key closed that alert before: only a click on OK did.
+  Command-period is the same key with Caps Lock on, on every keyboard
+  layout.
+
+- While a shortcut is recorded, the Keys page says that Esc cancels.
+  VoiceOver is told so too, and what each key came to: recorded,
+  cancelled, or refused, with what would work. A key that was refused
+  used to get a beep and nothing else, and one held down a beep for
+  every moment it was held: now one.
+
+- VoiceOver says how **Check Now** and **Add Current Location** came
+  out: up to date or not, the place added by name, or what went wrong.
+  The answer used to appear beside the button and go unspoken. Check Now
+  also stays where it is during the check; it used to give way to a
+  spinner, and VoiceOver and the keyboard lost their place on the page.
+  Pressed while ThockBox is making a check of its own, it waits for
+  that one and says how it came out, and shows why if it failed. A
+  check that fails leaves an update already found where it is, ready
+  to install.
+
+- The volume slider in the menu plays a sample when VoiceOver moves it,
+  a moment after the last step, so the new level can be heard. Only
+  letting go of it with the mouse did.
+
+- With **Increase Contrast** on, the bars of the Activity charts are a
+  darker coral in the light appearance, where the usual coral is hard
+  to make out against white.
+
+- With the day's count or the typing speed beside the menu bar icon,
+  VoiceOver still says whose icon it is and whether sounds are on:
+  "ThockBox, sounds on, about 1,200 keystrokes today". It read the
+  text alone, "1.2K". As much of the count is said as is shown, however
+  the region writes it: with India's, 123,456 is "1.2L" and "about
+  1,20,000".
+
 ## 2.3.2
 
 - Switching to another app costs ThockBox far less. Each switch made macOS

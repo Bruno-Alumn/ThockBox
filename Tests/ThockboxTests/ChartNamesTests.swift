@@ -55,6 +55,49 @@ final class ChartNamesTests: XCTestCase {
         }
     }
 
+    /// The best day of the last thirty is named from its stamp. Some days
+    /// have no midnight: the clocks go forward at it in Cairo, Beirut,
+    /// Havana and Santiago. Asked for by its midnight, such a day wasn't
+    /// found, and the page read "9,412 on 2026-04-24"; on the day itself it
+    /// didn't say "today".
+    func testTheBestDayHasANameWhereTheDayHasNoMidnight() {
+        let locale = Locale(identifier: "en_US")
+        for (zone, stamp, name) in [("Africa/Cairo", "2026-04-24", "Friday, Apr 24"),
+                                    ("America/Havana", "2026-03-08", "Sunday, Mar 8"),
+                                    ("America/Santiago", "2026-09-06", "Sunday, Sep 6"),
+                                    ("America/New_York", "2026-11-01", "Sunday, Nov 1"),
+                                    ("Pacific/Kiritimati", "2026-01-01", "Thursday, Jan 1")] {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: zone)!
+            let parts = stamp.split(separator: "-").compactMap { Int($0) }
+            func time(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+                calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: day, hour: hour, minute: minute))!
+            }
+            XCTAssertEqual(ActivityPage.dayName(stamp, calendar: calendar, locale: locale, now: time(parts[2] + 3, 9)), name, zone)
+            XCTAssertEqual(ActivityPage.dayName(stamp, calendar: calendar, locale: locale, now: time(parts[2], 1, 30)), "today", zone)
+            XCTAssertEqual(ActivityPage.dayName(stamp, calendar: calendar, locale: locale, now: time(parts[2], 23, 59)), "today", zone)
+            XCTAssertEqual(ActivityPage.dayName(stamp, calendar: calendar, locale: locale, now: time(parts[2] + 1, 1, 30)), name,
+                           "\(zone), the day after")
+        }
+        // As VoiceOver is given it, the month is in full: "Nov" is for the eye.
+        var newYork = Calendar(identifier: .gregorian)
+        newYork.timeZone = TimeZone(identifier: "America/New_York")!
+        let later = newYork.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 9))!
+        let english = Locale(identifier: "en_US")
+        XCTAssertEqual(ActivityPage.dayName("2026-11-02", calendar: newYork, locale: english, now: later), "Monday, Nov 2")
+        XCTAssertEqual(ActivityPage.dayName("2026-11-02", calendar: newYork, locale: english, now: later, spoken: true), "Monday, November 2")
+        XCTAssertEqual(ActivityPage.dayName("2026-12-01", calendar: newYork, locale: english, now: later, spoken: true), "today")
+        XCTAssertEqual(ActivityPage.dayName("soon", calendar: newYork, locale: english, now: later, spoken: true), "soon")
+        // What isn't a day's stamp is shown as it is.
+        // Nor is a calendar asked for the day of a year no calendar has:
+        // a history written by hand can hold any number.
+        for stamp in ["", "soon", "2026-13-45", "2026-02-30", "2026-04", "2026-04-24-1", "2026-4-x",
+                      "9223372036854775807-01-01", "2026-9223372036854775807-01", "2026-01-9223372036854775807",
+                      "0-01-01", "10000-01-01", "2026-00-10", "2026-01-00"] {
+            XCTAssertEqual(ActivityPage.dayName(stamp), stamp)
+        }
+    }
+
     /// Each bar of the week's chart is named after its day, in the user's
     /// language, by the day it is where the user is: a bar that starts at
     /// midnight in Tokyo is still Sunday afternoon in Greenwich.

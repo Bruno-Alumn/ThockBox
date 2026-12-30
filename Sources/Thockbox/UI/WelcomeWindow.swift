@@ -120,7 +120,10 @@ struct WelcomeView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 // Not a Return default: Return belongs to the Try it field,
-                // where it plays the Return key's sound.
+                // where it plays the Return key's sound. Nor does Escape
+                // close the window, as it closes What's New: it's as likely
+                // to be tried there for its sound, and closing this window
+                // is saying that it's done with for good.
                 if state.accessibilityTrusted {
                     Button("Done", action: done)
                         .buttonStyle(.borderedProminent)

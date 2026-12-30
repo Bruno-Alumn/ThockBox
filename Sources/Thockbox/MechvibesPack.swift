@@ -39,21 +39,53 @@ enum MechvibesPack {
         if let definitions = config["definitions"] as? [String: Any],
            definitions.values.contains(where: { $0 is [String: Any] }) {
             let shared = config["audio_file"] as? String
-            for (code, value) in definitions {
+            // What each key says: its recording, and which parts of it are
+            // its press and its release.
+            var keys: [(keyClass: KeyClass, file: String, timing: [[Double]])] = []
+            for (code, value) in inOrder(definitions) {
                 guard let definition = value as? [String: Any],
                       let file = definition["audio_file"] as? String ?? shared else { continue }
-                let keyClass = keyClass(forCode: code)
-                let timing = (definition["timing"] as? [[Double]]) ?? []
-                if timing.isEmpty {
-                    clips.append(Clip(keyClass: keyClass, up: false, file: file, span: nil))
+                // Each part by itself: a release that isn't there (null)
+                // left the key without its press. Without a press that can
+                // be read there's no timing: a release alone is no key.
+                let pairs = (definition["timing"] as? [Any])?.map { $0 as? [Double] } ?? []
+                let timing = pairs.first.flatMap { $0 } == nil ? [] : pairs.map { $0 ?? [] }
+                keys.append((keyClass(forCode: code), file, timing))
+            }
+            func parts(_ timing: [[Double]]) -> [(up: Bool, span: ClosedRange<Double>)] {
+                timing.prefix(2).enumerated().compactMap { index, pair in
+                    pair.count == 2 && pair[1] > pair[0] ? (index == 1, pair[0]...pair[1]) : nil
                 }
-                for (index, pair) in timing.prefix(2).enumerated() where pair.count == 2 && pair[1] > pair[0] {
-                    clips.append(Clip(keyClass: keyClass, up: index == 1, file: file, span: pair[0]...pair[1]))
+            }
+            // By the file, however it's spelled ("a.wav", "./a.wav").
+            func path(_ file: String) -> String {
+                URL(fileURLWithPath: "/").appendingPathComponent(file).standardizedFileURL.path
+            }
+            // A recording that keys' presses are cut from in different
+            // places holds several keys. Presses that overlap are of one
+            // click, cut shorter for some.
+            var presses: [String: (firstEnd: Double, lastStart: Double)] = [:]
+            for key in keys {
+                guard let press = parts(key.timing).first(where: { !$0.up })?.span else { continue }
+                let so = presses[path(key.file)] ?? (press.upperBound, press.lowerBound)
+                presses[path(key.file)] = (min(so.firstEnd, press.upperBound), max(so.lastStart, press.lowerBound))
+            }
+            let severalKeys = Set(presses.filter { $0.value.firstEnd <= $0.value.lastStart }.keys)
+            for key in keys {
+                // No timing, or none that can be read, is the whole file:
+                // one click for every key, or a file of the key's own. Not
+                // the whole of a recording several keys are cut from, which
+                // is every key in it, played for this one.
+                if key.timing.isEmpty, !severalKeys.contains(path(key.file)) {
+                    clips.append(Clip(keyClass: key.keyClass, up: false, file: key.file, span: nil))
+                }
+                for (up, span) in parts(key.timing) {
+                    clips.append(Clip(keyClass: key.keyClass, up: up, file: key.file, span: span))
                 }
             }
         } else if let defines = config["defines"] as? [String: Any] {
             let sprite = config["sound"] as? String
-            for (code, value) in defines {
+            for (code, value) in inOrder(defines) {
                 let keyClass = Int(code).map(keyClass(forScancode:)) ?? .default
                 if let file = value as? String {
                     clips.append(Clip(keyClass: keyClass, up: false, file: file, span: nil))
@@ -70,8 +102,36 @@ enum MechvibesPack {
         return (name?.isEmpty == false ? name : nil, clips)
     }
 
-    static func importPack(from folder: URL, into directory: URL) throws -> String {
-        let plan = try plan(config: Data(contentsOf: folder.appendingPathComponent("config.json")))
+    /// A config.json's keys in the order of their names ("9" before "10").
+    /// As they come out of the file they're in a different order at each
+    /// launch, and the order decides which sounds are numbered first and
+    /// which recordings there's still room for: the same pack was added
+    /// one time and refused the next.
+    static func inOrder(_ keys: [String: Any]) -> [(key: String, value: Any)] {
+        keys.sorted { one, other in
+            switch one.key.compare(other.key, options: .numeric) {
+            case .orderedAscending: return true
+            case .orderedDescending: return false
+            case .orderedSame: return one.key < other.key
+            }
+        }
+    }
+
+    /// The most sound a pack's recordings come to, in samples as they're
+    /// held once read (four bytes each): ten minutes of stereo at 48 kHz,
+    /// about 230 MB. One recording often holds every key a few tenths of
+    /// a second apart, so it can run a minute or two, and each was read
+    /// whole whatever its length: ten minutes took 254 MB and stopped the
+    /// app while it was read, and an hour would take six times that.
+    static let mostSamples = 10 * 60 * 48_000 * 2
+
+    static func importPack(from folder: URL, into directory: URL, mostSamples: Int = mostSamples,
+                           mostSeconds: TimeInterval = UserPacks.mostSeconds) throws -> String {
+        let config = folder.appendingPathComponent("config.json")
+        guard (UserPacks.size(of: config) ?? .max) <= UserPacks.largestManifest else {
+            throw UserPacks.ImportError(errorDescription: "This pack's config.json is larger than a pack's can be.")
+        }
+        let plan = try plan(config: Data(contentsOf: config))
         // Each sound is a slice written out as a file of its own. A pack
         // has a press and a release for each key at most; a config.json
         // with thousands isn't a keyboard (see UserPacks.mostSounds).
@@ -81,7 +141,19 @@ enum MechvibesPack {
         }
         let (id, pack) = try UserPacks.makeFolder(named: plan.name ?? folder.lastPathComponent, in: directory)
         do {
+            // By the file, not by how the config.json spells it: "a.wav"
+            // and "./a.wav" are one recording, and were read once each.
             var audio: [String: AVAudioPCMBuffer] = [:]
+            var held = 0
+            // And what's cut from them, which has the same room: each sound
+            // is a file in the set, held whole while the set is in use. A
+            // short recording cut into hundreds of long keys that overlap
+            // came to far more than the recording.
+            var cut = 0
+            // And in seconds, which is what a set's sounds are held by
+            // once it plays, whatever they were recorded at: a set that
+            // was added here can be exported and added again.
+            var seconds: TimeInterval = 0
             // Many keys share one recording, often across rows; write each
             // slice once and point every key that uses it at the same file.
             struct Slice: Hashable { let file: String; let span: ClosedRange<Double>?; let up: Bool }
@@ -95,16 +167,30 @@ enum MechvibesPack {
                 let key = Slice(file: clip.file, span: clip.span, up: clip.up)
                 if written[key] == nil {
                     let source: AVAudioPCMBuffer
-                    do {
-                        source = try audio[clip.file] ?? decode(clip.file, in: folder)
-                    } catch {
-                        klog.error("Mechvibes import: skipping \(clip.file, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                        unusable[clip.file] = error
-                        continue
+                    let path = folder.appendingPathComponent(clip.file).standardizedFileURL.path
+                    if let read = audio[path] {
+                        source = read
+                    } else {
+                        do {
+                            source = try decode(clip.file, in: folder, room: mostSamples - held)
+                        } catch {
+                            klog.error("Mechvibes import: skipping \(clip.file, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                            unusable[clip.file] = error
+                            continue
+                        }
+                        // What was set aside for it, which is what it said
+                        // it holds: a file can hold far less than that.
+                        held += Int(source.frameCapacity) * Int(source.format.channelCount)
+                        audio[path] = source
                     }
-                    audio[clip.file] = source
                     var name: String?
                     if let slice = slice(source, clip.span) {
+                        cut += Int(slice.frameLength) * Int(slice.format.channelCount)
+                        seconds += Double(slice.frameLength) / slice.format.sampleRate
+                        guard cut <= mostSamples, UserPacks.fits(seconds, in: mostSeconds) else {
+                            throw UserPacks.ImportError(errorDescription:
+                                "This pack's sounds come to more than about ten minutes in all.")
+                        }
                         name = "\(clip.up ? "release" : "press")-\(written.count + 1).wav"
                         try write(slice, to: pack.appendingPathComponent(name!))
                     }
@@ -158,27 +244,34 @@ enum MechvibesPack {
 
     // MARK: - Audio
 
-    private static func decode(_ name: String, in folder: URL) throws -> AVAudioPCMBuffer {
+    /// Reads a recording whole, if it's no more than `room` samples: what
+    /// is left of `mostSamples` after the pack's other recordings.
+    private static func decode(_ name: String, in folder: URL, room: Int) throws -> AVAudioPCMBuffer {
         let url = folder.appendingPathComponent(name).standardizedFileURL
         guard url.path.hasPrefix(folder.standardizedFileURL.path + "/"),
               FileManager.default.fileExists(atPath: url.path) else {
             throw UserPacks.ImportError(errorDescription: "The pack's sound file \(name) is missing.")
         }
-        do {
-            let file = try AVAudioFile(forReading: url)
-            // A damaged or made-up file can claim more audio than a buffer
-            // holds (a 4 KB file saying it runs for years): that length
-            // doesn't fit the buffer's count, and converting it crashed.
-            guard let capacity = AVAudioFrameCount(exactly: file.length),
-                  let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: capacity) else {
-                throw UserPacks.ImportError(errorDescription: nil)
-            }
-            try file.read(into: buffer)
-            return buffer
-        } catch {
+        let unreadable = UserPacks.ImportError(errorDescription:
+            "Couldn't read \(url.lastPathComponent). This version of macOS may not support its audio format.")
+        // Not a pipe, which is never done being opened (UserPacks.isFile).
+        guard UserPacks.isFile(url), let file = try? AVAudioFile(forReading: url) else { throw unreadable }
+        // A damaged or made-up file can claim more audio than a buffer
+        // holds (a 4 KB file saying it runs for years): that length
+        // doesn't fit the buffer's count, and converting it crashed.
+        guard let capacity = AVAudioFrameCount(exactly: file.length) else { throw unreadable }
+        // Before any of it is read.
+        let samples = Int(capacity).multipliedReportingOverflow(by: Int(file.processingFormat.channelCount))
+        guard !samples.overflow, samples.partialValue <= room else {
             throw UserPacks.ImportError(errorDescription:
-                "Couldn't read \(url.lastPathComponent). This version of macOS may not support its audio format.")
+                "\(url.lastPathComponent) is too long to add. A pack's recordings can come to about ten minutes in all.")
         }
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: capacity),
+              (try? file.read(into: buffer)) != nil else { throw unreadable }
+        // The slices are written as 16-bit files, where a sample that
+        // isn't a number comes out as anything: a bang at full scale.
+        SoundEngine.silenceBrokenSamples(in: buffer)
+        return buffer
     }
 
     /// The span's frames with a short fade-out, or nil if it's silent, too

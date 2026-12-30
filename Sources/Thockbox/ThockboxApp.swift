@@ -41,13 +41,22 @@ struct MenuBarLook: Equatable {
     var dimWhenOff: Bool
     var count: Bool
     var speed: Bool
+    /// Increase Contrast is on in System Settings › Accessibility › Display:
+    /// the icon is never drawn faint.
+    var moreContrast = false
 }
 
 extension MenuBarLook {
-    init(_ state: AppState) {
+    init(_ state: AppState, moreContrast: Bool = false) {
         self.init(isShown: state.showMenuBarIcon, playing: state.status.isPlaying,
                   dimWhenOff: state.dimIconWhenOff,
-                  count: state.showKeystrokesInMenuBar, speed: state.showSpeedInMenuBar)
+                  count: state.showKeystrokesInMenuBar, speed: state.showSpeedInMenuBar,
+                  moreContrast: moreContrast)
+    }
+
+    /// The icon this look is drawn with.
+    var icon: NSImage {
+        MenuBarIcon.image(playing: playing, dimWhenOff: dimWhenOff, moreContrast: moreContrast)
     }
 }
 
@@ -62,16 +71,35 @@ extension MenuBarLook {
 final class MenuBarItem: ObservableObject {
     @Published private(set) var look: MenuBarLook
     private var watch: AnyCancellable?
+    private var displayWatch: AnyCancellable?
+    private weak var state: AppState?
+    private let moreContrast: () -> Bool
 
-    init(_ state: AppState) {
-        look = MenuBarLook(state)
+    /// `displayOptions` is where macOS says that an Accessibility display
+    /// setting changed, and `moreContrast` whether Increase Contrast is on:
+    /// asked then and at the start, never while the icon is drawn.
+    init(_ state: AppState,
+         displayOptions: NotificationCenter = NSWorkspace.shared.notificationCenter,
+         moreContrast: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }) {
+        self.state = state
+        self.moreContrast = moreContrast
+        look = MenuBarLook(state, moreContrast: moreContrast())
         // The state says so before it changes, so this looks a moment
         // later, on the main queue, when it has.
         watch = state.objectWillChange
             .receive(on: DispatchQueue.main)
-            .sink { [weak self, weak state] _ in
-                if let state { self?.show(MenuBarLook(state)) }
-            }
+            .sink { [weak self] _ in self?.lookAgain() }
+        displayWatch = displayOptions
+            .publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.lookAgain(askingForContrast: true) }
+    }
+
+    /// The setting is read only when macOS says one changed: a look made
+    /// for any other reason keeps the answer it has.
+    private func lookAgain(askingForContrast: Bool = false) {
+        guard let state else { return }
+        show(MenuBarLook(state, moreContrast: askingForContrast ? moreContrast() : look.moreContrast))
     }
 
     /// Publishes `new` unless it's what is shown already.
@@ -88,9 +116,10 @@ private struct MenuBarLabel: View {
 
     var body: some View {
         let look = item.look
-        let icon = Image(nsImage: MenuBarIcon.image(playing: look.playing, dimWhenOff: look.dimWhenOff))
+        let icon = Image(nsImage: look.icon)
         if look.count || look.speed {
-            KeystrokeLabel(stats: stats, icon: icon, count: look.count, speed: look.speed)
+            KeystrokeLabel(stats: stats, icon: icon, name: look.icon.accessibilityDescription ?? "ThockBox",
+                           count: look.count, speed: look.speed)
         } else {
             icon
         }
@@ -102,18 +131,24 @@ private struct MenuBarLabel: View {
 private struct KeystrokeLabel: View {
     @ObservedObject var stats: StatsStore
     let icon: Image
+    /// What the icon alone is called: "ThockBox, sounds on".
+    let name: String
     let count: Bool
     let speed: Bool
 
     var body: some View {
+        let today = count ? stats.shown.today : nil
+        let wordsPerMinute = speed ? stats.shown.wordsPerMinute : nil
         Label {
-            Text(MenuBarText.text(today: count ? stats.shown.today : nil,
-                                  wordsPerMinute: speed ? stats.shown.wordsPerMinute : nil))
+            Text(MenuBarText.text(today: today, wordsPerMinute: wordsPerMinute))
                 .monospacedDigit()
         } icon: {
             icon
         }
         .labelStyle(.titleAndIcon)
+        // With text beside it the item was called by the text alone,
+        // "1.2K": not whose it is, nor whether sounds are on.
+        .accessibilityLabel(MenuBarText.spoken(name: name, today: today, wordsPerMinute: wordsPerMinute))
     }
 }
 
@@ -124,6 +159,86 @@ enum MenuBarText {
         if let today { parts.append(today.formatted(.number.notation(.compactName))) }
         if let wordsPerMinute { parts.append("\(wordsPerMinute.formatted()) wpm") }
         return parts.joined(separator: " · ")
+    }
+
+    /// The same for VoiceOver, after the icon's own name: "ThockBox, sounds
+    /// on, about 1,200 keystrokes today, 62 words per minute". The count
+    /// as a number, since "1.2K" is spoken as it's spelled, and as much of
+    /// it as is shown: the name then changes when the text beside the icon
+    /// does, and not twice a second while you type.
+    ///
+    /// `shown` is the count as it's written beside the icon, which tests
+    /// give: it's cut short at a thousand in English and not until a
+    /// million in German, and "about" is only for a count cut short.
+    static func spoken(name: String, today: Int?, wordsPerMinute: Int?, shown: String? = nil) -> String {
+        var parts = [name]
+        if let today {
+            let shown = shown ?? today.formatted(.number.notation(.compactName))
+            parts.append(showsEveryDigit(of: today, in: shown) ? "\(KeystrokeChart.spoken(today)) today"
+                         : "about \(KeystrokeChart.spoken(shownCount(today, in: shown))) today")
+        }
+        if let wordsPerMinute {
+            parts.append("\(wordsPerMinute.formatted()) \(wordsPerMinute == 1 ? "word" : "words") per minute")
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    /// Whether `text` is `count` written out, every digit of it and in
+    /// whichever digits: "1234" or "١٢٣٤", not "1.2K".
+    static func showsEveryDigit(of count: Int, in text: String) -> Bool {
+        text.unicodeScalars.compactMap(digit) == String(count.magnitude).compactMap(\.wholeNumberValue)
+    }
+
+    /// The digit a character is: 0 to 9 in any script's decimal digits,
+    /// and in the Han ones (〇 一 二), which a region can be set to write
+    /// and which aren't decimal digits to Unicode. Not what stands for
+    /// more (十, 万), or for a part (½); nor what only has a digit's value
+    /// and isn't one a count is written in (², ①, Ⅷ, 壹): beside a count
+    /// it was read as one more digit of it.
+    private static func digit(_ scalar: Unicode.Scalar) -> Int? {
+        if let han = hanDigits.firstIndex(of: scalar) { return han }
+        guard scalar.properties.generalCategory == .decimalNumber, let value = scalar.properties.numericValue else { return nil }
+        return Int(value)
+    }
+
+    private static let hanDigits: [Unicode.Scalar] = ["〇", "一", "二", "三", "四", "五", "六", "七", "八", "九"]
+
+    /// The count that the text beside the icon stands for: 1,234 is shown
+    /// as "1.2K", which is 1,200. Read from the text itself: its digits,
+    /// at the power of ten that comes nearest the count. "1.2K" is 12 and
+    /// 1,234 is nearest 12 hundreds; "1.2L" is 12 and 123,456 is nearest
+    /// 12 ten-thousands.
+    ///
+    /// It was worked out in thousands, millions and so on. ThockBox
+    /// speaks English, and writes a count as the region does: India's
+    /// counts in lakhs and crores, and "1.2L" was said as "about 123,000",
+    /// a digit more than is there to see. Going by the text holds for
+    /// whatever a language writes ("12万", "1,2 Mio.").
+    static func shownCount(_ count: Int, in shown: String) -> Int {
+        var digits = 0
+        for digit in shown.unicodeScalars.compactMap(digit) {
+            let (tens, tooMany) = digits.multipliedReportingOverflow(by: 10)
+            let (sum, tooMuch) = tens.addingReportingOverflow(digit)
+            guard !tooMany, !tooMuch else { return count }
+            digits = sum
+        }
+        // No number in it, or none to go by.
+        guard digits > 0, count > 0 else { return count }
+        var nearest = digits
+        var next = digits
+        while true {
+            let (larger, over) = next.multipliedReportingOverflow(by: 10)
+            // Ten times as much is more than a count can be. If that's
+            // nearer all the same, the text was rounded up past the most
+            // one can be, and that is what's said: not a tenth of it.
+            guard !over else {
+                return abs(Double(nearest) * 10 - Double(count)) < abs(Double(nearest) - Double(count)) ? .max : nearest
+            }
+            next = larger
+            guard next.distance(to: count).magnitude < nearest.distance(to: count).magnitude else { break }
+            nearest = next
+        }
+        return nearest
     }
 }
 

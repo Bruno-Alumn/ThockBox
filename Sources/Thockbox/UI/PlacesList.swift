@@ -8,6 +8,8 @@ import SwiftUI
 /// the row above and its + and − buttons were cut off).
 struct PlacesList: View {
     @ObservedObject var state: AppState
+    /// Tells VoiceOver how adding a place went.
+    var announce: (String) -> Void = Announcement.say
     @State private var adding = false
     @State private var problem: String?
 
@@ -84,10 +86,37 @@ struct PlacesList: View {
     private func addHere() {
         adding = true
         problem = nil
-        state.addCurrentPlace { message in
+        Self.add(using: { state.addCurrentPlace($0) }, places: { state.places }, announce: announce) { message in
             adding = false
             // A refusal is already explained under the toggle.
             problem = state.locationAccess == .denied ? nil : message
         }
+    }
+
+    /// Looks for where the Mac is with `search`, which answers with what
+    /// went wrong or with nothing once the place is among `places`, and
+    /// tells VoiceOver how it went. The button it's on says nothing when
+    /// pressed, the search takes up to 20 seconds, and its answer is a new
+    /// row or a line of small print, neither of them where VoiceOver is.
+    static func add(using search: (@escaping (String?) -> Void) -> Void, places: @escaping () -> [Place],
+                    announce: @escaping (String) -> Void, done: @escaping (String?) -> Void) {
+        let before = Set(places().map(\.id))
+        var answered = false
+        search { problem in
+            answered = true
+            done(problem)
+            announce(spoken(problem: problem, added: places().last { !before.contains($0.id) }))
+        }
+        // Only for an answer that's waited for.
+        if !answered { announce("Finding your location.") }
+    }
+
+    /// What VoiceOver is told once the search is over.
+    static func spoken(problem: String?, added: Place?) -> String {
+        // Where to go in System Settings, with commas: a voice says "›"
+        // by its name, or skips it and runs the places together.
+        if let problem { return problem.replacingOccurrences(of: " › ", with: ", ") }
+        guard let name = added?.name, !name.isEmpty else { return "Added this place." }
+        return "Added \(name)."
     }
 }

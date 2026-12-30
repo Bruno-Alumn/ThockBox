@@ -107,6 +107,14 @@ final class Updater: ObservableObject {
         /// Installing didn't work; the release is kept so the user can
         /// retry or download it by hand.
         case installFailed(Release, String)
+
+        /// The update there is to install, if one has been found.
+        var release: Release? {
+            switch self {
+            case .available(let release), .installFailed(let release, _): return release
+            default: return nil
+            }
+        }
     }
 
     @Published private(set) var status: Status = .idle {
@@ -131,12 +139,7 @@ final class Updater: ObservableObject {
     }
     nonisolated static let installsAutomaticallyKey = "installUpdatesAutomatically"
 
-    var availableRelease: Release? {
-        switch status {
-        case .available(let release), .installFailed(let release, _): return release
-        default: return nil
-        }
-    }
+    var availableRelease: Release? { status.release }
 
     private let defaults: UserDefaults
     private let session: URLSession
@@ -175,6 +178,14 @@ final class Updater: ObservableObject {
     }
 
     func startUp() {
+        // Whether this copy is ad-hoc signed is read from its signature:
+        // 12 to 16 ms for the bundle, measured in a process that hadn't
+        // read one before. That was on the main thread as the app
+        // started, and macOS logged two faults for it at every launch
+        // ("should not be called on the main thread"). Read here, it's
+        // usually ready before Settings or an update asks; one that asks
+        // first waits for it, as before.
+        DispatchQueue.global(qos: .utility).async { _ = Self.isAdHocSigned }
         scheduleChecks()
     }
 
@@ -207,15 +218,35 @@ final class Updater: ObservableObject {
         return since >= 86_400 || since < 0
     }
 
+    /// Whether a press of Check Now is waiting to say how the check under
+    /// way came out, so that pressing it again says nothing more.
+    var answerIsAwaited = false
+
+    /// Whether the check under way has been asked for since it started:
+    /// Check Now, pressed during one of ThockBox's own.
+    private var checkWasAskedFor = false
+
     func check(userInitiated: Bool) async {
         switch status {
-        case .checking, .downloading, .installing: return
+        case .checking:
+            // No second one, but the one under way is now somebody's: if
+            // it fails it says so, where it would have said nothing.
+            if userInitiated { checkWasAskedFor = true }
+            return
+        case .downloading, .installing: return
         default: break
         }
         let before = status
         status = .checking
+        checkWasAskedFor = false
         do {
             let release = try await fetchLatest()
+            // An install can have started meanwhile: the quiet moment an
+            // update was waiting for came while this was asking. How
+            // things stand is the install's to say from here. Written
+            // over it, "available" put the Install button back beside a
+            // download under way, and a click there started a second.
+            guard status == .checking else { return }
             defaults.set(Date(), forKey: "lastUpdateCheck")
             if let release, AppVersion.isNewer(release.version, than: currentVersion) {
                 status = .available(release)
@@ -224,12 +255,23 @@ final class Updater: ObservableObject {
             }
         } catch {
             klog.error("update check failed: \(error.localizedDescription, privacy: .public)")
+            guard status == .checking else { return }
             // A failed background check isn't worth showing; a manual one is.
             // It changes nothing either: an update found yesterday is still
             // there to install when today's check can't reach GitHub (as
             // when the Mac has just woken and isn't online yet).
-            status = userInitiated ? .failed(Self.checkFailure(error)) : before
+            // Nor does one that was asked for, at its start or while it
+            // was under way, take away an update already found: Install
+            // stays where it was.
+            let says = (userInitiated || checkWasAskedFor) && before.release == nil
+            status = says ? .failed(Self.checkFailure(error)) : before
         }
+    }
+
+    /// Returns once no check is under way.
+    func checkEnded() async {
+        guard status == .checking else { return }
+        for await next in $status.values where next != .checking { break }
     }
 
     /// What a failed manual check says, by what actually went wrong.
@@ -269,6 +311,12 @@ final class Updater: ObservableObject {
         return try JSONDecoder().decode(Release.self, from: data)
     }
 
+    /// An install has something to download and is under way. On its own
+    /// for tests, whose runner isn't an app that can be replaced.
+    func downloadBegan() {
+        status = .downloading
+    }
+
     /// `unattended` when nobody asked for it just now (see `installIfQuiet`):
     /// nothing is then put on screen, and the installed app is only
     /// replaced if that takes nothing from the person using it.
@@ -286,7 +334,7 @@ final class Updater: ObservableObject {
             if unattended { heldBack = release } else { NSWorkspace.shared.open(release.pageURL) }
             return
         }
-        status = .downloading
+        downloadBegan()
         do {
             guard archive.size ?? 0 <= Self.maxDownloadBytes else { throw UpdateError.tooLarge }
             let work = try Self.scratchFolder(for: target)
@@ -656,8 +704,9 @@ final class Updater: ObservableObject {
     var installUnattended: ((Release) -> Void)?
 
     /// Whether this copy is ad-hoc signed. Tests replace it: what signed
-    /// the test runner isn't theirs to say.
-    var signedAdHoc = Updater.isAdHocSigned
+    /// the test runner isn't theirs to say. Read when it's first asked
+    /// for, not as the app starts: see `startUp`.
+    lazy var signedAdHoc = Updater.isAdHocSigned
 
     private var neededQuiet: TimeInterval {
         #if DEBUG
@@ -833,7 +882,7 @@ final class Updater: ObservableObject {
     /// rather than accepting any signature.
     /// Read once: a running app's signature doesn't change, and Settings
     /// asks each time it draws the Updates section.
-    static let isAdHocSigned: Bool = {
+    nonisolated static let isAdHocSigned: Bool = {
         var me: SecCode?
         var staticMe: SecStaticCode?
         var info: CFDictionary?

@@ -27,11 +27,12 @@ final class CalendarMonitor {
     }
 
     /// "All", or how many of them count, for the picker's label.
-    static func summary(_ calendars: [CalendarInfo], ignoring ignored: Set<String>) -> String {
+    static func summary(_ calendars: [CalendarInfo], ignoring ignored: Set<String>, locale: Locale = .current) -> String {
         let counted = calendars.filter { !ignored.contains($0.id) }.count
         if counted == calendars.count { return "All" }
         if counted == 0 { return "None" }
-        return "\(counted) of \(calendars.count)"
+        // In the region's digits, like the numbers beside it.
+        return "\(counted.formatted(.number.locale(locale))) of \(calendars.count.formatted(.number.locale(locale)))"
     }
 
     /// Calendars whose events don't mute. Changing it checks again.

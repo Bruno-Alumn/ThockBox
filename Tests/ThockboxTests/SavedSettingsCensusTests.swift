@@ -19,7 +19,7 @@ final class SavedSettingsCensusTests: XCTestCase {
     }
 
     /// What ThockBox saves that Export Settings leaves out on purpose, and why.
-    private let staysOnThisMac: [String: String] = [
+    static let staysOnThisMac: [String: String] = [
         "enabled": "on or off right now isn't a preference",
         "offUntil": "a timed off in progress",
         "focusBefore": "what a Focus that is on now changed",
@@ -75,14 +75,14 @@ final class SavedSettingsCensusTests: XCTestCase {
     func testEverySavedKeyTravelsOrStaysOnPurpose() throws {
         let saved = try keysInTheSource()
         XCTAssertGreaterThan(saved.count, 60, "the keys were found")
-        let undecided = saved.subtracting(SettingsTransfer.keys).subtracting(staysOnThisMac.keys)
+        let undecided = saved.subtracting(SettingsTransfer.keys).subtracting(Self.staysOnThisMac.keys)
         XCTAssertEqual(undecided, [], """
             Saved, but neither exported nor left out on purpose. Add each to SettingsTransfer.keys \
             (and to testEverySettingThatTravelsTakesEffect), or to `staysOnThisMac` here with the reason.
             """)
         XCTAssertEqual(SettingsTransfer.keys.subtracting(saved), [], "exported, but nothing saves or reads it")
-        XCTAssertEqual(Set(staysOnThisMac.keys).subtracting(saved), [], "listed as staying, but no longer saved")
-        XCTAssertEqual(SettingsTransfer.keys.intersection(staysOnThisMac.keys), [], "both exported and left out")
+        XCTAssertEqual(Set(Self.staysOnThisMac.keys).subtracting(saved), [], "listed as staying, but no longer saved")
+        XCTAssertEqual(SettingsTransfer.keys.intersection(Self.staysOnThisMac.keys), [], "both exported and left out")
     }
 
     /// What stays on this Mac really stays: none of it is in an exported
@@ -101,12 +101,12 @@ final class SavedSettingsCensusTests: XCTestCase {
             "updateQuietSeconds": 0.0, "whatsNewUnseenSince": "1.0",
             "whatsNewUnseenDate": Date(timeIntervalSince1970: 1_900_000_000),
         ]
-        XCTAssertEqual(Set(values.keys), Set(staysOnThisMac.keys), "a value for each")
+        XCTAssertEqual(Set(values.keys), Set(Self.staysOnThisMac.keys), "a value for each")
         values.forEach { defaults.set($0.value, forKey: $0.key) }
         defaults.set("oreo", forKey: "pack")
         let exported = try SettingsTransfer.export(from: defaults)
         let file = try XCTUnwrap(PropertyListSerialization.propertyList(from: exported, format: nil) as? [String: Any])
-        XCTAssertEqual(Set(file.keys).intersection(staysOnThisMac.keys), [])
+        XCTAssertEqual(Set(file.keys).intersection(Self.staysOnThisMac.keys), [])
         XCTAssertEqual(file["pack"] as? String, "oreo", "what travels is in the file")
 
         var crafted = values

@@ -228,6 +228,7 @@ private struct SettingsSidebarHeader: View {
                 Text("ThockBox")
                     .font(.headline)
                 Text(state.status.title)
+                    .accessibilityLabel(state.status.spokenTitle())
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)

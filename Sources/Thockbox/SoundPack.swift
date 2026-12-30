@@ -86,6 +86,11 @@ struct SoundPack: Identifiable {
             // Folders without a manifest (e.g. _extras) aren't packs.
             guard fm.fileExists(atPath: manifestURL.path) else { continue }
             let name = dir.lastPathComponent
+            // Read whole, each time the sets are looked over.
+            guard (UserPacks.size(of: manifestURL) ?? .max) <= UserPacks.largestManifest else {
+                klog.error("skipping pack \(name, privacy: .public): its pack.json is larger than one can be")
+                continue
+            }
             var manifest: SoundPackManifest
             do {
                 manifest = try JSONDecoder().decode(SoundPackManifest.self,

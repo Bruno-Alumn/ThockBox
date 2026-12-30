@@ -58,6 +58,33 @@ struct Shortcut: Codable, Equatable {
 
     var flags: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: modifiers) }
 
+    /// The same keys, under the name the keyboard layout in use gives the
+    /// last of them. A shortcut kept the name it was recorded under: with
+    /// another layout chosen since, or in settings brought from a Mac on
+    /// another, Settings and the menu showed a key that did nothing (⌃⌘Y
+    /// from a Dvorak layout is ⌃⌘T on a U.S. one). A key with one name
+    /// everywhere has that one, whatever it was saved under: F13 saved
+    /// before it had a name stayed ⌃ and an empty box. One the layout
+    /// can't name keeps the name it has, if there's anything of it to
+    /// see: one saved as a control code, or as nothing, stayed ⌃ and an
+    /// empty box, and is the key's number like one recorded now.
+    func named(by keyName: KeyName = Shortcut.layoutKeyName) -> Shortcut {
+        guard let name = Self.specialKeys[keyCode] ?? Self.name(keyCode, typing: keyName(keyCode, flags)) else {
+            // Nothing of it, and not only some: a letter and the joiner
+            // after it is a name there is to see.
+            let blank = key.unicodeScalars.allSatisfy {
+                Self.unseen.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0)
+            }
+            return blank ? Shortcut(keyCode: keyCode, flags: flags, key: "Key \(keyCode)") : self
+        }
+        return Shortcut(keyCode: keyCode, flags: flags, key: name)
+    }
+
+    /// What has nothing to see in a key's name: control codes, and the
+    /// private codes of keys without a character.
+    private static let unseen = CharacterSet.controlCharacters.union(.illegalCharacters)
+        .union(CharacterSet(charactersIn: "\u{E000}"..."\u{F8FF}"))
+
     /// Exact match: ⌃⌘K doesn't fire for ⌃⇧⌘K.
     func matches(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
         keyCode == self.keyCode && flags.intersection(Self.relevant) == self.flags
@@ -82,6 +109,13 @@ struct Shortcut: Codable, Equatable {
         76: "Enter", 71: "Clear", 114: "Help",
     ]
 
+    /// The number pad's keys that type something. They type what keys of
+    /// the main block do, and are named apart from those.
+    private static let keypadKeys: Set<UInt16> = [65, 67, 69, 75, 78, 81, 82, 83, 84, 85, 86, 87, 88, 89, 91, 92, 95]
+
+    /// What comes before the character in the name of a number pad's key.
+    static let keypad = "Keypad "
+
     /// The character a key types on a keyboard layout, given the key and
     /// the shortcut's modifiers; nil if the layout can't say.
     typealias KeyName = (UInt16, NSEvent.ModifierFlags) -> String?
@@ -92,14 +126,27 @@ struct Shortcut: Codable, Equatable {
     /// "Dvorak – QWERTY ⌘" types QWERTY: what menus show for their own
     /// shortcuts. nil off the main thread, where the layout can't be asked.
     static func layoutKeyName(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags) -> String? {
+        layoutTyped(keyCode, flags.intersection(.command))
+    }
+
+    /// What the keyboard layout in use types with a key, with those of ⌘,
+    /// ⇧ and Caps Lock that `flags` hold and no others: Caps Lock is off
+    /// here unless asked for, whatever it is on the keyboard.
+    static func layoutTyped(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags) -> String? {
         guard Thread.isMainThread,
               let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
               let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
-        let layout = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
+        return typed(keyCode, flags, on: Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data)
+    }
+
+    /// The same of a layout given as its data. Internal so tests can ask
+    /// the layouts macOS comes with, without one of them being chosen.
+    static func typed(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags, on layout: Data) -> String? {
         var deadKeys: UInt32 = 0
         var length = 0
         var characters = [UniChar](repeating: 0, count: 4)
-        let modifiers = UInt32(flags.contains(.command) ? cmdKey >> 8 : 0)
+        let held: [(NSEvent.ModifierFlags, Int)] = [(.command, cmdKey), (.shift, shiftKey), (.capsLock, alphaLock)]
+        let modifiers = held.reduce(UInt32(0)) { flags.contains($1.0) ? $0 | UInt32($1.1 >> 8) : $0 }
         let status = layout.withUnsafeBytes { bytes -> OSStatus in
             guard let keys = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return OSStatus(paramErr) }
             return UCKeyTranslate(keys, keyCode, UInt16(kUCKeyActionDisplay), modifiers, UInt32(LMGetKbdType()),
@@ -116,11 +163,32 @@ struct Shortcut: Codable, Equatable {
     /// as it is: the German ß became "SS".
     static func shown(_ characters: String?) -> String? {
         guard let characters, !characters.isEmpty else { return nil }
-        let invisible = CharacterSet.whitespacesAndNewlines.union(.controlCharacters).union(.illegalCharacters)
-            .union(CharacterSet(charactersIn: "\u{E000}"..."\u{F8FF}"))
+        let invisible = CharacterSet.whitespacesAndNewlines.union(unseen)
         guard !characters.unicodeScalars.contains(where: invisible.contains) else { return nil }
+        // A mark that goes on the letter before it (the vowel signs of a
+        // Thai or a Devanagari layout have keys of their own) went on the
+        // last modifier's symbol: it's shown on the dotted circle that
+        // stands for such a letter. By what it does there, not by its
+        // class: Thai's and Lao's "am" join the same way, and are letters.
+        // And by its class as well: a few marks stand apart from the
+        // letter before them (three of a Myanmar layout's signs),
+        // and have nothing to stand on alone either.
+        let marks: [Unicode.GeneralCategory] = [.nonspacingMark, .spacingMark, .enclosingMark]
+        let isMark = characters.unicodeScalars.first.map { marks.contains($0.properties.generalCategory) } ?? false
+        if isMark || ("⌘" + characters).count == characters.count { return "\u{25CC}" + characters }
+        // In capitals if the capital is this letter's alone. ς and σ share
+        // Σ on a Greek layout, and ı and i share I on a Turkish one: two
+        // keys were shown as one.
         let capitals = characters.uppercased()
-        return capitals.count == characters.count ? capitals : characters
+        return capitals.count == characters.count && capitals.lowercased() == characters.lowercased() ? capitals : characters
+    }
+
+    /// A key's name from what it types: as it's shown, and "Keypad 1" for
+    /// the number pad's 1. Both ⌃1 and ⌃ with the pad's 1 can be recorded,
+    /// and both were shown as ⌃1.
+    private static func name(_ keyCode: UInt16, typing characters: String?) -> String? {
+        guard let shown = shown(characters) else { return nil }
+        return keypadKeys.contains(keyCode) ? keypad + shown : shown
     }
 
     /// The key's name: what the layout types with it, without ⇧. The event's
@@ -129,7 +197,7 @@ struct Shortcut: Codable, Equatable {
     /// It's still the name when the layout can't be asked.
     private static func name(for event: NSEvent, flags: NSEvent.ModifierFlags, keyName: KeyName) -> String {
         if let special = specialKeys[event.keyCode] { return special }
-        return shown(keyName(event.keyCode, flags)) ?? shown(event.charactersIgnoringModifiers)
-            ?? "Key \(event.keyCode)"
+        return name(event.keyCode, typing: keyName(event.keyCode, flags))
+            ?? name(event.keyCode, typing: event.charactersIgnoringModifiers) ?? "Key \(event.keyCode)"
     }
 }

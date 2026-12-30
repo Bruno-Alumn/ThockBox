@@ -1,0 +1,374 @@
+import AVFoundation
+import CoreAudio
+import XCTest
+@testable import Thockbox
+
+/// Output devices that come and go, and a default that changes, on a Mac
+/// whose devices are the test's: the engine is pointed at the right one
+/// once each time, keeps playing, and stays where it is while nothing
+/// changed. The engine renders in memory, so nothing is heard and no
+/// sound device is needed.
+final class OutputHotPlugTests: XCTestCase {
+    private static let sounds = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Resources/Sounds")
+    private var suite = ""
+    private var defaults: UserDefaults!
+
+    override func setUp() {
+        suite = TestStore.name()
+        defaults = UserDefaults(suiteName: suite)
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    // Numbers no real device has.
+    private let speakers = AudioDevices.Device(id: 900_001, uid: "speakers", name: "Speakers")
+    private let headphones = AudioDevices.Device(id: 900_002, uid: "headphones", name: "Headphones")
+    /// The same headphones plugged in again: a device gets a new number each time.
+    private let headphonesAgain = AudioDevices.Device(id: 900_003, uid: "headphones", name: "Headphones")
+    private let display = AudioDevices.Device(id: 900_004, uid: "display", name: "Display")
+
+    /// What the system would say of its sound devices.
+    private final class Mac {
+        var devices: [AudioDevices.Device]
+        var defaultOutput: AudioDeviceID
+        init(_ devices: [AudioDevices.Device]) {
+            self.devices = devices
+            defaultOutput = devices[0].id
+        }
+    }
+
+    /// An app on `mac` with sounds on and Cream loaded, as after launch.
+    private func state(on mac: Mac) throws -> AppState {
+        let state = AppState(defaults: defaults) { _, _ in true }
+        state.tracksHead = false
+        let loud = [speakers.id, display.id]
+        state.listOutputs = { mac.devices }
+        state.defaultOutput = { mac.defaultOutput }
+        state.playsOutLoud = { loud.contains($0) }
+        try state.engine.renderInMemory()
+        state.reloadPacks(bundled: Self.sounds, added: FileManager.default.temporaryDirectory
+            .appendingPathComponent("OutputHotPlugTests-no-sets-\(UUID().uuidString)"))
+        state.selectedPackID = "cream"
+        // The app's own start points the engine and starts it.
+        state.outputRouteChanged()
+        state.enabled = false
+        state.enabled = true
+        try XCTSkipIf(state.isAutomaticallyMuted, "muted here")
+        return state
+    }
+
+    /// Whether a key is heard.
+    private func plays(_ state: AppState) throws -> Bool {
+        guard state.engine.isRunning, state.engine.playKey(keyClass: .space, up: false, x: 0.5) else { return false }
+        let out = try state.engine.renderSound(frames: 4_800)
+        for _ in 0..<3 { CFRunLoopRunInMode(.defaultMode, 0, false) }
+        return zip(out.left, out.right).contains { $0.0 != 0 || $0.1 != 0 }
+    }
+
+    /// How often the engine is pointed at a device while `change` runs.
+    private func pointings(_ state: AppState, during change: () -> Void) -> Int {
+        let before = state.engine.outputDeviceChanges
+        change()
+        return state.engine.outputDeviceChanges - before
+    }
+
+    /// With System Default chosen, sound follows the default: headphones
+    /// plugged in get it, and the speakers get it back. Each change
+    /// restarts the engine once, and the notifications that come in a
+    /// burst with it restart nothing.
+    func testSoundFollowsTheDefaultOutput() throws {
+        let mac = Mac([speakers])
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        XCTAssertEqual(state.activeOutputUID, "speakers")
+        XCTAssertTrue(state.outputIsSpeaker)
+        XCTAssertTrue(try plays(state))
+
+        mac.devices = [speakers, headphones]
+        XCTAssertEqual(pointings(state) { state.outputRouteChanged() }, 0, "plugged in, but not the default")
+        mac.defaultOutput = headphones.id
+        XCTAssertEqual(pointings(state) { state.outputRouteChanged() }, 1)
+        XCTAssertEqual(pointings(state) { for _ in 0..<5 { state.outputRouteChanged() } }, 0, "nothing changed since")
+        XCTAssertEqual(state.activeOutputUID, "headphones")
+        XCTAssertNil(state.engine.outputDeviceID, "the engine is given the default, not a device of its own")
+        XCTAssertFalse(state.outputIsSpeaker)
+        XCTAssertTrue(try plays(state))
+
+        mac.devices = [speakers]
+        mac.defaultOutput = speakers.id
+        XCTAssertEqual(pointings(state) { for _ in 0..<5 { state.outputRouteChanged() } }, 1)
+        XCTAssertEqual(state.activeOutputUID, "speakers")
+        XCTAssertTrue(try plays(state))
+        XCTAssertNil(state.outputDeviceUID, "still System Default")
+    }
+
+    /// A picked device that is unplugged hands the sound to the default,
+    /// and gets it back when it's plugged in again, under its new number.
+    /// It stays the picked one all along.
+    func testAPickedDeviceLeavesAndComesBack() throws {
+        let mac = Mac([speakers, headphones])
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        XCTAssertEqual(pointings(state) { state.outputDeviceUID = "headphones" }, 1)
+        XCTAssertEqual(state.activeOutputUID, "headphones")
+        XCTAssertEqual(state.engine.outputDeviceID, headphones.id, "the engine is given that device")
+        XCTAssertTrue(try plays(state))
+
+        mac.devices = [speakers]
+        XCTAssertEqual(pointings(state) { for _ in 0..<3 { state.outputRouteChanged() } }, 1)
+        XCTAssertEqual(state.activeOutputUID, "speakers")
+        XCTAssertNil(state.engine.outputDeviceID, "and then the default")
+        XCTAssertTrue(try plays(state))
+
+        // The default changes while it's away: followed, as with no device picked.
+        mac.devices = [speakers, display]
+        mac.defaultOutput = display.id
+        XCTAssertEqual(pointings(state) { for _ in 0..<3 { state.outputRouteChanged() } }, 1)
+        XCTAssertEqual(state.activeOutputUID, "display")
+        XCTAssertNil(state.engine.outputDeviceID)
+
+        mac.devices = [speakers, display, headphonesAgain]
+        XCTAssertEqual(pointings(state) { for _ in 0..<3 { state.outputRouteChanged() } }, 1)
+        XCTAssertEqual(state.activeOutputUID, "headphones")
+        XCTAssertEqual(state.engine.outputDeviceID, headphonesAgain.id, "the device again, by its new number")
+        XCTAssertTrue(try plays(state))
+        XCTAssertEqual(state.outputDeviceUID, "headphones")
+        XCTAssertEqual(state.outputDeviceName, "Headphones")
+    }
+
+    /// Each device has its own volume, which comes back with it.
+    func testADevicesVolumeComesBackWithIt() throws {
+        let mac = Mac([speakers])
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        state.saveVolume(0.25)
+
+        mac.devices = [speakers, headphones]
+        mac.defaultOutput = headphones.id
+        state.outputRouteChanged()
+        XCTAssertEqual(state.volume, 0.25, "a device seen for the first time starts where the last one was")
+        state.saveVolume(0.75)
+
+        mac.devices = [speakers]
+        mac.defaultOutput = speakers.id
+        state.outputRouteChanged()
+        XCTAssertEqual(state.volume, 0.25)
+        XCTAssertEqual(state.engine.volume, 0.25)
+
+        mac.devices = [speakers, headphonesAgain]
+        mac.defaultOutput = headphonesAgain.id
+        state.outputRouteChanged()
+        XCTAssertEqual(state.volume, 0.75)
+        XCTAssertEqual(state.engine.volume, 0.75)
+        XCTAssertEqual(AppState(defaults: defaults).volume, 0.75, "and it's what is saved")
+    }
+
+    /// While sounds are off nothing is pointed anywhere, however the
+    /// devices change. When they come back the engine is pointed once, at
+    /// where sound goes by then.
+    func testDevicesChangingWhileSoundsAreOffArePickedUpWhenTheyComeBack() throws {
+        let mac = Mac([speakers])
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        state.enabled = false
+
+        XCTAssertEqual(pointings(state) {
+            mac.devices = [speakers, headphones]
+            mac.defaultOutput = headphones.id
+            state.outputRouteChanged()
+            mac.devices = [speakers]
+            mac.defaultOutput = speakers.id
+            state.outputRouteChanged()
+            mac.devices = [speakers, headphonesAgain]
+            mac.defaultOutput = headphonesAgain.id
+            state.outputRouteChanged()
+        }, 0)
+        XCTAssertFalse(state.engine.isRunning)
+
+        XCTAssertEqual(pointings(state) { state.enabled = true }, 1)
+        XCTAssertEqual(state.activeOutputUID, "headphones")
+        XCTAssertTrue(try plays(state))
+        XCTAssertEqual(pointings(state) {
+            state.enabled = false
+            state.enabled = true
+            state.outputRouteChanged()
+        }, 0, "and not again")
+    }
+
+    /// The device the engine was on can leave while sounds are off (the
+    /// headphones, put back in their case). When sounds come back the
+    /// engine is started where it was, and that can fail: it's then
+    /// pointed at where sound goes now all the same. It wasn't, and every
+    /// later try was on the device that had left, until some device came
+    /// or went.
+    func testAStartThatFailsStillPointsTheEngineWhereSoundGoes() throws {
+        struct NotReady: Error {}
+        let mac = Mac([speakers, headphones])
+        mac.defaultOutput = headphones.id
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        XCTAssertEqual(state.activeOutputUID, "headphones")
+        state.enabled = false
+        mac.devices = [speakers]
+        mac.defaultOutput = speakers.id
+        state.outputRouteChanged()
+
+        var failures = 1
+        state.engine.startFailure = {
+            guard failures > 0 else { return nil }
+            failures -= 1
+            return NotReady()
+        }
+        XCTAssertEqual(pointings(state) { state.enabled = true }, 1)
+        XCTAssertEqual(failures, 0, "the start was tried, and failed")
+        XCTAssertEqual(state.activeOutputUID, "speakers")
+        XCTAssertTrue(try plays(state))
+        XCTAssertEqual(pointings(state) {
+            state.enabled = false
+            state.enabled = true
+        }, 0, "and not again")
+    }
+
+    /// With "Playing on speakers" muting, unplugging the headphones
+    /// stops the sound and plugging them in brings it back.
+    func testHeadphonesLeavingMuteAndReturningPlay() throws {
+        let mac = Mac([speakers, headphones])
+        mac.defaultOutput = headphones.id
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        state.headphonesOnly = true
+        XCTAssertFalse(state.isAutomaticallyMuted)
+        XCTAssertTrue(try plays(state))
+
+        mac.devices = [speakers]
+        mac.defaultOutput = speakers.id
+        state.outputRouteChanged()
+        XCTAssertTrue(state.isAutomaticallyMuted)
+        XCTAssertFalse(state.engine.isRunning)
+        XCTAssertFalse(try plays(state))
+        // The default moves on while muted (a display's speakers, also out
+        // loud): nothing is pointed, as nothing plays.
+        mac.devices = [speakers, display]
+        mac.defaultOutput = display.id
+        XCTAssertEqual(pointings(state) { for _ in 0..<3 { state.outputRouteChanged() } }, 0, "nothing is pointed while muted")
+        XCTAssertTrue(state.isAutomaticallyMuted)
+        XCTAssertFalse(state.engine.isRunning)
+
+        mac.devices = [speakers, headphonesAgain]
+        mac.defaultOutput = headphonesAgain.id
+        XCTAssertEqual(pointings(state) { for _ in 0..<3 { state.outputRouteChanged() } }, 1)
+        XCTAssertFalse(state.isAutomaticallyMuted)
+        XCTAssertTrue(try plays(state))
+    }
+
+    /// Spatial audio is for headphones: it goes off as they leave and on
+    /// as they return, and keys play either way.
+    func testSpatialAudioGoesWithTheHeadphones() throws {
+        let mac = Mac([speakers, headphones])
+        mac.defaultOutput = headphones.id
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        state.spatialAudio = true
+        XCTAssertTrue(state.engine.spatial)
+        XCTAssertTrue(try plays(state))
+
+        mac.devices = [speakers]
+        mac.defaultOutput = speakers.id
+        state.outputRouteChanged()
+        XCTAssertFalse(state.engine.spatial)
+        XCTAssertTrue(try plays(state))
+
+        mac.devices = [speakers, headphonesAgain]
+        mac.defaultOutput = headphonesAgain.id
+        state.outputRouteChanged()
+        XCTAssertTrue(state.engine.spatial)
+        XCTAssertTrue(try plays(state))
+    }
+
+    /// The Mac sleeps on headphones and wakes without them (taken off and
+    /// put in their case meanwhile): sound is on the speakers afterwards.
+    func testWakingWithoutTheHeadphonesPlaysOnTheDefault() throws {
+        let mac = Mac([speakers, headphones])
+        mac.defaultOutput = headphones.id
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        XCTAssertTrue(try plays(state))
+
+        state.engine.systemWillSleep()
+        mac.devices = [speakers]
+        mac.defaultOutput = speakers.id
+        state.outputRouteChanged()
+        XCTAssertFalse(state.engine.isRunning, "pointed, but not started while the Mac sleeps")
+        state.engine.systemDidWake()
+        XCTAssertEqual(state.activeOutputUID, "speakers")
+        XCTAssertTrue(try plays(state))
+    }
+
+    /// Headphones picked, with sounds for headphones only, come back
+    /// with a driver that doesn't answer: sound goes to the default,
+    /// and it is the default that's asked whether it plays out loud.
+    /// The headphones were: keys played on the speakers, unmuted.
+    func testAPickedDeviceThatDoesntAnswerIsNotWhereSoundGoes() throws {
+        let mac = Mac([speakers, headphones])
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        state.outputDeviceUID = "headphones"
+        state.headphonesOnly = true
+        XCTAssertFalse(state.isAutomaticallyMuted)
+        XCTAssertTrue(try plays(state))
+
+        var late: (() -> Void)?
+        state.outputResponds = { _, onLate in late = onLate; return false }
+        mac.devices = [speakers, headphonesAgain]
+        XCTAssertEqual(pointings(state) { state.outputRouteChanged() }, 1)
+        XCTAssertEqual(state.unresponsiveOutputUID, "headphones")
+        XCTAssertNil(state.engine.outputDeviceID, "the engine is given the default")
+        XCTAssertEqual(state.activeOutputUID, "speakers", "whose volume it is from here")
+        XCTAssertTrue(state.outputIsSpeaker)
+        XCTAssertTrue(state.isAutomaticallyMuted, "out loud, and sounds are for headphones only")
+        XCTAssertFalse(state.engine.isRunning)
+        XCTAssertFalse(try plays(state))
+        XCTAssertEqual(pointings(state) { for _ in 0..<3 { state.outputRouteChanged() } }, 0, "and stays so")
+        XCTAssertEqual(state.activeOutputUID, "speakers")
+        XCTAssertTrue(state.isAutomaticallyMuted)
+
+        // It answers after all.
+        state.outputResponds = { _, _ in true }
+        try XCTUnwrap(late)()
+        XCTAssertNil(state.unresponsiveOutputUID)
+        XCTAssertEqual(state.activeOutputUID, "headphones")
+        XCTAssertFalse(state.outputIsSpeaker)
+        XCTAssertFalse(state.isAutomaticallyMuted)
+        XCTAssertEqual(state.engine.outputDeviceID, headphonesAgain.id)
+        XCTAssertTrue(try plays(state))
+    }
+
+    /// The same with the mute already on: the headphones had left, and
+    /// come back not answering. Their return ended the mute, and it was
+    /// in starting to play that they were found out: on the speakers.
+    func testAPickedDeviceThatComesBackNotAnsweringLeavesTheMuteOn() throws {
+        let mac = Mac([speakers, headphones])
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        state.outputDeviceUID = "headphones"
+        state.headphonesOnly = true
+        mac.devices = [speakers]
+        state.outputRouteChanged()
+        XCTAssertTrue(state.isAutomaticallyMuted)
+
+        state.outputResponds = { _, _ in false }
+        mac.devices = [speakers, headphonesAgain]
+        state.outputRouteChanged()
+        XCTAssertEqual(state.unresponsiveOutputUID, "headphones")
+        XCTAssertEqual(state.activeOutputUID, "speakers")
+        XCTAssertTrue(state.outputIsSpeaker)
+        XCTAssertTrue(state.isAutomaticallyMuted)
+        XCTAssertFalse(state.engine.isRunning)
+        XCTAssertFalse(try plays(state))
+        XCTAssertEqual(state.outputDeviceUID, "headphones", "still the picked one")
+    }
+}

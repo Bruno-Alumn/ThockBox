@@ -46,8 +46,11 @@ final class SoundEngineTests: XCTestCase {
         XCTAssertFalse(engine.isIdlePaused, "not idle long enough")
         engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1))
         try XCTSkipIf(!engine.isIdlePaused, "output is Bluetooth-like, never pauses")
+        XCTAssertFalse(engine.isRunning, "paused is stopped")
         XCTAssertTrue(engine.playKey(keyClass: .row2, up: false, x: 0.5))
         XCTAssertFalse(engine.isIdlePaused)
+        XCTAssertTrue(engine.isRunning, "and the key started it")
+        XCTAssertEqual(engine.busyVoiceCount, 1, "with its sound under way")
     }
 
     /// A running engine with a pack loaded and the volume at zero, or a skip

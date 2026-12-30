@@ -36,6 +36,14 @@ enum SettingsTransfer {
         return try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
     }
 
+    /// Saves the settings as `file`. Written beside it and then put in
+    /// its place: an earlier export under that name was written over
+    /// where it lay, emptied first, and a disk that filled up part-way
+    /// left neither the old settings nor the new.
+    static func export(from defaults: UserDefaults, setNames: [String: String] = [:], to file: URL) throws {
+        try export(from: defaults, setNames: setNames).write(to: file, options: .atomic)
+    }
+
     /// The ids of the sets some settings use: the selected one, and the
     /// ones chosen for apps.
     private static func setsUsed(by values: [String: Any]) -> Set<String> {
@@ -80,7 +88,10 @@ enum SettingsTransfer {
     /// sound and its shortcuts went on under settings said to replace them.
     @discardableResult
     static func importSettings(_ data: Data, into defaults: UserDefaults) throws -> Int {
-        guard let values = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+        // A file that isn't a list of settings at all (text, a picture,
+        // an empty file) isn't one of ThockBox's either, and is said to be
+        // that: not the system's "isn't in the correct format".
+        guard let values = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
               values[marker] != nil else { throw NotSettings() }
         // No setting is "not a number" or infinite, and one that is would
         // crash wherever it's used, at every launch from then on.

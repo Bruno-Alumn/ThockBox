@@ -54,7 +54,7 @@ final class SoundEngine {
     /// Trimmed key samples last ≤ ~130 ms, so even fast typing keeps only a
     /// few voices busy; idle voices still cost CPU (8: ~0.8%, 20: ~1.2%).
     private let voiceCount = 8
-    private var outputDeviceID: AudioDeviceID?
+    private(set) var outputDeviceID: AudioDeviceID?
     /// How often the engine was pointed at a device (each one restarts it),
     /// for tests.
     private(set) var outputDeviceChanges = 0
@@ -77,7 +77,7 @@ final class SoundEngine {
     /// A voice's render clock at the watchdog's previous look, and when.
     private var renderCheck: (sample: AVAudioFramePosition, uptime: TimeInterval)?
     /// Restarts in a row the watchdog asked for; it gives up after three.
-    private var stallRestarts = 0
+    private(set) var stallRestarts = 0
 
     /// A running engine wakes the CPU every I/O cycle (~2.7 ms) even when
     /// silent: ~0.6% of a core, around the clock. After this long without a
@@ -93,11 +93,27 @@ final class SoundEngine {
     private(set) var buffers: [String: AVAudioPCMBuffer] = [:]
     /// Recently used sets, decoded and leveled, so switching between apps
     /// with their own sets is instant. Keyed by the set's folder.
-    private var decodedSets: [URL: [String: AVAudioPCMBuffer]] = [:]
+    private var decodedSets: [URL: DecodedSet] = [:]
     private var decodedOrder: [URL] = []
     private static let decodedSetLimit = 4
     private var currentPack: SoundPack?
-    private var packGain: Float = 1
+
+    /// A set's sounds as they play, with the set's trim (its pack.json's
+    /// "gainDb", as a factor) already in them.
+    ///
+    /// What differs from one sound to the next is in the samples, not in a
+    /// voice's volume. The mixer doesn't jump to a new volume: it moves
+    /// there at about 1.0 in 22 ms (measured), and a key's sound starts a
+    /// millisecond after its volume is set and is over in a few. A sound
+    /// whose level was far from the one before it on its voice played
+    /// close to that one's instead: the first key after an app with a
+    /// trimmed set came to the front, a scroll tick after typing (see
+    /// `playExtra`). A voice's volume is left with the little that can't
+    /// be known beforehand: how hard the key was struck, and its release.
+    private struct DecodedSet {
+        var buffers: [String: AVAudioPCMBuffer]
+        var trim: Float
+    }
     /// The loaded set's sounds for each kind of key, pressed and released,
     /// found once when the set loads. Each key used to find its own: the
     /// set's list for its kind, then "<set>/<file>" built and hashed for
@@ -146,40 +162,106 @@ final class SoundEngine {
         engine.mainMixerNode.outputVolume = volume
         engine.prepare()
 
-        // The engine stops itself when the output route changes (headphones,
-        // Bluetooth, display sleep). Rebuild the output connection and restart.
         NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
-            klog.notice("output configuration changed")
-            self?.restart()
+            self?.outputConfigurationChanged()
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            self.isSleeping = true
-            self.isIdlePaused = false
-            self.engine.stop()
+            self?.systemWillSleep()
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            self.isSleeping = false
-            guard !self.engine.isRunning else { return }
-            self.restart()
+            self?.systemDidWake()
         }
     }
+
+    // MARK: - Sleep, wake and a changed output
+
+    /// The engine stops itself when the output route changes (headphones,
+    /// Bluetooth, display sleep, another sample rate). Rebuild the output
+    /// connection and restart. Internal, like the two below, so tests can
+    /// say it happened: none of the three can be made to happen on cue.
+    func outputConfigurationChanged() {
+        klog.notice("output configuration changed")
+        restart()
+    }
+
+    /// The Mac is going to sleep. Nothing starts the engine until it wakes:
+    /// not a key, not the output changing, not a restart that was waiting
+    /// to be tried again. Only sounds coming back does.
+    func systemWillSleep() {
+        isSleeping = true
+        startedAsleep = false
+        isIdlePaused = false
+        // Tries that failed before the sleep aren't counted in it, as
+        // those of the sleep aren't after it: an engine started during
+        // the sleep had the one try they left it.
+        forgetTries()
+        engine.stop()
+    }
+
+    /// The tries at a start are over: none waits to be made, none is
+    /// counted, and a key that finds the engine stopped waits no longer
+    /// than at first. For when what they were made on has changed: a
+    /// sleep, a wake, sounds turned off, another device.
+    private func forgetTries() {
+        restartRetry?.cancel()
+        restartRetry = nil
+        restartAttempts = 0
+        revivalWait = Self.revivalInterval
+    }
+
+    /// Whether sounds came back during the sleep the Mac is in. A mute can
+    /// end as the lid closes (the music stops, a call lets go of the
+    /// microphone), and turning sounds off and on is what's left to do if
+    /// a wake is ever missed. The engine is started there and then, and
+    /// from then on kept going as on a Mac that's awake, whether or not
+    /// that start worked: pointed elsewhere, started again when the output
+    /// changes or a key finds it stopped, tried again when a start fails.
+    /// It was left stopped by each of those, until sounds were turned off
+    /// and on once more.
+    private var startedAsleep = false
+
+    /// Whether the sleep the Mac is in keeps the engine stopped.
+    private var heldBySleep: Bool { isSleeping && !startedAsleep }
+
+    /// The Mac woke. An engine that should be running is started again,
+    /// and one that was stopped on purpose stays stopped.
+    func systemDidWake() {
+        isSleeping = false
+        // Tries at a start that failed before the sleep, or during it,
+        // say nothing about the device now. Counted on, they left the
+        // first try after the wake as the last: the engine went over to
+        // the Mac's own output with the picked device there again.
+        forgetTries()
+        // One started during the sleep is started again too. It was
+        // running, so it was left as it was: on a device that may not be
+        // there now, with nothing but the check for a stall to notice.
+        let afresh = startedAsleep
+        startedAsleep = false
+        guard !engine.isRunning || afresh else { return }
+        restart()
+    }
+
+    /// Whether the engine is running. For tests.
+    var isRunning: Bool { engine.isRunning }
+
+    /// How often the engine was started again. For tests.
+    private(set) var restarts = 0
 
     /// Re-negotiate the mixer→output connection (the hardware format may have
     /// changed) and get every voice playing again.
     private func restart() {
         restartRetry?.cancel()
         restartRetry = nil
-        guard shouldRun, !isSleeping else { return }
+        guard shouldRun, !heldBySleep else { return }
+        restarts += 1
         isIdlePaused = false
         renderCheck = nil
         engine.stop()
@@ -189,18 +271,20 @@ final class SoundEngine {
         }
         prepareForLongCycles()
         do {
-            try engine.start()
+            try startEngine()
         } catch {
             klog.error("engine restart failed: \(error, privacy: .public)")
             restartAttempts += 1
             if restartAttempts <= 5 {
                 let retry = DispatchWorkItem { [weak self] in self?.restart() }
                 restartRetry = retry
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * pow(2, Double(restartAttempts - 1)),
+                DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay * pow(2, Double(restartAttempts - 1)),
                                               execute: retry)
             } else {
                 restartAttempts = 0
-                if outputDeviceID != nil {
+                // Not while the Mac sleeps: a device that doesn't answer
+                // then may only be asleep too, and waking tries it again.
+                if outputDeviceID != nil, !isSleeping {
                     setOutputDevice(nil)
                     onFallbackToDefault?()
                 }
@@ -208,6 +292,7 @@ final class SoundEngine {
             return
         }
         restartAttempts = 0
+        revivalWait = Self.revivalInterval
         reviveVoices()
         klog.notice("engine restarted (hw \(hwFormat.sampleRate, privacy: .public) Hz, output latency \(self.outputLatency * 1000, privacy: .public) ms)")
     }
@@ -216,21 +301,45 @@ final class SoundEngine {
         shouldRun = true
         startIdleTimer()
         guard !engine.isRunning else { return }
+        // Started all the same while the Mac sleeps: turning sounds off
+        // and on is what's left to do if a wake is ever missed. Waking
+        // starts it afresh.
+        startedAsleep = isSleeping
         isIdlePaused = false
         // init() already prepared the graph; without a stop and a new
         // prepare the render size set below doesn't reach the nodes.
         engine.stop()
         prepareForLongCycles()
-        try engine.start()
+        try startEngine()
+        // It runs: a try left waiting by a start that failed would stop
+        // it and start it over, and the next key to find it stopped would
+        // wait as long as the last that found nothing to start.
+        forgetTries()
         reviveVoices()
         lastSound = Date()
         klog.notice("engine started (output latency \(self.outputLatency * 1000, privacy: .public) ms)")
     }
 
+    /// How long a restart that failed waits before it's tried again; each
+    /// later try waits twice as long. Tests shorten it.
+    var retryDelay: TimeInterval = 0.5
+
+    /// What starting fails with, if a test says it does: a device that
+    /// isn't ready can't be had on cue. Nothing in the app sets it.
+    var startFailure: (() -> Error?)?
+
+    private func startEngine() throws {
+        if let failure = startFailure?() { throw failure }
+        try engine.start()
+    }
+
     /// Checks every 10 s rather than re-arming per key, so typing costs
     /// nothing extra.
     private func startIdleTimer() {
-        guard idleTimer == nil else { return }
+        // Not while rendering in memory: a test looks for a pause or a
+        // stall itself, at times it makes up, and this one's look at the
+        // real time came between them when a test ran for over 10 s.
+        guard idleTimer == nil, !engine.isInManualRenderingMode else { return }
         let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in
             self?.pauseIfIdle()
             self?.restartIfStalled()
@@ -252,7 +361,10 @@ final class SoundEngine {
     /// node's clock advances even then (and reading it can wait 5 s), so
     /// this watches a voice's clock.
     func restartIfStalled(uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-        guard engine.isRunning else { renderCheck = nil; return }
+        // Not while the Mac sleeps: an engine started then runs on with
+        // nothing rendered. Each look counted as a try, and the three
+        // were spent before a stall after the wake could use one.
+        guard engine.isRunning, !isSleeping else { renderCheck = nil; return }
         let sample = voices[0].player.lastRenderTime?.sampleTime ?? -1
         guard let last = renderCheck else { renderCheck = (sample, uptime); return }
         // Two timer fires can land together after the main thread was busy.
@@ -295,7 +407,10 @@ final class SoundEngine {
     /// the render size it asked for, in frames.
     @discardableResult
     private func requestLowLatencyIO() -> UInt32 {
-        guard let unit = engine.outputNode.audioUnit else { return 0 }
+        // Rendering in memory asks nothing of the Mac's sound output: the
+        // output node still has its unit then, and this set the cycle of
+        // whatever device a test ran beside.
+        guard !engine.isInManualRenderingMode, let unit = engine.outputNode.audioUnit else { return 0 }
         let size = UInt32(MemoryLayout<UInt32>.size)
         var frames = Self.ioBufferFrames
         var err = AudioUnitSetProperty(unit, kAudioDevicePropertyBufferFrameSize,
@@ -444,7 +559,12 @@ final class SoundEngine {
 
     func stop() {
         shouldRun = false
+        startedAsleep = false
         isIdlePaused = false
+        // A try left waiting was made once sounds were back, on an engine
+        // that was running; and the count went on from where it was, so
+        // the next start to fail could pass for the last.
+        forgetTries()
         idleTimer?.invalidate()
         idleTimer = nil
         engine.stop()
@@ -467,10 +587,17 @@ final class SoundEngine {
 
     func load(pack: SoundPack) {
         monoBuffers.removeAll()
-        if let cached = decodedSets[pack.url] {
-            buffers = cached
+        let trim = pow(10, (pack.manifest.gainDb ?? 0) / 20)
+        if var cached = decodedSets[pack.url] {
+            // The trim is read with the set each time, so one that was
+            // changed since these were decoded is put right here.
+            if cached.trim != trim {
+                cached.buffers.values.forEach { Self.scale($0, by: trim / cached.trim) }
+                cached.trim = trim
+                decodedSets[pack.url] = cached
+            }
+            buffers = cached.buffers
             currentPack = pack
-            packGain = pow(10, (pack.manifest.gainDb ?? 0) / 20)
             findKeySounds(in: pack)
             decodedOrder.removeAll { $0 == pack.url }
             decodedOrder.append(pack.url)
@@ -496,18 +623,17 @@ final class SoundEngine {
         // untouched.
         let typical = (pack.manifest.keys["default"]?.down ?? []).compactMap { newBuffers["\(pack.id)/\($0)"] }
         let gain = Self.normalizingGain(for: typical, allPeaks: newBuffers.values.map(Self.samplePeak))
-        if gain != 1 {
-            newBuffers.values.forEach { Self.scale($0, by: gain) }
+        if gain * trim != 1 {
+            newBuffers.values.forEach { Self.scale($0, by: gain * trim) }
         }
         buffers = newBuffers
-        decodedSets[pack.url] = newBuffers
+        decodedSets[pack.url] = DecodedSet(buffers: newBuffers, trim: trim)
         decodedOrder.removeAll { $0 == pack.url }
         decodedOrder.append(pack.url)
         while decodedOrder.count > Self.decodedSetLimit {
             decodedSets[decodedOrder.removeFirst()] = nil
         }
         currentPack = pack
-        packGain = pow(10, (pack.manifest.gainDb ?? 0) / 20)
         findKeySounds(in: pack)
         klog.notice("pack \(pack.id, privacy: .public): loudness gain \(20 * log10(gain), format: .fixed(precision: 1), privacy: .public) dB")
     }
@@ -577,14 +703,28 @@ final class SoundEngine {
         }
     }
 
+    /// The same sound at `gain` times the level, or nil if there's no
+    /// memory for it.
+    static func copy(_ buf: AVAudioPCMBuffer, scaledBy gain: Float) -> AVAudioPCMBuffer? {
+        guard let out = AVAudioPCMBuffer(pcmFormat: buf.format, frameCapacity: max(buf.frameLength, 1)),
+              let from = buf.floatChannelData, let to = out.floatChannelData else { return nil }
+        out.frameLength = buf.frameLength
+        var gain = gain
+        for ch in 0..<Int(buf.format.channelCount) {
+            vDSP_vsmul(from[ch], 1, &gain, to[ch], 1, vDSP_Length(buf.frameLength))
+        }
+        return out
+    }
+
     /// Reads a recording as `format`, or nil if it's empty or isn't audio.
     ///
     /// Only the start is read, as long as a key's sound can be. A set made
     /// by hand can list any file, and sets load on the main thread at every
     /// launch: a ten-minute recording was read whole (230 MB once decoded),
     /// and a file with more frames than a buffer's 32-bit count crashed.
+    /// Nor is anything opened that isn't a file: see UserPacks.isFile.
     static func decode(url: URL, to format: AVAudioFormat) -> AVAudioPCMBuffer? {
-        guard let file = try? AVAudioFile(forReading: url) else { return nil }
+        guard UserPacks.isFile(url), let file = try? AVAudioFile(forReading: url) else { return nil }
         var srcFormat = file.processingFormat
         let longest = UserPacks.longestSound * srcFormat.sampleRate
         guard file.length > 0, longest >= 1, longest < Double(AVAudioFrameCount.max) else { return nil }
@@ -594,6 +734,9 @@ final class SoundEngine {
         let capacity = AVAudioFrameCount(min(Double(file.length), longest))
         guard var src = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: capacity),
               (try? file.read(into: src)) != nil else { return nil }
+        // Before it's converted, which spreads one bad sample over those
+        // around it.
+        silenceBrokenSamples(in: src)
         if srcFormat == format { return src }
         // The converter turns more than two channels (a field recorder's
         // four, a 5.1 export) into silence without reporting an error, so
@@ -620,6 +763,37 @@ final class SoundEngine {
             return src
         }
         return error == nil ? dst : nil
+    }
+
+    /// The most a sample can be and still be sound: a hundred times full
+    /// scale, 40 dB over. A recording made hot in floating point goes a
+    /// few times over, and is turned down with its set.
+    static let wildestSample: Float = 100
+
+    /// Puts silence where a recording holds something that isn't sound:
+    /// "not a number", "infinite", or a value beyond `wildestSample`. A
+    /// floating-point file can hold any of them, where the tool that wrote
+    /// it went wrong or the file was damaged. Returns how many there were.
+    ///
+    /// They used to be played as they were. What isn't a number went out
+    /// to the sound device with every press of that key. A single sample
+    /// at 1e30 was taken for the set's loudest, and to keep it from
+    /// clipping the whole set was turned down to nothing.
+    @discardableResult
+    static func silenceBrokenSamples(in buffer: AVAudioPCMBuffer) -> Int {
+        guard let data = buffer.floatChannelData else { return 0 }
+        var broken = 0
+        for channel in 0..<Int(buffer.format.channelCount) {
+            let samples = UnsafeMutableBufferPointer(start: data[channel], count: Int(buffer.frameLength))
+            // "Not a number" compares false with everything, so it fails
+            // this as the others do.
+            for i in samples.indices where !(abs(samples[i]) <= wildestSample) {
+                samples[i] = 0
+                broken += 1
+            }
+        }
+        if broken > 0 { klog.notice("a recording had \(broken, privacy: .public) samples that aren't sound; they're played as silence") }
+        return broken
     }
 
     /// Strip the recorded room noise before and after the keystroke. Most
@@ -700,9 +874,19 @@ final class SoundEngine {
 
     private var extras: [String: AVAudioPCMBuffer] = [:]
 
+    private struct Leveled: Hashable {
+        let name: String
+        let gain: Float
+    }
+    /// The extras at the levels they've been played at, each made the
+    /// first time it's wanted: the scroll tick is the mouse button's
+    /// release at a third of the level.
+    private var leveledExtras: [Leveled: AVAudioPCMBuffer] = [:]
+
     /// Load loose samples from Sounds/_extras/<name>.(wav|mp3|caf|aiff).
     func loadExtras(from dir: URL) {
         extras.removeAll()
+        leveledExtras.removeAll()
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
         for url in files where ["wav", "mp3", "caf", "aiff", "m4a"].contains(url.pathExtension) {
@@ -712,9 +896,29 @@ final class SoundEngine {
         }
     }
 
+    /// Plays an extra at `gain` times the level it was recorded at.
+    ///
+    /// The level is in the samples (see `DecodedSet`). As the voice's
+    /// volume, the first scroll tick on each voice after typing came out
+    /// nearly three times as loud as the ticks that followed (+9 dB), and
+    /// the first key on each voice after scrolling 6 dB short of the rest.
     func playExtra(named name: String, gain: Float = 0.7) {
-        guard let buffer = extras[name] else { return }
-        play(buffer: buffer, cents: 0, pan: 0.2, gain: gain)
+        guard let recorded = extras[name] else { return }
+        // A click or a scroll tick finds a stopped engine as a key does,
+        // and starts it under the same rule. With the mouse alone in use
+        // they stayed silent until something was typed.
+        if !engine.isRunning && !isIdlePaused {
+            guard reviveForKey() else { return }
+        }
+        let key = Leveled(name: name, gain: gain)
+        if let made = leveledExtras[key] {
+            play(buffer: made, cents: 0, pan: 0.2, gain: 1)
+        } else if let made = Self.copy(recorded, scaledBy: gain) {
+            leveledExtras[key] = made
+            play(buffer: made, cents: 0, pan: 0.2, gain: 1)
+        } else {
+            play(buffer: recorded, cents: 0, pan: 0.2, gain: gain)
+        }
     }
 
     // MARK: - Playback
@@ -736,7 +940,7 @@ final class SoundEngine {
         }
 
         let cents = pitchOffsetCents + Float.random(in: -pitchVariationCents...pitchVariationCents)
-        let gain = packGain * (up ? 0.8 : 1.0) * velocity
+        let gain = (up ? 0.8 : 1.0) * velocity
         if spatial {
             playSpatial(buffer: buffer, cents: cents, x: x, gain: gain)
         } else {
@@ -755,21 +959,30 @@ final class SoundEngine {
     /// restart takes the main thread for a moment, and one that fails
     /// keeps trying for a while by itself. Returns whether it runs now.
     private func reviveForKey() -> Bool {
-        guard shouldRun, !isSleeping else {
+        guard shouldRun, !heldBySleep else {
             klog.error("play requested but engine not running")
             return false
         }
         let now = uptime()
-        guard restartRetry == nil, now - lastRevival >= Self.revivalInterval else { return false }
+        guard restartRetry == nil, now - lastRevival >= revivalWait else { return false }
         lastRevival = now
         revivals += 1
-        klog.error("a key found the engine stopped; starting it again")
+        klog.error("a key or a click found the engine stopped; starting it again")
         restart()
+        // Nothing to start: the next key to try waits twice as long. With
+        // no device that answers (and, the Mac taken to be asleep, with a
+        // picked one that doesn't, which isn't given up then) typing made
+        // six more tries as soon as the last six were over, some fifteen
+        // seconds each time, for as long as it lasted.
+        if !engine.isRunning { revivalWait = min(revivalWait * 2, Self.longestRevivalWait) }
         return engine.isRunning
     }
 
-    /// The least time between two such tries.
+    /// The least time between two such tries, and the most: what the wait
+    /// grows to while none of them starts anything.
     static let revivalInterval: TimeInterval = 5
+    static let longestRevivalWait: TimeInterval = 60
+    private var revivalWait = revivalInterval
     private var lastRevival: TimeInterval = -.infinity
     /// How often a key started the engine again. For tests.
     private(set) var revivals = 0
@@ -814,6 +1027,41 @@ final class SoundEngine {
     /// The output's audio unit. Tests lengthen its I/O cycle under a running
     /// engine, the way a device does when it changes mode.
     var outputUnit: AudioUnit? { engine.outputNode.audioUnit }
+
+    // MARK: - Rendering in memory (tests)
+
+    /// Makes the engine render into memory instead of to a sound device, so
+    /// a test can look at what a sound really comes out as. It's the same
+    /// graph, and nothing depends on the Mac's sound output, on what else
+    /// plays there or on the time of a device's cycles: the tests that
+    /// need a device are skipped where there is none. Nothing is asked of
+    /// that output either (a device, a cycle length), and no timer looks
+    /// for a pause or a stall. Before `start()`.
+    func renderInMemory() throws {
+        engine.stop()
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: Self.maxRenderFrames)
+    }
+
+    /// The next `frames` of output, left and right, rendered a cycle at a
+    /// time the way a device asks for them. A sound's end is reported on
+    /// the main queue, as ever: let the run loop turn before counting on
+    /// a voice being free again.
+    func render(frames: Int) throws -> (left: [Float], right: [Float]) {
+        guard let cycle = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat,
+                                           frameCapacity: Self.ioBufferFrames) else { return ([], []) }
+        var left: [Float] = [], right: [Float] = []
+        left.reserveCapacity(frames)
+        right.reserveCapacity(frames)
+        while left.count < frames {
+            let wanted = AVAudioFrameCount(min(frames - left.count, Int(Self.ioBufferFrames)))
+            guard try engine.renderOffline(wanted, to: cycle) == .success, cycle.frameLength > 0,
+                  let data = cycle.floatChannelData else { break }
+            let count = Int(cycle.frameLength)
+            left += UnsafeBufferPointer(start: data[0], count: count)
+            right += UnsafeBufferPointer(start: data[cycle.format.channelCount > 1 ? 1 : 0], count: count)
+        }
+        return (left, right)
+    }
 
     /// The next voice in turn that isn't sounding. Only when every voice is
     /// busy (e.g. under a long ding) does the next one in turn get cut off.
@@ -878,14 +1126,19 @@ final class SoundEngine {
 
     // MARK: - Output device
 
-    /// Route audio to a specific output device (nil = system default).
+    /// Route audio to a specific output device (nil = system default),
+    /// and start there: ThockBox points the engine only while sounds are
+    /// on, and at launch this is what starts it, with the tries a start
+    /// has. The device has tries of its own: those that failed on the
+    /// last one were counted against it.
     func setOutputDevice(_ deviceID: AudioDeviceID?) {
         outputDeviceChanges += 1
         outputDeviceID = deviceID
         shouldRun = true
+        forgetTries()
         engine.stop()
         var id = deviceID ?? AudioDevices.defaultOutputDevice()
-        if let unit = engine.outputNode.audioUnit, id != kAudioObjectUnknown {
+        if !engine.isInManualRenderingMode, let unit = engine.outputNode.audioUnit, id != kAudioObjectUnknown {
             let err = AudioUnitSetProperty(unit,
                                            kAudioOutputUnitProperty_CurrentDevice,
                                            kAudioUnitScope_Global,
