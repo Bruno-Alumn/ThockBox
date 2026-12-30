@@ -562,8 +562,9 @@ final class AnyInputTests: XCTestCase {
 
     // MARK: - Saved settings
 
-    /// Any value a settings file can hold.
-    private func savedValue(_ dice: inout Dice, depth: Int = 0) -> Any {
+    /// Any value settings can hold. With `writable`, no date is one an
+    /// exported file can't have: which of those are refused is up to macOS.
+    private func savedValue(_ dice: inout Dice, writable: Bool = false, depth: Int = 0) -> Any {
         let numbers: [Double] = [0, 1, -1, 0.5, 60, 1_440, -1e9, 1e19, -1e19, 1e300, .greatestFiniteMagnitude,
                                  .nan, .infinity, -.infinity]
         switch Int.random(in: 0..<(depth < 2 ? 12 : 8), using: &dice) {
@@ -572,16 +573,17 @@ final class AnyInputTests: XCTestCase {
         case 2: return [Int.min, -1, 0, 1, 7, 24 * 60, Int.max].randomElement(using: &dice)!
         case 3: return Self.words.randomElement(using: &dice)!
         case 4:
-            return Date(timeIntervalSince1970: [0, 1.9e9, 2.1e9, -6e10, 2.5e11, 1e19, .nan, .infinity, -.infinity]
-                .randomElement(using: &dice)!)
+            let near = [0, 1.9e9, 2.1e9, 1, 1e9, 1.5e9, 1.7e9, 1.8e9, 2e9]
+            let any = [0, 1.9e9, 2.1e9, -6e10, 2.5e11, 1e19, .nan, .infinity, -.infinity]
+            return Date(timeIntervalSince1970: (writable ? near : any).randomElement(using: &dice)!)
         case 5: return Data((0..<Int.random(in: 0...8, using: &dice)).map { _ in UInt8.random(in: 0...255, using: &dice) })
         case 6: return Data(anything(&dice).utf8)
         case 7: return Float(numbers.randomElement(using: &dice)!)
-        case 8, 9: return (0..<Int.random(in: 0...4, using: &dice)).map { _ in savedValue(&dice, depth: depth + 1) }
+        case 8, 9: return (0..<Int.random(in: 0...4, using: &dice)).map { _ in savedValue(&dice, writable: writable, depth: depth + 1) }
         default:
             var group: [String: Any] = [:]
             for _ in 0..<Int.random(in: 0...4, using: &dice) {
-                group[Self.words.randomElement(using: &dice)!] = savedValue(&dice, depth: depth + 1)
+                group[Self.words.randomElement(using: &dice)!] = savedValue(&dice, writable: writable, depth: depth + 1)
             }
             return group
         }
@@ -607,7 +609,7 @@ final class AnyInputTests: XCTestCase {
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
             for key in keys where Int.random(in: 0..<3, using: &dice) > 0 {
-                defaults.set(savedValue(&dice), forKey: key)
+                defaults.set(savedValue(&dice, writable: round % 4 == 0), forKey: key)
             }
             // The keys below would each tap the trackpad of the Mac the tests run on.
             defaults.set(false, forKey: "hapticFeedback")
@@ -656,6 +658,7 @@ final class AnyInputTests: XCTestCase {
                 XCTAssertTrue((0...1).contains(there.volume), "round \(round): volume \(there.volume)")
             }
         }
-        XCTAssertGreaterThan(travelled, 3, "the test made settings that can be exported")
+        print("settings exported and brought back in \(travelled) rounds")
+        XCTAssertGreaterThan(travelled, 10 * Self.depth, "the test made settings that can be exported")
     }
 }
