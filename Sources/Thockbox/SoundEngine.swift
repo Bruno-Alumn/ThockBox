@@ -938,9 +938,10 @@ final class SoundEngine {
 
     /// Play a keystroke sound. `up` selects release samples; returns false if
     /// the pack has no sample for this class/direction.
+    /// `velocity` (0...1) scales the gain; see TypingDynamics. Not `varied`,
+    /// it plays at the Pitch slider's own pitch.
     @discardableResult
-    /// `velocity` (0...1) scales the gain; see TypingDynamics.
-    func playKey(keyClass: KeyClass, up: Bool, x: Float, velocity: Float = 1) -> Bool {
+    func playKey(keyClass: KeyClass, up: Bool, x: Float, velocity: Float = 1, varied: Bool = true) -> Bool {
         guard let pack = currentPack else { return false }
         guard let buffer = sound(for: keyClass, up: up) else {
             if !up {
@@ -952,7 +953,7 @@ final class SoundEngine {
             guard reviveForKey() else { return false }
         }
 
-        let cents = pitchOffsetCents + Float.random(in: -pitchVariationCents...pitchVariationCents)
+        let cents = pitchOffsetCents + (varied ? Float.random(in: -pitchVariationCents...pitchVariationCents) : 0)
         let gain = (up ? 0.8 : 1.0) * velocity
         if spatial {
             playSpatial(buffer: buffer, cents: cents, x: x, gain: gain)

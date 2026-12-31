@@ -25,4 +25,11 @@ final class SliderDetentsTests: XCTestCase {
         XCTAssertTrue(crossed(-0.1, 0, -1...1, step: 1), "landing on it")
         XCTAssertFalse(crossed(0.2, 0.5, -1...1, step: 1))
     }
+
+    func testAToneSettlesInTheMiddle() {
+        XCTAssertEqual(ToneSlider.settled(0.04, reach: 0.6), 0)
+        XCTAssertEqual(ToneSlider.settled(-0.04, reach: 1), 0)
+        XCTAssertEqual(ToneSlider.settled(0.06, reach: 0.6), 0.06)
+        XCTAssertEqual(ToneSlider.settled(0.02, reach: 0.02), 0.02, "on its way out")
+    }
 }

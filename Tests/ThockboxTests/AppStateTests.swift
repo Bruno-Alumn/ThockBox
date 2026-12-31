@@ -1207,10 +1207,55 @@ final class AutoMuteTests: XCTestCase {
         let state = AppState(defaults: defaults)
         state.saveVolume(0.3)
         XCTAssertEqual(state.volume, 0.3)
-        XCTAssertFalse(state.volumePreviewIsDue)
+        XCTAssertEqual(state.sampleKeysDue, 0)
         XCTAssertEqual(AppState(defaults: defaults).volume, 0.3, "saved")
         state.volume = 0.6
-        XCTAssertTrue(state.volumePreviewIsDue)
+        XCTAssertEqual(state.sampleKeysDue, 1)
+    }
+
+    /// The Tone sliders are heard as they're moved, like the volume: one
+    /// key, and a few for how much keys vary.
+    func testANewToneIsHeard() {
+        let state = AppState(defaults: defaults)
+        var played: [Bool] = []
+        state.playSampleKey = { played.append($0) }
+        func heard() -> [Bool] {
+            let deadline = Date().addingTimeInterval(5)
+            while state.sampleKeysDue > 0, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            // Long enough for a key too many.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            defer { played = [] }
+            return played
+        }
+        XCTAssertEqual(heard(), [], "not for what was saved")
+        state.toneX = 0.5
+        XCTAssertEqual(heard(), [true])
+        state.toneY = -0.5
+        XCTAssertEqual(heard(), [false], "at its own pitch")
+        state.pitchVariation = 100
+        XCTAssertEqual(heard(), [true, true, true, true])
+        // Reset Tone: once for all three.
+        state.toneX = 0
+        state.pitchVariation = 60
+        state.toneY = 0
+        XCTAssertEqual(heard(), [true, true, true, true])
+        state.toneX = 0
+        XCTAssertEqual(heard(), [], "nothing changed")
+    }
+
+    /// What's left of a sample isn't played into the next one.
+    func testAnotherChangeEndsTheSampleBeforeIt() {
+        let state = AppState(defaults: defaults)
+        var played = 0
+        state.playSampleKey = { _ in played += 1 }
+        state.pitchVariation = 100
+        let deadline = Date().addingTimeInterval(5)
+        while played == 0, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        let before = played
+        state.toneX = 0.5
+        XCTAssertEqual(state.sampleKeysDue, 1)
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        XCTAssertEqual(played, before + 1)
     }
 
     /// Anything can be in the defaults: a settings file edited by hand, or
