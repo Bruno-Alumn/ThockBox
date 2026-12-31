@@ -276,6 +276,161 @@ final class PlacesTests: XCTestCase {
         XCTAssertEqual(asked, 9, "not without access")
     }
 
+    /// A location manager that only notes what it's asked to watch.
+    private final class QuietManager: CLLocationManager {
+        var started: [String] = []
+        override var monitoredRegions: Set<CLRegion> { [] }
+        override func startMonitoring(for region: CLRegion) { started.append(region.identifier) }
+        override func stopMonitoring(for region: CLRegion) {}
+        override func requestState(for region: CLRegion) {}
+        override func requestLocation() {}
+    }
+
+    private func quietMonitor(_ mac: QuietManager) -> PlaceMonitor {
+        let monitor = PlaceMonitor(manager: mac, onChange: { _, _ in }, onAccess: { _ in })
+        mac.delegate = nil
+        monitor.authorization = { .authorizedAlways }
+        return monitor
+    }
+
+    /// No try is left waiting once there's nothing to look for: not in a
+    /// sleep, not without places, and not without access.
+    func testNoFixIsTriedAgainOnceItsNoUse() {
+        let mac = QuietManager()
+        let monitor = quietMonitor(mac)
+        var asked = 0
+        monitor.requestFix = { asked += 1 }
+        let fail = { (code: CLError.Code) in monitor.locationManager(mac, didFailWithError: CLError(code)) }
+        monitor.watch([office])
+        XCTAssertEqual(asked, 1)
+        fail(.locationUnknown)
+        XCTAssertTrue(monitor.willRetryFix)
+
+        monitor.macWillSleep()
+        XCTAssertFalse(monitor.willRetryFix, "asleep")
+        monitor.macWoke()
+        XCTAssertEqual(asked, 2)
+        monitor.macWillSleep()
+        fail(.locationUnknown)
+        XCTAssertFalse(monitor.willRetryFix, "one that failed as the Mac went to sleep")
+
+        monitor.macWoke()
+        fail(.locationUnknown)
+        XCTAssertTrue(monitor.willRetryFix)
+        monitor.watch([])
+        XCTAssertFalse(monitor.willRetryFix, "no places")
+
+        monitor.watch([library])
+        fail(.denied)
+        XCTAssertFalse(monitor.willRetryFix, "Location Services is off")
+        monitor.macWoke()
+        fail(.locationUnknown)
+        XCTAssertTrue(monitor.willRetryFix, "the next wake looks again")
+        monitor.authorization = { .denied }
+        monitor.locationManagerDidChangeAuthorization(mac)
+        XCTAssertFalse(monitor.willRetryFix, "access was taken back")
+    }
+
+    /// Places macOS can't watch are tried again together, later and later,
+    /// and at once when the Mac wakes or access is given.
+    func testPlacesThatCantBeWatchedAreTriedAgainLessAndLess() {
+        let mac = QuietManager()
+        let monitor = quietMonitor(mac)
+        XCTAssertEqual(monitor.watchRetryDelays, monitor.watchRetryDelays.sorted())
+        monitor.watchRetryDelays = [0, 0, 3600]
+        let fail = { (place: Place) in
+            monitor.locationManager(mac, monitoringDidFailFor: PlaceMonitor.region(for: place),
+                                    withError: CLError(.regionMonitoringFailure))
+        }
+        let settle = { [self] in
+            let done = expectation(description: "main queue")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { done.fulfill() }
+            wait(for: [done], timeout: 10)
+        }
+        monitor.watch([office, library])
+        mac.started = []
+        fail(office); fail(office); fail(library)
+        settle()
+        XCTAssertEqual(mac.started, [office, library].map(\.id.uuidString), "one try for both, however often it's said")
+        XCTAssertFalse(monitor.willWatchAgain)
+        fail(office)
+        settle()
+        XCTAssertFalse(monitor.willWatchAgain)
+        mac.started = []
+        fail(office)
+        settle()
+        XCTAssertEqual(mac.started, [], "much later by now")
+        XCTAssertTrue(monitor.willWatchAgain)
+
+        monitor.macWillSleep()
+        XCTAssertFalse(monitor.willWatchAgain, "asleep")
+        var asked = 0
+        monitor.requestFix = { asked += 1 }
+        fail(library)
+        settle()
+        XCTAssertFalse(monitor.willWatchAgain, "nor for one that fails during the sleep")
+        XCTAssertEqual(mac.started, [])
+        monitor.refresh()
+        XCTAssertEqual(asked, 0, "and the Mac isn't looked for")
+        monitor.macWoke()
+        XCTAssertEqual(mac.started, [office, library].map(\.id.uuidString), "at once after a wake")
+        XCTAssertEqual(asked, 1, "with one look for where it is")
+        mac.started = []
+        fail(office)
+        settle()
+        XCTAssertTrue(mac.started.contains(office.id.uuidString), "and soon again if that fails")
+
+        monitor.authorization = { .denied }
+        fail(office)
+        XCTAssertFalse(monitor.willWatchAgain, "not without access")
+        mac.started = []
+        monitor.authorization = { .authorizedAlways }
+        monitor.locationManagerDidChangeAuthorization(mac)
+        XCTAssertTrue(mac.started.contains(office.id.uuidString), "given again")
+
+        monitor.watchRetryDelays = [3600]
+        fail(library)
+        XCTAssertTrue(monitor.willWatchAgain)
+        monitor.watch([office])
+        XCTAssertFalse(monitor.willWatchAgain, "the one that failed is gone")
+        fail(office)
+        XCTAssertTrue(monitor.willWatchAgain)
+        monitor.watch([])
+        XCTAssertFalse(monitor.willWatchAgain, "no places")
+    }
+
+    /// Refused, as with Location Services off, a place isn't tried again
+    /// until the Mac wakes or access changes. And a failure long after the
+    /// last try that held starts from the first wait.
+    func testARefusedPlaceWaitsAndALaterFailureStartsOver() {
+        let mac = QuietManager()
+        let monitor = quietMonitor(mac)
+        monitor.watch([office])
+        for code in [CLError.Code.regionMonitoringDenied, .denied] {
+            mac.started = []
+            monitor.locationManager(mac, monitoringDidFailFor: PlaceMonitor.region(for: office), withError: CLError(code))
+            XCTAssertFalse(monitor.willWatchAgain)
+            monitor.macWoke()
+            XCTAssertEqual(mac.started, [office.id.uuidString])
+        }
+
+        monitor.watchRetryDelays = [0, 3600]
+        let settle = { [self] in
+            let done = expectation(description: "main queue")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { done.fulfill() }
+            wait(for: [done], timeout: 10)
+        }
+        monitor.watchFailed(office.id, isRefusal: false)
+        settle()
+        XCTAssertFalse(monitor.willWatchAgain, "tried")
+        monitor.watchFailed(office.id, isRefusal: false, now: Date().addingTimeInterval(4000))
+        settle()
+        XCTAssertFalse(monitor.willWatchAgain, "the first wait again")
+        monitor.watchFailed(office.id, isRefusal: false)
+        settle()
+        XCTAssertTrue(monitor.willWatchAgain, "the second")
+    }
+
     func testRegionMatchesThePlace() {
         let region = PlaceMonitor.region(for: office)
         XCTAssertEqual(region.identifier, office.id.uuidString)

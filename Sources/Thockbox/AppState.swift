@@ -1083,6 +1083,9 @@ final class AppState: ObservableObject {
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.macWoke() }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.placeMonitor?.macWillSleep() }
         klog.notice("startup: trusted=\(self.accessibilityTrusted, privacy: .public) packs=\(self.packs.count, privacy: .public) device=\(self.outputDeviceUID ?? "default", privacy: .public)")
         // A Focus may have begun or ended while ThockBox wasn't running.
         // For now this only logs what macOS answers. Acting on it waits
@@ -1652,7 +1655,7 @@ final class AppState: ObservableObject {
         // A timer doesn't count the time asleep, and "No typing for" does.
         lookForIdling(now: now)
         // The Mac may have moved while asleep.
-        placeMonitor?.refresh()
+        placeMonitor?.macWoke()
     }
 
     /// Waits for "No typing for" to run out. Internal for tests.
@@ -2004,16 +2007,16 @@ final class AppState: ObservableObject {
         // Asked again: giving it to the engine is where a device is found
         // not to answer, and then it isn't the one sound goes to.
         let current = pickedDevice(in: devices) ?? devices.first { $0.id == defaultOutput() }
-        setActiveOutput(uid: current?.uid)
-        if let current {
-            if current.id != dataSourceDevice {
-                dataSourceDevice = current.id
-                dataSourceListener = SystemAudioListener.dataSource(of: current.id) { [weak self] in
-                    self?.outputRouteChanged()
-                }
+        guard let current else { return }
+        if current.id != dataSourceDevice {
+            dataSourceDevice = current.id
+            dataSourceListener = SystemAudioListener.dataSource(of: current.id) { [weak self] in
+                self?.outputRouteChanged()
             }
-            setOutputIsSpeaker(playsOutLoud(current.id))
         }
+        let isSpeaker = playsOutLoud(current.id)
+        setActiveOutput(uid: current.uid, isSpeaker: isSpeaker)
+        setOutputIsSpeaker(isSpeaker)
     }
 
     /// The picked device, while it can be used. One that isn't answering
@@ -2093,7 +2096,7 @@ final class AppState: ObservableObject {
 
     /// Switches to `uid`'s saved volume, or saves the current volume for a
     /// device seen for the first time. Internal so tests can call it.
-    func setActiveOutput(uid: String?) {
+    func setActiveOutput(uid: String?, isSpeaker: Bool = false) {
         guard let uid, uid != activeOutputUID else { return }
         activeOutputUID = uid
         quietVolumeChange = true
@@ -2101,7 +2104,8 @@ final class AppState: ObservableObject {
         quietVolumeChange = false
         // Headphones that may report the head's movement where the ones
         // before didn't: they're followed at once, and not from the next key.
-        if followHeadMovement { engine.spatialIsWanted() }
+        // Not speakers, which only kept the engine from pausing as soon.
+        if followHeadMovement, !isSpeaker { engine.spatialIsWanted() }
     }
 
     /// Saves a volume that has been heard already. The menu's slider plays
