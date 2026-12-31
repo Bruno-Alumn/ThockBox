@@ -3,6 +3,11 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## Unreleased
+
+- While you aren't typing, ThockBox no longer wakes the Mac every 10
+  seconds to check on its sound engine, which is paused by then.
+
 ## 2.3.3
 
 - Two counts under Muting are written in your region's digits, like

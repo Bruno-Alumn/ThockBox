@@ -47,10 +47,29 @@ final class SoundEngineTests: XCTestCase {
         engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1))
         try XCTSkipIf(!engine.isIdlePaused, "output is Bluetooth-like, never pauses")
         XCTAssertFalse(engine.isRunning, "paused is stopped")
+        XCTAssertFalse(engine.looksForIdling, "and the Mac isn't woken to look at it")
         XCTAssertTrue(engine.playKey(keyClass: .row2, up: false, x: 0.5))
         XCTAssertFalse(engine.isIdlePaused)
         XCTAssertTrue(engine.isRunning, "and the key started it")
+        XCTAssertTrue(engine.looksForIdling)
         XCTAssertEqual(engine.busyVoiceCount, 1, "with its sound under way")
+
+        // Whatever else gets it going again has it looked at again too.
+        for start in [engine.outputConfigurationChanged, { engine.systemWillSleep(); engine.systemDidWake() }] {
+            engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1))
+            XCTAssertTrue(engine.isIdlePaused)
+            start()
+            XCTAssertTrue(engine.isRunning)
+            XCTAssertTrue(engine.looksForIdling)
+        }
+        engine.stop()
+        XCTAssertFalse(engine.looksForIdling)
+        // And turned off while paused.
+        try engine.start()
+        engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1))
+        XCTAssertTrue(engine.isIdlePaused)
+        engine.stop()
+        XCTAssertFalse(engine.looksForIdling)
     }
 
     /// A running engine with a pack loaded and the volume at zero, or a skip
