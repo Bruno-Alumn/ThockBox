@@ -215,6 +215,67 @@ final class PlacesTests: XCTestCase {
         XCTAssertTrue(state.places.isEmpty, "the last row's field has no row to write past")
     }
 
+    /// The one fix after a wake often fails, with Wi-Fi not back yet. It's
+    /// tried again until one comes, a few times at most, and says then
+    /// where the Mac is.
+    func testAFixThatFailsIsTriedAgain() {
+        let home = Place(name: "Home", latitude: 40, longitude: -3)
+        var inside: Set<UUID>?
+        let mac = CLLocationManager()
+        let monitor = PlaceMonitor(manager: mac, onChange: { now, _ in inside = now }, onAccess: { _ in })
+        // What macOS has to say of the real one stays out of it.
+        mac.delegate = nil
+        monitor.authorization = { .notDetermined }
+        monitor.watch([home])
+        monitor.authorization = { .authorizedAlways }
+        var asked = 0
+        monitor.requestFix = { asked += 1 }
+        monitor.fixRetryDelays = [0, 0, 0]
+        let fail = { monitor.locationManager(mac, didFailWithError: CLError(.locationUnknown)) }
+        let arrive = { (accuracy: Double) in
+            monitor.locationManager(mac, didUpdateLocations: [CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: 40, longitude: -3), altitude: 0,
+                horizontalAccuracy: accuracy, verticalAccuracy: -1, timestamp: Date())])
+        }
+        let settle = { [self] in
+            let done = expectation(description: "main queue")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { done.fulfill() }
+            wait(for: [done], timeout: 10)
+        }
+
+        fail()
+        XCTAssertFalse(monitor.willRetryFix, "none was asked for")
+        monitor.refresh()
+        XCTAssertEqual(asked, 1)
+        fail()
+        XCTAssertTrue(monitor.willRetryFix)
+        settle()
+        XCTAssertEqual(asked, 2)
+        arrive(5_000)
+        settle()
+        XCTAssertEqual(asked, 3, "too vague to use is a failure too")
+        XCTAssertNil(inside.flatMap { $0.isEmpty ? nil : $0 })
+        arrive(30)
+        XCTAssertEqual(inside, [home.id])
+        XCTAssertFalse(monitor.willRetryFix)
+        fail()
+        settle()
+        XCTAssertEqual(asked, 3, "there's one now")
+
+        monitor.refresh()
+        for _ in 0..<6 { fail(); settle() }
+        XCTAssertEqual(asked, 7, "the first and three more, and no further")
+        monitor.refresh()
+        fail()
+        monitor.refresh()
+        settle()
+        XCTAssertEqual(asked, 9, "a wake starts over, without the try that was due")
+        monitor.authorization = { .denied }
+        fail()
+        settle()
+        XCTAssertEqual(asked, 9, "not without access")
+    }
+
     func testRegionMatchesThePlace() {
         let region = PlaceMonitor.region(for: office)
         XCTAssertEqual(region.identifier, office.id.uuidString)

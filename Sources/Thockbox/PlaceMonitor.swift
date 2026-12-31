@@ -14,7 +14,7 @@ struct Place: Codable, Identifiable, Equatable {
 /// monitoring: the system watches the places and wakes ThockBox only when
 /// the Mac arrives or leaves, so it never polls or keeps location running.
 /// A Mac has no low-power location hardware, so those arrivals can be late
-/// or missed while it sleeps in a bag; one location fix at launch and after
+/// or missed while it sleeps in a bag; a location fix at launch and after
 /// each wake settles where it is.
 /// It exists only while muting by place is on (with no places yet too, so
 /// one can be added), and asks for Location access when that is turned on.
@@ -25,7 +25,7 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self)
     }
 
-    private let manager = CLLocationManager()
+    private let manager: CLLocationManager
     private var places: [Place] = []
     /// Places the Mac is inside, by ID, as far as macOS has said so far.
     private(set) var inside: Set<UUID> = []
@@ -40,7 +40,9 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     /// Places whose state was asked for and not answered yet.
     private var asked: Set<UUID> = []
 
-    init(onChange: @escaping (_ inside: Set<UUID>, _ known: Bool) -> Void, onAccess: @escaping (Access) -> Void) {
+    init(manager: CLLocationManager = CLLocationManager(),
+         onChange: @escaping (_ inside: Set<UUID>, _ known: Bool) -> Void, onAccess: @escaping (Access) -> Void) {
+        self.manager = manager
         self.onChange = onChange
         self.onAccess = onAccess
         super.init()
@@ -62,7 +64,11 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    var access: Access { Self.access(manager.authorizationStatus) }
+    var access: Access { Self.access(authorization()) }
+
+    /// What macOS allows, and asking it for one fix. Tests replace them.
+    lazy var authorization: () -> CLAuthorizationStatus = { [manager] in manager.authorizationStatus }
+    lazy var requestFix: () -> Void = { [manager] in manager.requestLocation() }
 
     /// Watches these places (at most 20, macOS's limit for one app).
     func watch(_ places: [Place]) {
@@ -94,9 +100,47 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     /// Checks where the Mac is with one location fix: at launch, when a
     /// place is added, and after the Mac wakes, when region monitoring alone
     /// may not have noticed a move.
+    ///
+    /// A fix often fails at first, and most of all after a wake: a Mac finds
+    /// itself by the Wi-Fi around it, which isn't back yet. One try was all
+    /// there was, so a Mac carried somewhere else asleep could go on being
+    /// muted, or not, for the place it had left. It's tried again a few
+    /// times, further and further apart, and then left to the next wake.
     func refresh() {
-        guard access == .granted, !places.isEmpty, pendingLocation == nil else { return }
-        manager.requestLocation()
+        fixRetry?.cancel()
+        fixRetry = nil
+        failedFixes = 0
+        lookForFix()
+    }
+
+    /// How long each fix that failed is followed by the next try. Tests
+    /// shorten them.
+    var fixRetryDelays: [TimeInterval] = [5, 15, 45, 120]
+    private var failedFixes = 0
+    private var fixRetry: DispatchWorkItem?
+    /// Whether a fix `refresh` asked for hasn't come yet.
+    private var awaitsFix = false
+    /// Whether another try is on its way. For tests.
+    var willRetryFix: Bool { fixRetry != nil }
+
+    private func lookForFix() {
+        guard access == .granted, !places.isEmpty else { return }
+        awaitsFix = true
+        // The one being looked for to add a place does for both.
+        if pendingLocation == nil { requestFix() }
+    }
+
+    private func fixFailed() {
+        guard awaitsFix else { return }
+        awaitsFix = false
+        guard failedFixes < fixRetryDelays.count else { return }
+        let retry = DispatchWorkItem { [weak self] in
+            self?.fixRetry = nil
+            self?.lookForFix()
+        }
+        fixRetry = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + fixRetryDelays[failedFixes], execute: retry)
+        failedFixes += 1
     }
 
     /// The fixes worth trusting: recent, and no vaguer than a few blocks.
@@ -167,6 +211,7 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         locationRequest = nil
         klog.notice("location fix: \(location.map { "within \(Int($0.horizontalAccuracy)) m" } ?? "none", privacy: .public)")
         done?(location)
+        if location == nil { fixFailed() }
     }
 
     /// `known` is whether every place has an answer; the places reported
@@ -221,7 +266,14 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let location = locations.last, Self.isUsable(location) else { return }
+        guard let location = locations.last, Self.isUsable(location) else {
+            // Adding a place goes on looking by itself.
+            if pendingLocation == nil { fixFailed() }
+            return
+        }
+        awaitsFix = false
+        fixRetry?.cancel()
+        fixRetry = nil
         // A fix can settle every place at once; where it's too vague to say,
         // what region monitoring reported stands.
         for place in places {
@@ -236,6 +288,8 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         klog.notice("location failed: \(error.localizedDescription, privacy: .public)")
+        // One fix was asked for, and this is the end of it.
+        if pendingLocation == nil { return fixFailed() }
         // "Unknown" means not yet: keep waiting for the fix or the timeout.
         if (error as? CLError)?.code == .locationUnknown { return }
         finishLocation(nil)
