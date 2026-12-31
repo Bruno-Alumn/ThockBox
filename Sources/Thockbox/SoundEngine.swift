@@ -86,8 +86,16 @@ final class SoundEngine {
     /// after the stream stops and would swallow the first keys.
     static let idlePauseDelay: TimeInterval = 30
     private var lastSound = Date()
-    private(set) var isIdlePaused = false
+    private(set) var isIdlePaused = false {
+        didSet {
+            // Paused, there's nothing to look at: the computer isn't woken
+            // every 10 s for it until something plays again.
+            if isIdlePaused { stopIdleTimer() } else if oldValue { startIdleTimer() }
+        }
+    }
     private var idleTimer: Timer?
+    /// For tests.
+    var looksForIdling: Bool { idleTimer != nil }
 
     /// Decoded buffers keyed by "<packId>/<relativePath>".
     private(set) var buffers: [String: AVAudioPCMBuffer] = [:]
@@ -349,6 +357,12 @@ final class SoundEngine {
         idleTimer = timer
     }
 
+    private func stopIdleTimer() {
+        idleTimer?.invalidate()
+        idleTimer = nil
+        renderCheck = nil
+    }
+
     func pauseIfIdle(now: Date = Date()) {
         guard engine.isRunning, !isIdlePaused,
               now.timeIntervalSince(lastSound) >= Self.idlePauseDelay,
@@ -565,8 +579,7 @@ final class SoundEngine {
         // that was running; and the count went on from where it was, so
         // the next start to fail could pass for the last.
         forgetTries()
-        idleTimer?.invalidate()
-        idleTimer = nil
+        stopIdleTimer()
         engine.stop()
     }
 
