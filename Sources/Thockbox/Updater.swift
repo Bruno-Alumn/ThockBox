@@ -199,6 +199,8 @@ final class Updater: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkIfDue() }
         }
+        // Any time around then will do, so it can share a wake with others.
+        timer?.tolerance = 600
     }
 
     private func checkIfDue() {

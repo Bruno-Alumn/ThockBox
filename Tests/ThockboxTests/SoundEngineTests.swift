@@ -62,6 +62,22 @@ final class SoundEngineTests: XCTestCase {
             XCTAssertTrue(engine.isRunning)
             XCTAssertTrue(engine.looksForIdling)
         }
+        // Asleep there's nothing to look at either, paused before or not.
+        for paused in [false, true] {
+            if paused { engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1)) }
+            XCTAssertEqual(engine.isIdlePaused, paused)
+            engine.systemWillSleep()
+            XCTAssertFalse(engine.looksForIdling, "asleep")
+            engine.systemDidWake()
+            XCTAssertTrue(engine.looksForIdling, "awake again")
+        }
+        // Unless sounds came back during the sleep.
+        engine.stop()
+        engine.systemWillSleep()
+        try engine.start()
+        XCTAssertTrue(engine.looksForIdling)
+        engine.systemDidWake()
+        XCTAssertTrue(engine.looksForIdling)
         engine.stop()
         XCTAssertFalse(engine.looksForIdling)
         // And turned off while paused.

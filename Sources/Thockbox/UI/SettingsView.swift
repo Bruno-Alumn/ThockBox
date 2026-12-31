@@ -775,12 +775,11 @@ struct ToneSlider: View {
     @Binding var value: Float
     let ends: (String, String)
     let spoken: String
-    /// How far from the middle it's been since the drag began.
-    @State private var reach: Float = 0
+    @State private var middle = ToneMiddle()
 
     private var dragged: Binding<Float> {
         Binding { value } set: {
-            reach = max(reach, abs(value), abs($0))
+            middle.moved(from: value, to: $0)
             value = $0
         }
     }
@@ -823,14 +822,30 @@ struct ToneSlider: View {
 
     private func edit(_ isEditing: Bool) {
         guard !isEditing else { return }
-        value = Self.settled(value, reach: reach)
-        reach = 0
+        value = middle.letGo(at: value)
+    }
+}
+
+/// Where a Tone slider ends up when it's let go of. Close to the middle,
+/// it's meant to be there. Not when it was never further away: an arrow
+/// key's small steps would never leave.
+struct ToneMiddle {
+    /// How far from the middle it's been since it was last let go of.
+    private var reach: Float = 0
+    /// Where the slider last put it.
+    private var last: Float?
+
+    mutating func moved(from old: Float, to new: Float) {
+        // Something else put it where it is (Reset Tone): how far away it
+        // was before that no longer counts.
+        if old != last { reach = 0 }
+        reach = max(reach, abs(old), abs(new))
+        last = new
     }
 
-    /// Let go of close to the middle, it's meant to be there. Not when it
-    /// was never further away: an arrow key's small steps would never leave.
-    static func settled(_ value: Float, reach: Float) -> Float {
-        reach >= 0.05 && abs(value) < 0.05 ? 0 : value
+    mutating func letGo(at value: Float) -> Float {
+        defer { reach = 0 }
+        return reach >= 0.05 && abs(value) < 0.05 ? 0 : value
     }
 }
 

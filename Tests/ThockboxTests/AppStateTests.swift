@@ -865,6 +865,65 @@ final class AutoMuteTests: XCTestCase {
         XCTAssertFalse(state.isAutomaticallyMuted, "a key press ends idle mute")
     }
 
+    /// It's looked at once, when the time would be up, and not again until
+    /// a key is pressed.
+    func testAMacLeftAloneIsntWokenForTheIdleMute() throws {
+        let state = AppState(defaults: defaults)
+        XCTAssertNil(state.idleTimer, "off by default")
+        let start = Date()
+        state.idleTimeoutMinutes = 1
+        let first = try XCTUnwrap(state.idleTimer)
+        XCTAssertEqual(first.timeInterval, 0, "once")
+        XCTAssertEqual(first.fireDate.timeIntervalSince(start), 60, accuracy: 5)
+
+        // Something was typed 20 s before the time was up.
+        state.lookForIdling(now: start.addingTimeInterval(40))
+        XCTAssertFalse(state.isAutomaticallyMuted)
+        XCTAssertFalse(first.isValid)
+        XCTAssertEqual(try XCTUnwrap(state.idleTimer).fireDate.timeIntervalSince(start), 20, accuracy: 5)
+
+        state.lookForIdling(now: start.addingTimeInterval(65))
+        XCTAssertEqual(state.automaticMute, .idle)
+        XCTAssertNil(state.idleTimer, "nothing to wait for")
+
+        state.handle(.keyDown(keycode: 0, isRepeat: false, flags: []))
+        XCTAssertNil(state.automaticMute)
+        let again = try XCTUnwrap(state.idleTimer, "typing again, it can run out again")
+        state.handle(.keyDown(keycode: 0, isRepeat: false, flags: []))
+        XCTAssertTrue(state.idleTimer === again, "and a key costs nothing extra")
+
+        // The clock set ahead, then put right with nothing typed.
+        state.clockChanged(now: Date().addingTimeInterval(3600))
+        state.lookForIdling(now: Date().addingTimeInterval(3601))
+        XCTAssertEqual(state.automaticMute, .idle)
+        XCTAssertNil(state.idleTimer)
+        state.clockChanged()
+        XCTAssertNil(state.automaticMute)
+        let last = try XCTUnwrap(state.idleTimer, "the time can run out again")
+
+        state.idleTimeoutMinutes = 0
+        XCTAssertNil(state.idleTimer)
+        XCTAssertFalse(last.isValid)
+    }
+
+    /// The same when something else mutes as well: the time runs out again
+    /// after the next key.
+    func testTheIdleMuteComesBackUnderAnotherReason() {
+        let state = AppState(defaults: defaults)
+        state.muteWhenLocked = true
+        state.idleTimeoutMinutes = 1
+        state.setScreenLocked(true)
+        state.lookForIdling(now: Date().addingTimeInterval(65))
+        XCTAssertEqual(state.automaticMute, .screenLocked)
+        XCTAssertNil(state.idleTimer)
+        state.handle(.keyDown(keycode: 0, isRepeat: false, flags: []))
+        XCTAssertNotNil(state.idleTimer)
+        state.setScreenLocked(false)
+        XCTAssertNil(state.automaticMute)
+        state.lookForIdling(now: Date().addingTimeInterval(65))
+        XCTAssertEqual(state.automaticMute, .idle)
+    }
+
     func testIdleMuteIsOffByDefault() {
         let state = AppState(defaults: defaults)
         state.updateAutomaticMute(now: Date().addingTimeInterval(86_400))

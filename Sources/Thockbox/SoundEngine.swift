@@ -86,13 +86,7 @@ final class SoundEngine {
     /// after the stream stops and would swallow the first keys.
     static let idlePauseDelay: TimeInterval = 30
     private var lastSound = Date()
-    private(set) var isIdlePaused = false {
-        didSet {
-            // Paused, there's nothing to look at: the computer isn't woken
-            // every 10 s for it until something plays again.
-            if isIdlePaused { stopIdleTimer() } else if oldValue { startIdleTimer() }
-        }
-    }
+    private(set) var isIdlePaused = false
     private var idleTimer: Timer?
     /// For tests.
     var looksForIdling: Bool { idleTimer != nil }
@@ -211,6 +205,7 @@ final class SoundEngine {
         // those of the sleep aren't after it: an engine started during
         // the sleep had the one try they left it.
         forgetTries()
+        stopIdleTimer()
         engine.stop()
     }
 
@@ -271,6 +266,7 @@ final class SoundEngine {
         guard shouldRun, !heldBySleep else { return }
         restarts += 1
         isIdlePaused = false
+        startIdleTimer()
         renderCheck = nil
         engine.stop()
         let hwFormat = engine.outputNode.outputFormat(forBus: 0)
@@ -342,7 +338,9 @@ final class SoundEngine {
     }
 
     /// Checks every 10 s rather than re-arming per key, so typing costs
-    /// nothing extra.
+    /// nothing extra. Only while the engine is meant to be running: paused,
+    /// stopped or held by a sleep, there's nothing to look at, and the Mac
+    /// isn't woken every 10 s for it.
     private func startIdleTimer() {
         // Not while rendering in memory: a test looks for a pause or a
         // stall itself, at times it makes up, and this one's look at the
@@ -369,6 +367,7 @@ final class SoundEngine {
               outputLatency < 0.05 else { return }
         engine.pause()
         isIdlePaused = true
+        stopIdleTimer()
     }
 
     /// The engine can report running while no voice is rendered. The output
@@ -393,6 +392,7 @@ final class SoundEngine {
 
     private func resumeFromIdle() {
         isIdlePaused = false
+        startIdleTimer()
         do {
             try engine.start()
         } catch {

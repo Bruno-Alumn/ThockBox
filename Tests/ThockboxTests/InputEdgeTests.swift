@@ -35,6 +35,9 @@ final class IdleModeEdgeTests: XCTestCase {
         XCTAssertFalse(mode.isIdle(at: .distantPast, timeoutMinutes: 1))
         XCTAssertFalse(mode.isIdle(at: start.addingTimeInterval(3600 + 59), timeoutMinutes: 1))
         XCTAssertTrue(mode.isIdle(at: start.addingTimeInterval(3600 + 60), timeoutMinutes: 1))
+        XCTAssertEqual(mode.timeLeft(at: start, timeoutMinutes: 1), 60, "not an hour and a minute")
+        XCTAssertEqual(mode.timeLeft(at: start.addingTimeInterval(3600 + 45), timeoutMinutes: 1), 15)
+        XCTAssertEqual(mode.timeLeft(at: .distantFuture, timeoutMinutes: 1), 0)
         XCTAssertEqual(mode.lastActivity, start.addingTimeInterval(3600))
     }
 }

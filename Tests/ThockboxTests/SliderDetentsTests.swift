@@ -27,9 +27,32 @@ final class SliderDetentsTests: XCTestCase {
     }
 
     func testAToneSettlesInTheMiddle() {
-        XCTAssertEqual(ToneSlider.settled(0.04, reach: 0.6), 0)
-        XCTAssertEqual(ToneSlider.settled(-0.04, reach: 1), 0)
-        XCTAssertEqual(ToneSlider.settled(0.06, reach: 0.6), 0.06)
-        XCTAssertEqual(ToneSlider.settled(0.02, reach: 0.02), 0.02, "on its way out")
+        XCTAssertEqual(letGo(0.6, 0.04), 0)
+        XCTAssertEqual(letGo(-1, -0.04), 0)
+        XCTAssertEqual(letGo(0.6, 0.06), 0.06)
+        XCTAssertEqual(letGo(0, 0.02), 0.02, "on its way out")
+        XCTAssertEqual(letGo(0, 0.6, 0.02), 0, "out and back")
+    }
+
+    /// How far away it was before Reset Tone, or before it was last let go
+    /// of, doesn't count.
+    func testAToneSettlesOnlyForTheMoveItsIn() {
+        var middle = ToneMiddle()
+        middle.moved(from: 0, to: 0.5)
+        middle.moved(from: 0, to: 0.03)
+        XCTAssertEqual(middle.letGo(at: 0.03), 0.03, "put back by something else in between")
+
+        middle.moved(from: 0.03, to: 0.5)
+        middle.moved(from: 0.5, to: 0.02)
+        XCTAssertEqual(middle.letGo(at: 0.02), 0)
+        middle.moved(from: 0, to: 0.02)
+        XCTAssertEqual(middle.letGo(at: 0.02), 0.02, "let go of in between")
+    }
+
+    /// A slider moved through each of `places`, then let go of.
+    private func letGo(_ places: Float...) -> Float {
+        var middle = ToneMiddle()
+        for (old, new) in zip(places, places.dropFirst()) { middle.moved(from: old, to: new) }
+        return middle.letGo(at: places.last!)
     }
 }
