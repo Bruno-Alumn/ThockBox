@@ -1107,15 +1107,15 @@ final class AppState: ObservableObject {
         // Posted when any app's Accessibility access changes, so a revoke is
         // usually seen right away instead of at the next slow poll. The
         // trust state can lag the notification slightly, hence the delay.
-        DistributedNotificationCenter.default().addObserver(
-            forName: NSNotification.Name("com.apple.accessibility.api"), object: nil, queue: .main
-        ) { [weak self] _ in
+        // Heard at once: System Settings is the active app just then.
+        accessObserver = ImmediateObserver(of: "com.apple.accessibility.api") { [weak self] in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.checkAccessibility() }
         }
     }
 
     private var wasTrusted = false
-    private var accessibilityTimer: Timer?
+    private var accessObserver: ImmediateObserver?
+    private(set) var accessibilityTimer: Timer?
 
     /// When the wait for a grant began, or ThockBox was last used during it.
     private var waitingForAccess = Date()
@@ -1130,15 +1130,18 @@ final class AppState: ObservableObject {
     }
 
     /// Somebody is using ThockBox: a grant is looked for every 2 s again.
-    private func expectAccessSoon() {
+    /// Or System Settings, which is where it's given.
+    func expectAccessSoon() {
         guard let accessibilityTimer, !wasTrusted else { return }
         waitingForAccess = Date()
         if accessibilityTimer.timeInterval != 2 { scheduleAccessibilityCheck() }
     }
 
-    private func scheduleAccessibilityCheck() {
+    /// Internal, with `waited`, so tests can say how long it's been.
+    func scheduleAccessibilityCheck(waited: TimeInterval? = nil) {
         accessibilityTimer?.invalidate()
-        let interval = Self.accessibilityInterval(trusted: wasTrusted, waited: Date().timeIntervalSince(waitingForAccess))
+        let interval = Self.accessibilityInterval(trusted: wasTrusted,
+                                                  waited: waited ?? Date().timeIntervalSince(waitingForAccess))
         let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             self?.checkAccessibility()
         }
@@ -1757,6 +1760,7 @@ final class AppState: ObservableObject {
     /// Called when another app comes to the front (and by tests).
     func setFrontApp(id: String?, name: String?, isGame: Bool = false) {
         guard id != Bundle.main.bundleIdentifier else { return }
+        if id == "com.apple.systempreferences" { expectAccessSoon() }
         frontApp = id.map { FrontApp(id: $0, name: name ?? $0, isGame: isGame) }
         updateAutomaticMute()
         followFrontAppPack()

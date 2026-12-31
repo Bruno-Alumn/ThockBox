@@ -13,8 +13,8 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 - Waiting for Accessibility access, ThockBox looks for it every 2
   seconds for ten minutes, and every 30 after that. It looked every 2
-  for as long as the Mac was on. Opening ThockBox or its menu starts
-  the ten minutes over.
+  for as long as the Mac was on. Opening ThockBox, its menu or System
+  Settings starts the ten minutes over.
 
 ## 2.3.5
 

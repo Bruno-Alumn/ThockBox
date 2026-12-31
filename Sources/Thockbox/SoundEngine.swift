@@ -52,7 +52,7 @@ final class SoundEngine {
         }
     }
     /// Whether keys are being placed around a listener: spatial, running,
-    /// and with a sound in the last `idlePauseDelay`. The headphones that
+    /// and with a key in the last `idlePauseDelay`. The headphones that
     /// report head movement are Bluetooth, where the engine never pauses,
     /// so this is what says that nobody is typing.
     private(set) var spatialInUse = false {
@@ -61,11 +61,18 @@ final class SoundEngine {
     /// Called when `spatialInUse` changes.
     var onSpatialUse: (() -> Void)?
 
-    /// Counts as a sound: following the head was just asked for, and
-    /// should start (and ask for Motion access) there and then.
+    /// The last key placed around the listener. Not `lastSound`: a click or
+    /// a scroll tick isn't placed anywhere.
+    private var lastPlaced = Date()
+
+    /// Counts as a key: following the head was just asked for, and should
+    /// start (and ask for Motion access) there and then.
     func spatialIsWanted() {
-        guard spatial, engine.isRunning else { return }
+        guard spatial else { return }
         lastSound = Date()
+        if isIdlePaused { resumeFromIdle() }
+        guard engine.isRunning else { return }
+        lastPlaced = lastSound
         spatialInUse = true
     }
 
@@ -342,7 +349,10 @@ final class SoundEngine {
         startIdleTimer()
         reviveVoices()
         lastSound = Date()
-        spatialInUse = spatial
+        lastPlaced = lastSound
+        // Sounds that come back during a sleep have nobody to hear them:
+        // the next key says when there is.
+        spatialInUse = spatial && !isSleeping
         klog.notice("engine started (output latency \(self.outputLatency * 1000, privacy: .public) ms)")
     }
 
@@ -384,10 +394,10 @@ final class SoundEngine {
     }
 
     func pauseIfIdle(now: Date = Date()) {
+        if !engine.isRunning || now.timeIntervalSince(lastPlaced) >= Self.idlePauseDelay { spatialInUse = false }
         guard engine.isRunning, !isIdlePaused,
-              now.timeIntervalSince(lastSound) >= Self.idlePauseDelay else { return }
-        spatialInUse = false
-        guard outputLatency < 0.05 else { return }
+              now.timeIntervalSince(lastSound) >= Self.idlePauseDelay,
+              outputLatency < 0.05 else { return }
         engine.pause()
         isIdlePaused = true
         stopIdleTimer()
@@ -1141,6 +1151,7 @@ final class SoundEngine {
         lastSound = Date()
         if isIdlePaused { resumeFromIdle() }
         guard engine.isRunning, !spatialVoices.isEmpty else { return }
+        lastPlaced = lastSound
         if !spatialInUse { spatialInUse = true }
         let key = ObjectIdentifier(buffer)
         guard let mono = monoBuffers[key] ?? Self.mono(buffer, format: monoFormat) else { return }
