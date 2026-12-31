@@ -394,6 +394,7 @@ final class AppState: ObservableObject {
         didSet {
             defaults.set(followHeadMovement, forKey: "followHeadMovement")
             updateSpatial()
+            if followHeadMovement { engine.spatialIsWanted() }
         }
     }
     /// Hidden, ThockBox keeps running; opening it again from Finder or
@@ -989,6 +990,11 @@ final class AppState: ObservableObject {
             resumeIfDue()
         }
         keysWatch = objectWillChange.sink { [weak self] _ in self?.keysAreStale = true }
+        // Afterwards: a key that starts it is played first, and an engine
+        // started again (another output) is running by then.
+        engine.onSpatialUse = { [weak self] in
+            DispatchQueue.main.async { self?.updateHeadTracking() }
+        }
         // Heard at once, not when ThockBox is next the active app: until
         // then the menu went on naming the keys of the layout before.
         layoutObserver = ImmediateObserver(of: kTISNotifySelectedKeyboardInputSourceChanged as String) { [weak self] in
@@ -1071,6 +1077,7 @@ final class AppState: ObservableObject {
                                (NSApplication.didResignActiveNotification, false)] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.ownAppActive = active
+                if active { self?.expectAccessSoon() }
             }
         }
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -1100,22 +1107,41 @@ final class AppState: ObservableObject {
         // Posted when any app's Accessibility access changes, so a revoke is
         // usually seen right away instead of at the next slow poll. The
         // trust state can lag the notification slightly, hence the delay.
-        DistributedNotificationCenter.default().addObserver(
-            forName: NSNotification.Name("com.apple.accessibility.api"), object: nil, queue: .main
-        ) { [weak self] _ in
+        // Heard at once: System Settings is the active app just then.
+        accessObserver = ImmediateObserver(of: "com.apple.accessibility.api") { [weak self] in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.checkAccessibility() }
         }
     }
 
     private var wasTrusted = false
-    private var accessibilityTimer: Timer?
+    private var accessObserver: ImmediateObserver?
+    private(set) var accessibilityTimer: Timer?
+
+    /// When the wait for a grant began, or ThockBox was last used during it.
+    private var waitingForAccess = Date()
 
     /// Every 2 s while waiting for a grant (the user is in System Settings
     /// right now), every 30 s once trusted: revoking is rare, and the
-    /// notification above usually reports it sooner anyway.
-    private func scheduleAccessibilityCheck() {
+    /// notification above usually reports it sooner anyway. The same after
+    /// ten minutes of waiting: nobody is there to grant it, and a Mac where
+    /// it never is was woken every 2 s for as long as it was on.
+    static func accessibilityInterval(trusted: Bool, waited: TimeInterval) -> TimeInterval {
+        trusted || waited >= 600 ? 30 : 2
+    }
+
+    /// Somebody is using ThockBox: a grant is looked for every 2 s again.
+    /// Or System Settings, which is where it's given.
+    func expectAccessSoon() {
+        guard let accessibilityTimer, !wasTrusted else { return }
+        waitingForAccess = Date()
+        if accessibilityTimer.timeInterval != 2 { scheduleAccessibilityCheck() }
+    }
+
+    /// Internal, with `waited`, so tests can say how long it's been.
+    func scheduleAccessibilityCheck(waited: TimeInterval? = nil) {
         accessibilityTimer?.invalidate()
-        let interval: TimeInterval = wasTrusted ? 30 : 2
+        let interval = Self.accessibilityInterval(trusted: wasTrusted,
+                                                  waited: waited ?? Date().timeIntervalSince(waitingForAccess))
         let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             self?.checkAccessibility()
         }
@@ -1134,13 +1160,19 @@ final class AppState: ObservableObject {
     private func checkAccessibility() {
         let trusted = Permissions.isTrusted
         setAccessibilityTrusted(trusted)
-        guard trusted != wasTrusted else { return }
+        guard trusted != wasTrusted else {
+            // Waited long enough to look less often.
+            let interval = Self.accessibilityInterval(trusted: trusted, waited: Date().timeIntervalSince(waitingForAccess))
+            if interval != accessibilityTimer?.timeInterval { scheduleAccessibilityCheck() }
+            return
+        }
         wasTrusted = trusted
         if trusted {
             klog.notice("accessibility granted — relaunching")
             Relaunch.now()
         } else {
             klog.notice("accessibility revoked")
+            waitingForAccess = Date()
             scheduleAccessibilityCheck()   // back to fast polling for the re-grant
         }
     }
@@ -1528,6 +1560,7 @@ final class AppState: ObservableObject {
     /// What the menu and the settings windows refresh when they open.
     func refreshOnOpen() {
         refreshAccessibilityStatus()
+        expectAccessSoon()
         calendarMonitor?.refreshAccess()
         refreshNotificationAccess()
         refreshPacks()
@@ -1727,6 +1760,7 @@ final class AppState: ObservableObject {
     /// Called when another app comes to the front (and by tests).
     func setFrontApp(id: String?, name: String?, isGame: Bool = false) {
         guard id != Bundle.main.bundleIdentifier else { return }
+        if id == "com.apple.systempreferences" { expectAccessSoon() }
         frontApp = id.map { FrontApp(id: $0, name: name ?? $0, isGame: isGame) }
         updateAutomaticMute()
         followFrontAppPack()
@@ -2007,30 +2041,47 @@ final class AppState: ObservableObject {
 
     /// 3D needs headphones: on speakers the binaural rendering just sounds
     /// odd, so spatial audio only applies while the output isn't a speaker.
-    private var headTracker: AnyObject?
-
     private func updateSpatial() {
         engine.spatial = Self.usesSpatial(setting: spatialAudio, outputIsSpeaker: outputIsSpeaker)
         updateHeadTracking()
     }
 
+    private var headTracker: HeadFollowing?
+    private var isFollowingHead = false
+
     /// Head tracking runs only while spatial audio is actually in use and
-    /// the user asked for it; otherwise the listener faces ahead.
+    /// the user asked for it; otherwise the listener faces ahead. In use is
+    /// more than switched on: the headphones send a reading many times a
+    /// second, and they went on doing that, to be read here each time,
+    /// while sounds were muted and long after the last key. The first
+    /// reading after a rest is ahead again.
     private func updateHeadTracking() {
-        guard #available(macOS 14, *), tracksHead else { return }
+        guard tracksHead else { return }
         let wanted = followHeadMovement && engine.spatial && enabled
-        let tracker = headTracker as? HeadTracker
-        if wanted, tracker == nil {
-            let new = HeadTracker { [weak self] yaw, pitch in
-                self?.engine.setListenerOrientation(yaw: yaw, pitch: pitch)
+        if wanted, headTracker == nil {
+            headTracker = makeHeadTracker { [weak self] yaw, pitch in
+                // One may still be on its way when following ends.
+                guard let self, isFollowingHead else { return }
+                engine.setListenerOrientation(yaw: yaw, pitch: pitch)
             }
-            headTracker = new
-            new.start()
-        } else if !wanted, let tracker {
-            tracker.stop()
-            headTracker = nil
-            engine.setListenerOrientation(yaw: 0, pitch: 0)
         }
+        let follows = wanted && engine.spatialInUse && headTracker != nil
+        if follows != isFollowingHead {
+            isFollowingHead = follows
+            if follows {
+                headTracker?.start()
+            } else {
+                headTracker?.stop()
+                engine.setListenerOrientation(yaw: 0, pitch: 0)
+            }
+        }
+        if !wanted { headTracker = nil }
+    }
+
+    /// Tests replace this: a real one asks for Motion access.
+    var makeHeadTracker: (_ onTurn: @escaping (_ yaw: Float, _ pitch: Float) -> Void) -> HeadFollowing? = { onTurn in
+        guard #available(macOS 14, *) else { return nil }
+        return HeadTracker(onTurn: onTurn)
     }
 
     /// Tests turn this off: head tracking asks for Motion access.

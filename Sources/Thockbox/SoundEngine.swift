@@ -51,6 +51,31 @@ final class SoundEngine {
             configureSpatial()
         }
     }
+    /// Whether keys are being placed around a listener: spatial, running,
+    /// and with a key in the last `idlePauseDelay`. The headphones that
+    /// report head movement are Bluetooth, where the engine never pauses,
+    /// so this is what says that nobody is typing.
+    private(set) var spatialInUse = false {
+        didSet { if spatialInUse != oldValue { onSpatialUse?() } }
+    }
+    /// Called when `spatialInUse` changes.
+    var onSpatialUse: (() -> Void)?
+
+    /// The last key placed around the listener. Not `lastSound`: a click or
+    /// a scroll tick isn't placed anywhere.
+    private var lastPlaced = Date()
+
+    /// Counts as a key: following the head was just asked for, and should
+    /// start (and ask for Motion access) there and then.
+    func spatialIsWanted() {
+        guard spatial else { return }
+        lastSound = Date()
+        if isIdlePaused { resumeFromIdle() }
+        guard engine.isRunning else { return }
+        lastPlaced = lastSound
+        spatialInUse = true
+    }
+
     /// Trimmed key samples last ≤ ~130 ms, so even fast typing keeps only a
     /// few voices busy; idle voices still cost CPU (8: ~0.8%, 20: ~1.2%).
     private let voiceCount = 8
@@ -206,6 +231,7 @@ final class SoundEngine {
         // the sleep had the one try they left it.
         forgetTries()
         stopIdleTimer()
+        spatialInUse = false
         engine.stop()
     }
 
@@ -277,6 +303,7 @@ final class SoundEngine {
             try startEngine()
         } catch {
             klog.error("engine restart failed: \(error, privacy: .public)")
+            spatialInUse = false
             restartAttempts += 1
             if restartAttempts <= 5 {
                 let retry = DispatchWorkItem { [weak self] in self?.restart() }
@@ -322,6 +349,10 @@ final class SoundEngine {
         startIdleTimer()
         reviveVoices()
         lastSound = Date()
+        lastPlaced = lastSound
+        // Sounds that come back during a sleep have nobody to hear them:
+        // the next key says when there is.
+        spatialInUse = spatial && !isSleeping
         klog.notice("engine started (output latency \(self.outputLatency * 1000, privacy: .public) ms)")
     }
 
@@ -363,6 +394,7 @@ final class SoundEngine {
     }
 
     func pauseIfIdle(now: Date = Date()) {
+        if !engine.isRunning || now.timeIntervalSince(lastPlaced) >= Self.idlePauseDelay { spatialInUse = false }
         guard engine.isRunning, !isIdlePaused,
               now.timeIntervalSince(lastSound) >= Self.idlePauseDelay,
               outputLatency < 0.05 else { return }
@@ -532,6 +564,7 @@ final class SoundEngine {
         }
         klog.notice("spatial audio \(self.spatial ? "on" : "off", privacy: .public)")
         if running || shouldRun { restart() }
+        if spatial { spatialIsWanted() } else { spatialInUse = false }
     }
 
     /// Which way the listener faces in spatial mode, in degrees: head
@@ -581,6 +614,7 @@ final class SoundEngine {
         // the next start to fail could pass for the last.
         forgetTries()
         stopIdleTimer()
+        spatialInUse = false
         engine.stop()
     }
 
@@ -1117,6 +1151,8 @@ final class SoundEngine {
         lastSound = Date()
         if isIdlePaused { resumeFromIdle() }
         guard engine.isRunning, !spatialVoices.isEmpty else { return }
+        lastPlaced = lastSound
+        if !spatialInUse { spatialInUse = true }
         let key = ObjectIdentifier(buffer)
         guard let mono = monoBuffers[key] ?? Self.mono(buffer, format: monoFormat) else { return }
         monoBuffers[key] = mono

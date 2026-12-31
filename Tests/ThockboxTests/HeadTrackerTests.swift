@@ -25,6 +25,115 @@ final class HeadTrackerTests: XCTestCase {
         XCTAssertTrue(AppState(defaults: defaults).followHeadMovement)
     }
 
+    /// The head is followed while keys are heard around it: not with sounds
+    /// muted or off, nor once nobody has typed for a while. The headphones
+    /// went on sending every movement through all three.
+    func testTheHeadIsFollowedOnlyWhileKeysAreHeard() throws {
+        final class Tracker: HeadFollowing {
+            var starts = 0, stops = 0
+            var isOn: Bool { starts > stops }
+            func start() { starts += 1 }
+            func stop() { stops += 1 }
+        }
+        let suite = TestStore.name()
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        let engine = state.engine
+        try engine.renderInMemory()
+        engine.load(pack: try XCTUnwrap(SoundPack.discover(in: Self.sounds).first))
+        let tracker = Tracker()
+        var made = 0
+        state.makeHeadTracker = { _ in made += 1; return tracker }
+        state.setOutputIsSpeaker(false)
+        try engine.start()
+        defer { engine.stop() }
+        let key = { state.handle(.keyDown(keycode: 0, isRepeat: false, flags: [])) }
+
+        state.spatialAudio = true
+        settle()
+        XCTAssertEqual(made, 0, "not asked for")
+        state.followHeadMovement = true
+        settle()
+        XCTAssertTrue(tracker.isOn, "at once, without waiting for a key")
+
+        let idle = { engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1)) }
+        idle()
+        settle()
+        XCTAssertFalse(tracker.isOn, "nobody is typing")
+        key()
+        settle()
+        XCTAssertTrue(tracker.isOn)
+        key()
+        engine.outputConfigurationChanged()
+        settle()
+        XCTAssertEqual(tracker.starts, 2, "neither more keys nor a restart start it over")
+
+        state.muteWhenLocked = true
+        state.setScreenLocked(true)
+        settle()
+        XCTAssertFalse(tracker.isOn, "muted")
+        state.setScreenLocked(false)
+        settle()
+        XCTAssertTrue(tracker.isOn)
+
+        engine.loadExtras(from: Self.sounds.appendingPathComponent("_extras"))
+        key()
+        let afterTheKey = Date()
+        Thread.sleep(forTimeInterval: 0.2)
+        engine.playExtra(named: "click_down")
+        engine.pauseIfIdle(now: afterTheKey.addingTimeInterval(SoundEngine.idlePauseDelay + 0.05))
+        settle()
+        XCTAssertFalse(engine.isIdlePaused, "the click was heard just now")
+        XCTAssertFalse(tracker.isOn, "but a click isn't a key")
+        idle()
+        XCTAssertTrue(engine.isIdlePaused)
+        state.followHeadMovement = false
+        state.followHeadMovement = true
+        settle()
+        XCTAssertTrue(tracker.isOn, "asked for on a paused engine, at once too")
+
+        engine.systemWillSleep()
+        settle()
+        XCTAssertFalse(tracker.isOn, "asleep")
+        engine.stop()
+        try engine.start()
+        settle()
+        XCTAssertFalse(tracker.isOn, "sounds came back during the sleep")
+        engine.systemDidWake()
+        key()
+        settle()
+        XCTAssertTrue(tracker.isOn)
+
+        state.enabled = false
+        settle()
+        XCTAssertFalse(tracker.isOn, "sounds off")
+        state.enabled = true
+        settle()
+        XCTAssertTrue(tracker.isOn)
+
+        state.setOutputIsSpeaker(true)
+        settle()
+        XCTAssertFalse(tracker.isOn, "on speakers")
+        state.setOutputIsSpeaker(false)
+        settle()
+        XCTAssertTrue(tracker.isOn)
+        state.followHeadMovement = false
+        settle()
+        XCTAssertFalse(tracker.isOn)
+        XCTAssertEqual(tracker.starts, tracker.stops)
+    }
+
+    private static let sounds = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/Sounds")
+
+    /// Following starts and stops a turn of the main queue later.
+    private func settle() {
+        let done = expectation(description: "main queue")
+        DispatchQueue.main.async { done.fulfill() }
+        wait(for: [done], timeout: 10)
+    }
+
     /// Pins AVAudio's side of the sign: with the listener turned to +90
     /// degrees, a source straight ahead is heard on the left, so positive
     /// yaw turns the listener right (Core Motion's yaw grows turning left).

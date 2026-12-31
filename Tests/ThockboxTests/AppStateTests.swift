@@ -943,6 +943,39 @@ final class AutoMuteTests: XCTestCase {
         XCTAssertEqual(state.automaticMute, .idle)
     }
 
+    /// A grant is looked for often while someone may be giving it, and
+    /// seldom on a Mac where nobody does.
+    func testAccessIsLookedForLessOftenAfterAWhile() {
+        XCTAssertEqual(AppState.accessibilityInterval(trusted: false, waited: 0), 2)
+        XCTAssertEqual(AppState.accessibilityInterval(trusted: false, waited: 599), 2)
+        XCTAssertEqual(AppState.accessibilityInterval(trusted: false, waited: 600), 30)
+        XCTAssertEqual(AppState.accessibilityInterval(trusted: false, waited: -60), 2, "the clock was set back")
+        XCTAssertEqual(AppState.accessibilityInterval(trusted: true, waited: 0), 30)
+    }
+
+    /// Opening the menu or going to System Settings, where access is given,
+    /// has it looked for often again, however long nobody gave it.
+    func testAccessIsLookedForOftenAgainWhereItsGiven() throws {
+        let state = AppState(defaults: defaults)
+        state.setFrontApp(id: "com.apple.systempreferences", name: "System Settings")
+        XCTAssertNil(state.accessibilityTimer, "not before it's looked for at all")
+        for comeBack in [{ state.setFrontApp(id: "com.apple.systempreferences", name: "System Settings") },
+                         { state.expectAccessSoon() }] {
+            state.scheduleAccessibilityCheck(waited: 3600)
+            let seldom = try XCTUnwrap(state.accessibilityTimer)
+            XCTAssertEqual(seldom.timeInterval, 30)
+            state.setFrontApp(id: "com.apple.TextEdit", name: "TextEdit")
+            XCTAssertTrue(state.accessibilityTimer === seldom)
+            comeBack()
+            XCTAssertFalse(seldom.isValid)
+            let often = try XCTUnwrap(state.accessibilityTimer)
+            XCTAssertEqual(often.timeInterval, 2)
+            comeBack()
+            XCTAssertTrue(state.accessibilityTimer === often, "already often")
+        }
+        state.accessibilityTimer?.invalidate()
+    }
+
     func testIdleMuteIsOffByDefault() {
         let state = AppState(defaults: defaults)
         state.updateAutomaticMute(now: Date().addingTimeInterval(86_400))
