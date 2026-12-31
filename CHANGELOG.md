@@ -5,6 +5,15 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
+- The Tone sliders are heard as you move them, as the volume and the
+  switch sets already were: a key for Brightness and Pitch, and a few
+  for Variation. Until now you had to type to hear what they did.
+
+- Brightness and Pitch are easy to put back in the middle, where
+  nothing is changed: let go of close to it, they settle there. On
+  macOS 26 and later they're also filled from the middle, so you see
+  at a glance how far they are from it.
+
 - Once its sound engine has paused, 30 seconds after the last key,
   ThockBox no longer wakes the Mac every 10 seconds to check on it.
 

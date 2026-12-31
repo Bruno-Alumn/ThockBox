@@ -266,7 +266,7 @@ final class AppState: ObservableObject {
                 volumeByDevice[device] = volume
                 defaults.set(volumeByDevice, forKey: "volumeByDevice")
             }
-            if !quietVolumeChange { scheduleVolumePreview() }
+            if !quietVolumeChange { scheduleSample() }
         }
     }
     @Published var selectedPackID: String {
@@ -316,18 +316,24 @@ final class AppState: ObservableObject {
         didSet {
             defaults.set(toneX, forKey: "toneX")
             engine.setTone(x: toneX, y: toneY)
+            if toneX != oldValue { scheduleSample() }
         }
     }
     @Published var toneY: Float {
         didSet {
             defaults.set(toneY, forKey: "toneY")
             engine.setTone(x: toneX, y: toneY)
+            // As it is: moved up a little, a key that also varies can come
+            // out lower than the one before.
+            if toneY != oldValue { scheduleSample(varied: false) }
         }
     }
     @Published var pitchVariation: Float {
         didSet {
             defaults.set(pitchVariation, forKey: "pitchVariation")
             engine.pitchVariationCents = pitchVariation
+            // How far keys differ takes a few of them to hear.
+            if pitchVariation != oldValue { scheduleSample(keys: 4) }
         }
     }
     @Published var muteModifiers: Bool {
@@ -1300,9 +1306,11 @@ final class AppState: ObservableObject {
 
     // MARK: - Preference previews (audible feedback for settings changes)
 
-    private var volumePreview: DispatchWorkItem?
-    /// Whether a sample is about to play for a new volume (for tests).
-    var volumePreviewIsDue: Bool { volumePreview != nil }
+    private var sample: DispatchWorkItem?
+    /// How many keys are still to play for a new volume or tone.
+    private(set) var sampleKeysDue = 0
+    private var sampleHasStarted = false
+    private var sampleVaries = true
 
     /// The app icon in ThockBox's windows plays like a space bar.
     func pressAppIcon(down: Bool) {
@@ -1310,25 +1318,42 @@ final class AppState: ObservableObject {
         engine.playKey(keyClass: .space, up: !down, x: 0.5)
     }
 
-    /// A short down/up pair so a new switch or volume can be judged instantly.
+    /// A short down/up pair so a new switch, volume or tone can be judged instantly.
     /// `done` runs once the release has been played.
-    func playSwitchPreview(then done: (() -> Void)? = nil) {
-        engine.playKey(keyClass: .row2, up: false, x: 0.5)
+    func playSwitchPreview(varied: Bool = true, then done: (() -> Void)? = nil) {
+        engine.playKey(keyClass: .row2, up: false, x: 0.5, varied: varied)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-            self?.engine.playKey(keyClass: .row2, up: true, x: 0.5)
+            self?.engine.playKey(keyClass: .row2, up: true, x: 0.5, varied: varied)
             done?()
         }
     }
 
+    /// Plays a key of a sample; tests replace it.
+    lazy var playSampleKey: (_ varied: Bool) -> Void = { [weak self] in self?.playSwitchPreview(varied: $0) }
+
     /// Debounced so slider drags produce one preview, not a machine-gun burst.
-    private func scheduleVolumePreview() {
-        volumePreview?.cancel()
+    /// Several settings changed at once (Reset Tone) are heard once, with
+    /// as many keys as the one that needs the most. What's left of an
+    /// earlier sample is dropped.
+    private func scheduleSample(keys: Int = 1, varied: Bool = true) {
+        let isNew = sampleKeysDue == 0 || sampleHasStarted
+        sampleKeysDue = isNew ? keys : max(sampleKeysDue, keys)
+        sampleVaries = varied || (!isNew && sampleVaries)
+        sampleHasStarted = false
+        playSample(after: 0.2)
+    }
+
+    private func playSample(after delay: TimeInterval) {
+        sample?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            self?.volumePreview = nil
-            self?.playSwitchPreview()
+            guard let self else { return }
+            sampleHasStarted = true
+            sampleKeysDue -= 1
+            playSampleKey(sampleVaries)
+            if sampleKeysDue > 0 { playSample(after: 0.18) } else { sample = nil }
         }
-        volumePreview = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+        sample = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     // MARK: - Event handling

@@ -182,24 +182,10 @@ private struct SoundPage: View {
             }
 
             Section {
-                Slider(value: $state.toneX, in: -1...1) {
-                    Text("Brightness")
-                } minimumValueLabel: {
-                    Text("Darker").toneEnd(.trailing)
-                } maximumValueLabel: {
-                    Text("Brighter").toneEnd(.leading)
-                }
-                .accessibilityValue(SpokenValue.direction(state.toneX, up: "brighter", down: "darker"))
-                .sliderHaptics(state.toneX, in: -1...1, step: 1)
-                Slider(value: $state.toneY, in: -1...1) {
-                    Text("Pitch")
-                } minimumValueLabel: {
-                    Text("Lower").toneEnd(.trailing)
-                } maximumValueLabel: {
-                    Text("Higher").toneEnd(.leading)
-                }
-                .accessibilityValue(SpokenValue.direction(state.toneY, up: "higher", down: "lower"))
-                .sliderHaptics(state.toneY, in: -1...1, step: 1)
+                ToneSlider(title: "Brightness", value: $state.toneX, ends: ("Darker", "Brighter"),
+                           spoken: SpokenValue.direction(state.toneX, up: "brighter", down: "darker"))
+                ToneSlider(title: "Pitch", value: $state.toneY, ends: ("Lower", "Higher"),
+                           spoken: SpokenValue.direction(state.toneY, up: "higher", down: "lower"))
                 Slider(value: $state.pitchVariation, in: 0...150) {
                     Text("Variation")
                 } minimumValueLabel: {
@@ -779,6 +765,70 @@ private struct GeneralPage: View {
         } catch {
             showError("Couldn't Import Settings", error)
         }
+    }
+}
+
+/// A slider with nothing changed in its middle: filled from there, where
+/// macOS can, and easy to put back.
+struct ToneSlider: View {
+    let title: String
+    @Binding var value: Float
+    let ends: (String, String)
+    let spoken: String
+    /// How far from the middle it's been since the drag began.
+    @State private var reach: Float = 0
+
+    private var dragged: Binding<Float> {
+        Binding { value } set: {
+            reach = max(reach, abs($0))
+            value = $0
+        }
+    }
+
+    var body: some View {
+        slider
+            .accessibilityValue(spoken)
+            .sliderHaptics(value, in: -1...1, step: 1)
+    }
+
+    @ViewBuilder private var slider: some View {
+        // Older versions of Xcode, which the tests also build with, don't
+        // know of a neutral value.
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            Slider(value: dragged, in: -1...1, neutralValue: 0) {
+                Text(title)
+            } minimumValueLabel: {
+                Text(ends.0).toneEnd(.trailing)
+            } maximumValueLabel: {
+                Text(ends.1).toneEnd(.leading)
+            } onEditingChanged: { edit($0) }
+        } else {
+            plain
+        }
+        #else
+        plain
+        #endif
+    }
+
+    private var plain: some View {
+        Slider(value: dragged, in: -1...1) {
+            Text(title)
+        } minimumValueLabel: {
+            Text(ends.0).toneEnd(.trailing)
+        } maximumValueLabel: {
+            Text(ends.1).toneEnd(.leading)
+        } onEditingChanged: { edit($0) }
+    }
+
+    private func edit(_ isEditing: Bool) {
+        if isEditing { reach = abs(value) } else { value = Self.settled(value, reach: reach) }
+    }
+
+    /// Let go of close to the middle, it's meant to be there. Not when it
+    /// was never further away: an arrow key's small steps would never leave.
+    static func settled(_ value: Float, reach: Float) -> Float {
+        reach >= 0.05 && abs(value) < 0.05 ? 0 : value
     }
 }
 
