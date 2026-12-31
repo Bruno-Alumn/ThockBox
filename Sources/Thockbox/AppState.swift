@@ -393,6 +393,7 @@ final class AppState: ObservableObject {
     @Published var followHeadMovement: Bool {
         didSet {
             defaults.set(followHeadMovement, forKey: "followHeadMovement")
+            refreshMotionAccess()
             updateSpatial()
             if followHeadMovement { engine.spatialIsWanted() }
         }
@@ -1565,6 +1566,7 @@ final class AppState: ObservableObject {
         refreshAccessibilityStatus()
         expectAccessSoon()
         calendarMonitor?.refreshAccess()
+        refreshMotionAccess()
         refreshNotificationAccess()
         refreshPacks()
         resumeIfDue()
@@ -2067,6 +2069,7 @@ final class AppState: ObservableObject {
                 guard let self, isFollowingHead else { return }
                 engine.setListenerOrientation(yaw: yaw, pitch: pitch)
             }
+            headTracker?.onFailure = { [weak self] in self?.refreshMotionAccess() }
         }
         let follows = wanted && engine.spatialInUse && headTracker != nil
         if follows != isFollowingHead {
@@ -2079,6 +2082,31 @@ final class AppState: ObservableObject {
             }
         }
         if !wanted { headTracker = nil }
+    }
+
+    /// Whether macOS refuses ThockBox the Motion access following the head
+    /// takes. The setting stayed on then and did nothing, without a word.
+    @Published private(set) var motionRefused = false
+
+    /// Whether it does right now, as macOS says; tests replace it.
+    var isMotionRefused: () -> Bool = {
+        guard #available(macOS 14, *) else { return false }
+        return HeadTracker.isRefused
+    }
+
+    /// Nothing announces access given or taken back in System Settings: it's
+    /// looked at when following is switched on, when it fails, and when
+    /// Settings is opened or come back to.
+    func refreshMotionAccess() {
+        guard tracksHead, followHeadMovement else { return }
+        let refused = isMotionRefused()
+        guard refused != motionRefused else { return }
+        motionRefused = refused
+        // Allowed since it was started: what was refused has to be asked anew.
+        if !refused, isFollowingHead {
+            headTracker?.stop()
+            headTracker?.start()
+        }
     }
 
     /// Tests replace this: a real one asks for Motion access.

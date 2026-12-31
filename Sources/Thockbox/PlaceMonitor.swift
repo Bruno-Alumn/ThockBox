@@ -87,26 +87,30 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         unwatched = unwatched.filter { id in self.places.contains { $0.id == id } }
         // Nothing to look for, or not allowed to: no try is left waiting.
         if self.places.isEmpty || access != .granted { forgetFix() }
+        // One left for places that are gone says nothing of the next to fail.
+        if unwatched.isEmpty, watchRetry != nil { watchFailures = 0 }
         if unwatched.isEmpty || access != .granted { forgetWatchRetry() }
         guard access == .granted else { report(); return }
         if askForStates(again: again) { refresh() }
         report()
     }
 
-    /// Asks for every place without an answer, and says whether there was one.
+    /// Asks for every place without an answer, and says whether there was
+    /// one. Those macOS couldn't watch wait for their own try.
     @discardableResult
     private func askForStates(again: Bool) -> Bool {
         var started: Set<UUID> = []
         if again {
             forgetWatchRetry()
-            for place in places where unwatched.contains(place.id) {
+            started = unwatched
+            // Before they're tried, so one that fails there and then counts.
+            unwatched = []
+            asked.subtract(started)
+            for place in places where started.contains(place.id) {
                 let region = Self.region(for: place)
                 manager.stopMonitoring(for: region)
                 manager.startMonitoring(for: region)
-                asked.remove(place.id)
-                started.insert(place.id)
             }
-            unwatched = []
         }
         // macOS keeps watching an app's regions across launches, so a place
         // can be watched already and still have no state in this run: ask
@@ -114,12 +118,13 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         // Renaming a place changes nothing here.
         let watched = Set(manager.monitoredRegions.map(\.identifier))
         var askedSome = false
-        for place in places where !reported.contains(place.id) && !asked.contains(place.id) {
+        for place in places
+        where !reported.contains(place.id) && !asked.contains(place.id) && !unwatched.contains(place.id) {
             let region = Self.region(for: place)
+            asked.insert(place.id)
             if !started.contains(place.id), !watched.contains(place.id.uuidString) {
                 manager.startMonitoring(for: region)
             }
-            asked.insert(place.id)
             manager.requestState(for: region)
             askedSome = true
         }
@@ -223,6 +228,8 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     func watchFailed(_ id: UUID, isRefusal: Bool, now: Date = Date()) {
         guard places.contains(where: { $0.id == id }) else { return }
         unwatched.insert(id)
+        // Nor is one that was waiting made: it would be refused too.
+        if isRefusal { forgetWatchRetry() }
         guard !isRefusal, !isAsleep, watchRetry == nil, access == .granted,
               let longest = watchRetryDelays.last else { return }
         // The last try held for longer than any wait: this is a new trouble.
