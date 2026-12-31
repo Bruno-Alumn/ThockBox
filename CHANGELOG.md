@@ -3,6 +3,18 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.7
+
+- Muting at your places settles where the Mac is more surely after a
+  sleep. It looked once as the Mac woke, when Wi-Fi often isn't back
+  and there's nothing to go by, and could then go on as at the place
+  the Mac had left. It now looks again, up to four times in about
+  three minutes, until it knows.
+
+- "Follow head movement" starts as soon as you change to other
+  headphones, also when you haven't typed for a while. It waited for
+  the next key.
+
 ## 2.3.6
 
 - "Follow head movement" rests when no key is heard: while sounds are
