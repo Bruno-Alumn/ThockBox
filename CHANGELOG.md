@@ -3,6 +3,15 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.5
+
+- With "No typing for" set under Muting, ThockBox no longer wakes the
+  Mac every 5 seconds to see whether the time is up. It looks once,
+  when it would be, and then not again until you type.
+
+- When the Mac wakes by itself for a moment during a sleep, ThockBox
+  no longer checks on its sound engine, which is stopped then.
+
 ## 2.3.4
 
 - The Tone sliders are heard as you move them, as the volume and the

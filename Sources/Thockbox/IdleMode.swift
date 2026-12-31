@@ -15,4 +15,12 @@ struct IdleMode {
         guard timeoutMinutes > 0 else { return false }
         return now.timeIntervalSince(lastActivity) >= TimeInterval(timeoutMinutes) * 60
     }
+
+    /// How long until it's idle if nothing is typed. Never longer than the
+    /// timeout: a last key dated in the future (the clock was set back)
+    /// would have it waited for by that much more.
+    func timeLeft(at now: Date = Date(), timeoutMinutes: Int) -> TimeInterval {
+        let timeout = TimeInterval(timeoutMinutes) * 60
+        return min(max(timeout - now.timeIntervalSince(lastActivity), 0), timeout)
+    }
 }

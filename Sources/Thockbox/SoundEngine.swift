@@ -86,13 +86,7 @@ final class SoundEngine {
     /// after the stream stops and would swallow the first keys.
     static let idlePauseDelay: TimeInterval = 30
     private var lastSound = Date()
-    private(set) var isIdlePaused = false {
-        didSet {
-            // Paused, there's nothing to look at: the computer isn't woken
-            // every 10 s for it until something plays again.
-            if isIdlePaused { stopIdleTimer() } else if oldValue { startIdleTimer() }
-        }
-    }
+    private(set) var isIdlePaused = false
     private var idleTimer: Timer?
     /// For tests.
     var looksForIdling: Bool { idleTimer != nil }
@@ -211,6 +205,7 @@ final class SoundEngine {
         // those of the sleep aren't after it: an engine started during
         // the sleep had the one try they left it.
         forgetTries()
+        stopIdleTimer()
         engine.stop()
     }
 
@@ -271,7 +266,7 @@ final class SoundEngine {
         guard shouldRun, !heldBySleep else { return }
         restarts += 1
         isIdlePaused = false
-        renderCheck = nil
+        stopIdleTimer()
         engine.stop()
         let hwFormat = engine.outputNode.outputFormat(forBus: 0)
         if hwFormat.sampleRate > 0 {
@@ -301,19 +296,20 @@ final class SoundEngine {
         }
         restartAttempts = 0
         revivalWait = Self.revivalInterval
+        startIdleTimer()
         reviveVoices()
         klog.notice("engine restarted (hw \(hwFormat.sampleRate, privacy: .public) Hz, output latency \(self.outputLatency * 1000, privacy: .public) ms)")
     }
 
     func start() throws {
         shouldRun = true
-        startIdleTimer()
-        guard !engine.isRunning else { return }
+        guard !engine.isRunning else { return startIdleTimer() }
         // Started all the same while the Mac sleeps: turning sounds off
         // and on is what's left to do if a wake is ever missed. Waking
         // starts it afresh.
         startedAsleep = isSleeping
         isIdlePaused = false
+        stopIdleTimer()
         // init() already prepared the graph; without a stop and a new
         // prepare the render size set below doesn't reach the nodes.
         engine.stop()
@@ -323,6 +319,7 @@ final class SoundEngine {
         // it and start it over, and the next key to find it stopped would
         // wait as long as the last that found nothing to start.
         forgetTries()
+        startIdleTimer()
         reviveVoices()
         lastSound = Date()
         klog.notice("engine started (output latency \(self.outputLatency * 1000, privacy: .public) ms)")
@@ -342,7 +339,9 @@ final class SoundEngine {
     }
 
     /// Checks every 10 s rather than re-arming per key, so typing costs
-    /// nothing extra.
+    /// nothing extra. Only while the engine runs: paused, stopped, asleep
+    /// or unable to start, there's nothing to look at, and the Mac isn't
+    /// woken every 10 s for it.
     private func startIdleTimer() {
         // Not while rendering in memory: a test looks for a pause or a
         // stall itself, at times it makes up, and this one's look at the
@@ -369,6 +368,7 @@ final class SoundEngine {
               outputLatency < 0.05 else { return }
         engine.pause()
         isIdlePaused = true
+        stopIdleTimer()
     }
 
     /// The engine can report running while no voice is rendered. The output
@@ -394,7 +394,8 @@ final class SoundEngine {
     private func resumeFromIdle() {
         isIdlePaused = false
         do {
-            try engine.start()
+            try startEngine()
+            startIdleTimer()
         } catch {
             klog.error("engine resume failed: \(error, privacy: .public)")
             restart()

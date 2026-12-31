@@ -255,6 +255,7 @@ final class AppState: ObservableObject {
     /// opened. `now` is a parameter so tests can move the clock.
     func clockChanged(now: Date = Date()) {
         updateQuietTimer(now: now)
+        lookForIdling(now: now)
         stats.rollOver()
         resumeIfDue(now: now)
     }
@@ -1074,17 +1075,7 @@ final class AppState: ObservableObject {
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            // A sleep can span a whole quiet night or a day change: start
-            // fresh rather than carry an override or yesterday's counts over.
-            self?.overriddenMutes = []
-            self?.stats.rollOver()
-            self?.resumeIfDue()
-            self?.rotateSetIfNewDay()
-            self?.updateQuietTimer()
-            // The Mac may have moved while asleep.
-            self?.placeMonitor?.refresh()
-        }
+        ) { [weak self] _ in self?.macWoke() }
         klog.notice("startup: trusted=\(self.accessibilityTrusted, privacy: .public) packs=\(self.packs.count, privacy: .public) device=\(self.outputDeviceUID ?? "default", privacy: .public)")
         // A Focus may have begun or ended while ThockBox wasn't running.
         // For now this only logs what macOS answers. Acting on it waits
@@ -1448,6 +1439,7 @@ final class AppState: ObservableObject {
         case let .keyDown(keycode, isRepeat, flags):
             idleMode.recordActivity()
             if isAutomaticallyMuted { updateAutomaticMute() }
+            if idleUntilAKey { updateIdleTimer() }
             // A key arriving means secure input (a password field) is over:
             // don't leave "Paused by Safari" and the off icon up.
             if keys.secureInput { refreshAccessibilityStatus() }
@@ -1614,23 +1606,50 @@ final class AppState: ObservableObject {
         reconcilingLoginItem = false
     }
 
-    private var idleTimer: Timer?
+    /// The Mac woke from a sleep. `now` is a parameter so tests can say how
+    /// long it was.
+    func macWoke(now: Date = Date()) {
+        // A sleep can span a whole quiet night or a day change: start
+        // fresh rather than carry an override or yesterday's counts over.
+        overriddenMutes = []
+        stats.rollOver()
+        resumeIfDue(now: now)
+        rotateSetIfNewDay()
+        updateQuietTimer(now: now)
+        // A timer doesn't count the time asleep, and "No typing for" does.
+        lookForIdling(now: now)
+        // The Mac may have moved while asleep.
+        placeMonitor?.refresh()
+    }
 
-    /// The idle check only needs to run while idle muting is on (it's off by
-    /// default), so the app isn't woken every 5 seconds for nothing.
-    private func updateIdleTimer() {
-        guard idleTimeoutMinutes > 0 else {
-            idleTimer?.invalidate()
-            idleTimer = nil
-            return
-        }
-        guard idleTimer == nil else { return }
-        let timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] timer in
-            guard let self else { return timer.invalidate() }
-            self.updateAutomaticMute()
-        }
+    /// Waits for "No typing for" to run out. Internal for tests.
+    private(set) var idleTimer: Timer?
+    /// It ran out: there's nothing to wait for until a key is pressed.
+    private var idleUntilAKey = false
+
+    /// Looks once, when the time would be up, rather than every few
+    /// seconds: typing costs nothing extra, and a Mac left alone isn't
+    /// woken for it at all.
+    private func updateIdleTimer(now: Date = Date()) {
+        idleTimer?.invalidate()
+        idleTimer = nil
+        idleUntilAKey = false
+        guard idleTimeoutMinutes > 0 else { return }
+        let left = idleMode.timeLeft(at: now, timeoutMinutes: idleTimeoutMinutes)
+        let timer = Timer(timeInterval: max(left, 1), repeats: false) { [weak self] _ in self?.lookForIdling() }
         timer.tolerance = 5
+        RunLoop.main.add(timer, forMode: .common)
         idleTimer = timer
+    }
+
+    /// The time is up, unless something was typed since: then it waits for
+    /// what's left. Internal so tests can say when it is.
+    func lookForIdling(now: Date = Date()) {
+        updateAutomaticMute(now: now)
+        guard idleMode.isIdle(at: now, timeoutMinutes: idleTimeoutMinutes) else { return updateIdleTimer(now: now) }
+        idleTimer?.invalidate()
+        idleTimer = nil
+        idleUntilAKey = true
     }
 
     /// Called from the screen lock/unlock notifications (and by tests).
