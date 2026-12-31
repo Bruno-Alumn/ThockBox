@@ -3,7 +3,7 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
-## Unreleased
+## 2.3.4
 
 - The Tone sliders are heard as you move them, as the volume and the
   switch sets already were: a key for Brightness and Pitch, and a few
