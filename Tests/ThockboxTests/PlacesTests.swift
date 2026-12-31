@@ -215,6 +215,94 @@ final class PlacesTests: XCTestCase {
         XCTAssertTrue(state.places.isEmpty, "the last row's field has no row to write past")
     }
 
+    /// What macOS says of access, and how often it was asked for, without
+    /// the prompt.
+    private final class AskedManager: CLLocationManager {
+        var status = CLAuthorizationStatus.notDetermined
+        var asked = 0, fixes = 0
+        override var authorizationStatus: CLAuthorizationStatus { status }
+        override func requestAlwaysAuthorization() { asked += 1 }
+        override func requestLocation() { fixes += 1 }
+        override func startMonitoring(for region: CLRegion) {}
+        override func stopMonitoring(for region: CLRegion) {}
+        override func requestState(for region: CLRegion) {}
+        // What macOS has to say of the real one stays out of it.
+        override var delegate: CLLocationManagerDelegate? {
+            get { nil }
+            set { said = newValue }
+        }
+        weak var said: CLLocationManagerDelegate?
+        func answer(_ status: CLAuthorizationStatus) {
+            self.status = status
+            said?.locationManagerDidChangeAuthorization?(self)
+        }
+    }
+
+    private func makeState(asking mac: AskedManager, servicesOn: @escaping () -> Bool) -> AppState {
+        let state = makeState()
+        state.watchesPlaces = true
+        state.makeLocationManager = { mac }
+        state.areLocationServicesOn = servicesOn
+        return state
+    }
+
+    /// With Location Services off as muting by place is switched on, access
+    /// is asked for once it's on, and Settings stops saying it's off.
+    func testAccessIsAskedForOnceLocationServicesIsOn() throws {
+        try XCTSkipUnless(PlaceMonitor.isAvailable)
+        let mac = AskedManager()
+        var isOn = false
+        let state = makeState(asking: mac) { isOn }
+        XCTAssertTrue(state.locationServicesOn, "of no interest yet")
+        state.muteByPlace = true
+        XCTAssertFalse(state.locationServicesOn)
+        XCTAssertEqual(mac.asked, 0, "there's no prompt with it off")
+        state.refreshOnOpen()
+        XCTAssertEqual(mac.asked, 0)
+
+        isOn = true
+        state.refreshOnOpen()
+        XCTAssertTrue(state.locationServicesOn)
+        XCTAssertEqual(mac.asked, 1)
+        state.refreshOnOpen()
+        mac.answer(.notDetermined)
+        XCTAssertEqual(mac.asked, 1, "once, until it's answered")
+        mac.answer(.authorizedAlways)
+        XCTAssertEqual(state.locationAccess, .granted)
+        XCTAssertEqual(mac.asked, 1)
+        XCTAssertEqual(mac.fixes, 1, "and the Mac is looked for")
+    }
+
+    /// Off, macOS can say access is refused, and only a moment after it's
+    /// on that it was never decided.
+    func testAccessIsAskedForWhenMacOSSaysLateThatItsUndecided() throws {
+        try XCTSkipUnless(PlaceMonitor.isAvailable)
+        let mac = AskedManager()
+        mac.status = .denied
+        var isOn = false
+        let state = makeState(asking: mac) { isOn }
+        state.muteByPlace = true
+        isOn = true
+        state.refreshLocationServices()
+        XCTAssertTrue(state.locationServicesOn)
+        XCTAssertEqual(mac.asked, 0, "still said to be refused")
+        mac.answer(.notDetermined)
+        XCTAssertEqual(mac.asked, 1)
+
+        // Turned off and on with ThockBox in the background: macOS's word
+        // about access is enough.
+        isOn = false
+        mac.answer(.denied)
+        XCTAssertFalse(state.locationServicesOn)
+        isOn = true
+        mac.answer(.notDetermined)
+        XCTAssertTrue(state.locationServicesOn)
+        XCTAssertEqual(mac.asked, 2)
+        mac.answer(.denied)
+        state.refreshOnOpen()
+        XCTAssertEqual(mac.asked, 2, "a no is a no")
+    }
+
     /// The one fix after a wake often fails, with Wi-Fi not back yet. It's
     /// tried again until one comes, a few times at most, and says then
     /// where the Mac is.

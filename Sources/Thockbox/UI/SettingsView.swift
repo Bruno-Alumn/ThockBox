@@ -494,13 +494,13 @@ private struct MutingPage: View {
                 Section {
                     Toggle(isOn: $state.muteByPlace) {
                         Text("Use your location")
-                        if state.muteByPlace && !PlaceMonitor.servicesEnabled {
+                        if state.muteByPlace && !state.locationServicesOn {
                             pathText("Location Services is off for this Mac. Turn it on in System Settings › Privacy & Security › Location Services.")
                         } else if state.muteByPlace && state.locationAccess == .denied {
                             pathText("ThockBox can't use your location. Allow it in System Settings › Privacy & Security › Location Services.")
                         }
                     }
-                    if state.muteByPlace && (state.locationAccess == .denied || !PlaceMonitor.servicesEnabled) {
+                    if state.muteByPlace && (state.locationAccess == .denied || !state.locationServicesOn) {
                         LabeledContent("") {
                             Button("Open Location Settings…") {
                                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")!)

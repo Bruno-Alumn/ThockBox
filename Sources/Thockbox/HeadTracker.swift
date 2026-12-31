@@ -13,6 +13,21 @@ protocol HeadFollowing: AnyObject {
     var onReading: (() -> Void)? { get set }
 }
 
+/// Which way a head points, as a reading has it. Core Motion's can't be
+/// made up, and a test's can.
+protocol HeadAttitude {
+    /// How far it has turned from `start`, in radians.
+    func turn(from start: HeadAttitude) -> (yaw: Double, pitch: Double)
+}
+
+extension CMAttitude: HeadAttitude {
+    func turn(from start: HeadAttitude) -> (yaw: Double, pitch: Double) {
+        guard let start = start as? CMAttitude, let now = copy() as? CMAttitude else { return (0, 0) }
+        now.multiply(byInverseOf: start)
+        return (now.yaw, now.pitch)
+    }
+}
+
 /// What HeadTracker needs of Core Motion's manager, so tests can stand in
 /// for the headphones: a real one asks for Motion access.
 @available(macOS 14, *)
@@ -20,13 +35,13 @@ protocol HeadphoneMotion: AnyObject {
     var delegate: CMHeadphoneMotionManagerDelegate? { get set }
     var isDeviceMotionAvailable: Bool { get }
     var isDeviceMotionActive: Bool { get }
-    func startReadings(_ handler: @escaping (CMAttitude?, Error?) -> Void)
+    func startReadings(_ handler: @escaping (HeadAttitude?, Error?) -> Void)
     func stopDeviceMotionUpdates()
 }
 
 @available(macOS 14, *)
 extension CMHeadphoneMotionManager: HeadphoneMotion {
-    func startReadings(_ handler: @escaping (CMAttitude?, Error?) -> Void) {
+    func startReadings(_ handler: @escaping (HeadAttitude?, Error?) -> Void) {
         startDeviceMotionUpdates(to: .main) { motion, error in handler(motion?.attitude, error) }
     }
 }
@@ -38,7 +53,7 @@ extension CMHeadphoneMotionManager: HeadphoneMotion {
 @available(macOS 14, *)
 final class HeadTracker: NSObject, HeadFollowing, CMHeadphoneMotionManagerDelegate {
     private let manager: HeadphoneMotion
-    private var reference: CMAttitude?
+    private var reference: HeadAttitude?
     private var wanted = false
     /// Counts the starts and stops, so what was still on its way from
     /// before the last of them is passed over.
@@ -87,12 +102,12 @@ final class HeadTracker: NSObject, HeadFollowing, CMHeadphoneMotionManagerDelega
             if error != nil { onFailure?() }
             guard let attitude else { return }
             guard let reference else {
-                self.reference = attitude.copy() as? CMAttitude
+                self.reference = attitude
                 onReading?()
                 return
             }
-            attitude.multiply(byInverseOf: reference)
-            let turn = Self.listenerOrientation(yaw: attitude.yaw, pitch: attitude.pitch)
+            let turned = attitude.turn(from: reference)
+            let turn = Self.listenerOrientation(yaw: turned.yaw, pitch: turned.pitch)
             onTurn(turn.yaw, turn.pitch)
         }
     }

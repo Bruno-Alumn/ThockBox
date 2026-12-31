@@ -848,6 +848,9 @@ final class AppState: ObservableObject {
     @Published private(set) var placesInside: Set<UUID> = []
     @Published private(set) var placesKnown = false
     @Published private(set) var locationAccess = PlaceMonitor.Access.unknown
+    /// Whether Location Services is on for the whole Mac, as last seen
+    /// while muting by place is on.
+    @Published private(set) var locationServicesOn = true
     /// Whether ThockBox may read calendars, once it has asked.
     @Published private(set) var calendarAccess = CalendarMonitor.Access.unknown
     /// The Mac's calendars, once access is allowed, for choosing which count.
@@ -1567,6 +1570,7 @@ final class AppState: ObservableObject {
         expectAccessSoon()
         calendarMonitor?.refreshAccess()
         refreshMotionAccess()
+        refreshLocationServices()
         refreshNotificationAccess()
         refreshPacks()
         resumeIfDue()
@@ -1845,14 +1849,39 @@ final class AppState: ObservableObject {
             setPlaces(inside: [], known: false)
             return
         }
+        refreshLocationServices()
         guard placeMonitor == nil, watchesPlaces, PlaceMonitor.isAvailable else { return }
         let monitor = PlaceMonitor(
+            manager: makeLocationManager(),
             onChange: { [weak self] inside, known in self?.setPlaces(inside: inside, known: known) },
-            onAccess: { [weak self] access in self?.locationAccess = access })
+            onAccess: { [weak self] access in
+                guard let self else { return }
+                locationAccess = access
+                refreshLocationServices()
+                // macOS can say it's undecided only after Location Services
+                // was seen on: refused is what it says while that's off.
+                placeMonitor?.requestAccess(servicesEnabled: locationServicesOn)
+            })
         placeMonitor = monitor
         locationAccess = monitor.access
-        monitor.requestAccess()
+        monitor.requestAccess(servicesEnabled: locationServicesOn)
         monitor.watch(places)
+    }
+
+    /// Tests replace these two.
+    var makeLocationManager: () -> CLLocationManager = { CLLocationManager() }
+    var areLocationServicesOn: () -> Bool = { PlaceMonitor.servicesEnabled }
+
+    /// Picks up Location Services turned on or off for the whole Mac, which
+    /// Settings asks for when it's off. Access was only asked for as muting
+    /// by place was switched on, so when that came first it never was: no
+    /// prompt came, and places did nothing, without a word.
+    func refreshLocationServices() {
+        guard muteByPlace else { return }
+        let on = areLocationServicesOn()
+        guard on != locationServicesOn else { return }
+        locationServicesOn = on
+        if on { placeMonitor?.servicesTurnedOn() }
     }
 
     /// Called by the place monitor (and by tests).
@@ -2119,13 +2148,13 @@ final class AppState: ObservableObject {
         }
         // Allowed since it was started: what was refused has to be asked anew.
         guard !refused else { return }
-        if isFollowingHead {
+        // Counts as a key: it rests by now with the time spent in System
+        // Settings, or is about to, before there's an answer. Left to the
+        // next key, nothing would say here how it went.
+        engine.spatialIsWanted()
+        if isFollowingHead, engine.spatialInUse {
             headTracker?.stop()
             headTracker?.start()
-        } else {
-            // It rests by now, with the time spent in System Settings. Left
-            // to the next key, nothing would say here how it went.
-            engine.spatialIsWanted()
         }
     }
 
