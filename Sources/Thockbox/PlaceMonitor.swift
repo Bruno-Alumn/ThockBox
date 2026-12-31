@@ -84,11 +84,12 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         }
         inside = inside.filter { id in self.places.contains { $0.id == id } }
         reported = reported.filter { id in self.places.contains { $0.id == id } }
+        let hadUnwatched = !unwatched.isEmpty
         unwatched = unwatched.filter { id in self.places.contains { $0.id == id } }
         // Nothing to look for, or not allowed to: no try is left waiting.
         if self.places.isEmpty || access != .granted { forgetFix() }
-        // One left for places that are gone says nothing of the next to fail.
-        if unwatched.isEmpty, watchRetry != nil { watchFailures = 0 }
+        // How often places that are gone failed says nothing of the next.
+        if hadUnwatched, unwatched.isEmpty { watchFailures = 0 }
         if unwatched.isEmpty || access != .granted { forgetWatchRetry() }
         guard access == .granted else { report(); return }
         if askForStates(again: again) { refresh() }
@@ -122,11 +123,13 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         where !reported.contains(place.id) && !asked.contains(place.id) && !unwatched.contains(place.id) {
             let region = Self.region(for: place)
             asked.insert(place.id)
+            askedSome = true
             if !started.contains(place.id), !watched.contains(place.id.uuidString) {
                 manager.startMonitoring(for: region)
+                // It may say there and then that it can't.
+                if unwatched.contains(place.id) { continue }
             }
             manager.requestState(for: region)
-            askedSome = true
         }
         return askedSome
     }

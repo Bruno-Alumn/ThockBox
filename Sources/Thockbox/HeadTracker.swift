@@ -19,6 +19,8 @@ final class HeadTracker: NSObject, HeadFollowing, CMHeadphoneMotionManagerDelega
     private let manager = CMHeadphoneMotionManager()
     private var reference: CMAttitude?
     private var wanted = false
+    /// Counts the starts, so what one stopped since still sends is passed over.
+    private var session = 0
     private let onTurn: (_ yaw: Float, _ pitch: Float) -> Void
     var onFailure: (() -> Void)?
 
@@ -53,9 +55,12 @@ final class HeadTracker: NSObject, HeadFollowing, CMHeadphoneMotionManagerDelega
     private func begin() {
         guard wanted, manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
         reference = nil
+        session += 1
+        let session = session
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, error in
-            if error != nil { self?.onFailure?() }
-            guard let self, let attitude = motion?.attitude else { return }
+            guard let self, wanted, session == self.session else { return }
+            if error != nil { onFailure?() }
+            guard let attitude = motion?.attitude else { return }
             guard let reference else {
                 self.reference = attitude.copy() as? CMAttitude
                 return

@@ -2067,9 +2067,10 @@ final class AppState: ObservableObject {
             headTracker = makeHeadTracker { [weak self] yaw, pitch in
                 // One may still be on its way when following ends.
                 guard let self, isFollowingHead else { return }
+                if motionNeedsReopen { motionNeedsReopen = false }
                 engine.setListenerOrientation(yaw: yaw, pitch: pitch)
             }
-            headTracker?.onFailure = { [weak self] in self?.refreshMotionAccess() }
+            headTracker?.onFailure = { [weak self] in self?.headFollowingFailed() }
         }
         let follows = wanted && engine.spatialInUse && headTracker != nil
         if follows != isFollowingHead {
@@ -2088,6 +2089,12 @@ final class AppState: ObservableObject {
     /// takes. The setting stayed on then and did nothing, without a word.
     @Published private(set) var motionRefused = false
 
+    /// Whether access was given since, but only counts once ThockBox is
+    /// reopened: macOS offers to do that, and Later can be chosen.
+    @Published private(set) var motionNeedsReopen = false
+    /// Whether it was refused at any time in this run.
+    private var motionWasRefused = false
+
     /// Whether it does right now, as macOS says; tests replace it.
     var isMotionRefused: () -> Bool = {
         guard #available(macOS 14, *) else { return false }
@@ -2102,11 +2109,24 @@ final class AppState: ObservableObject {
         let refused = isMotionRefused()
         guard refused != motionRefused else { return }
         motionRefused = refused
+        if refused {
+            motionWasRefused = true
+            if motionNeedsReopen { motionNeedsReopen = false }
+        }
         // Allowed since it was started: what was refused has to be asked anew.
         if !refused, isFollowingHead {
             headTracker?.stop()
             headTracker?.start()
         }
+    }
+
+    /// Following the head failed. Allowed by now, and tried again since,
+    /// it's this copy of ThockBox that still can't.
+    private func headFollowingFailed() {
+        let knownRefused = motionRefused
+        refreshMotionAccess()
+        guard !knownRefused, !motionRefused, motionWasRefused, !motionNeedsReopen else { return }
+        motionNeedsReopen = true
     }
 
     /// Tests replace this: a real one asks for Motion access.

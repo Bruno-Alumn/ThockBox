@@ -22,6 +22,54 @@ final class HeadTrackerTests: XCTestCase {
         func stop() { stops += 1 }
     }
 
+    /// Allowed with macOS's "Later", following still fails until ThockBox
+    /// is reopened, which is said until a movement arrives after all. A
+    /// failure with access never refused says nothing of the kind.
+    func testAccessThatNeedsAReopenIsSaid() throws {
+        let suite = TestStore.name()
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        try state.engine.renderInMemory()
+        let tracker = Tracker()
+        var turn: ((Float, Float) -> Void)?
+        state.makeHeadTracker = { turn = $0; return tracker }
+        var refused = false
+        state.isMotionRefused = { refused }
+        state.setOutputIsSpeaker(false)
+        try state.engine.start()
+        defer { state.engine.stop() }
+        state.spatialAudio = true
+        state.followHeadMovement = true
+        settle()
+        let fail = try XCTUnwrap(tracker.onFailure)
+        fail()
+        XCTAssertFalse(state.motionNeedsReopen, "never refused")
+
+        refused = true
+        fail()
+        XCTAssertTrue(state.motionRefused)
+        XCTAssertFalse(state.motionNeedsReopen)
+        refused = false
+        fail()
+        XCTAssertFalse(state.motionRefused)
+        XCTAssertFalse(state.motionNeedsReopen, "it was started before access was given")
+        XCTAssertEqual(tracker.starts, 2)
+        fail()
+        XCTAssertTrue(state.motionNeedsReopen, "and this one after")
+        XCTAssertEqual(tracker.starts, 2, "without trying on and on")
+
+        refused = true
+        state.refreshMotionAccess()
+        XCTAssertFalse(state.motionNeedsReopen, "refused again, which is said instead")
+        refused = false
+        state.refreshMotionAccess()
+        fail()
+        XCTAssertTrue(state.motionNeedsReopen)
+        try XCTUnwrap(turn)(10, 0)
+        XCTAssertFalse(state.motionNeedsReopen, "the head is followed")
+    }
+
     /// Refused Motion access is said beside the setting, and following
     /// starts over once it's allowed.
     func testRefusedMotionAccessIsNoticed() throws {

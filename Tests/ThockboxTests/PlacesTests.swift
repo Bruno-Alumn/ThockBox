@@ -280,13 +280,14 @@ final class PlacesTests: XCTestCase {
     private final class QuietManager: CLLocationManager {
         var started: [String] = []
         var onStart: ((CLRegion) -> Void)?
+        var states: [String] = []
         override var monitoredRegions: Set<CLRegion> { [] }
         override func startMonitoring(for region: CLRegion) {
             started.append(region.identifier)
             onStart?(region)
         }
         override func stopMonitoring(for region: CLRegion) {}
-        override func requestState(for region: CLRegion) {}
+        override func requestState(for region: CLRegion) { states.append(region.identifier) }
         override func requestLocation() {}
     }
 
@@ -500,6 +501,38 @@ final class PlacesTests: XCTestCase {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { done.fulfill() }
         wait(for: [done], timeout: 10)
         XCTAssertFalse(monitor.willWatchAgain, "the first wait, which is over")
+    }
+
+    /// Nor does one removed after a refusal called its try off.
+    func testPlacesRemovedAfterARefusalDontLengthenTheNextWait() {
+        let mac = QuietManager()
+        let monitor = quietMonitor(mac)
+        monitor.watchRetryDelays = [0, 3600]
+        monitor.watch([office])
+        fail(office, monitor, mac)
+        fail(office, monitor, mac, code: .regionMonitoringDenied)
+        monitor.watch([library])
+        fail(library, monitor, mac)
+        let done = expectation(description: "main queue")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { done.fulfill() }
+        wait(for: [done], timeout: 10)
+        XCTAssertFalse(monitor.willWatchAgain, "the first wait, which is over")
+    }
+
+    /// A new place that fails as it's first tried isn't asked about as
+    /// well; the Mac is still looked for, which can settle it.
+    func testAPlaceThatFailsAtOnceIsntAskedAbout() {
+        let mac = QuietManager()
+        let monitor = quietMonitor(mac)
+        var asked = 0
+        monitor.requestFix = { asked += 1 }
+        mac.onStart = { [self] region in
+            if region.identifier == office.id.uuidString { fail(office, monitor, mac) }
+        }
+        monitor.watch([office, library])
+        XCTAssertEqual(mac.states, [library.id.uuidString])
+        XCTAssertEqual(asked, 1)
+        XCTAssertTrue(monitor.willWatchAgain)
     }
 
     /// A place that fails again while it's being tried is tried later.

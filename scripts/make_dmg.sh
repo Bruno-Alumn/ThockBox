@@ -21,7 +21,8 @@ rm -f "$DMG"
 if ! hdiutil create -volname ThockBox -srcfolder "$stage" -fs HFS+ -format UDZO -ov -quiet "$DMG"; then
     echo "note: hdiutil didn't make the disk image; making it with diskutil" >&2
     # diskutil copies the folder into a scratch image and ejects that. On a
-    # busy Mac macOS can refuse the eject ("error code 156": busy), and
+    # busy Mac macOS can refuse the eject ("error code 156", or
+    # "OSStatus error 16", which is EBUSY: busy both), and
     # diskutil then gives up an image it had all but made. Nothing is wrong
     # with the app or with this script, so the image is made again a little
     # later, twice at most. An eject still refused then, and anything else
@@ -39,7 +40,7 @@ if ! hdiutil create -volname ThockBox -srcfolder "$stage" -fs HFS+ -format UDZO 
         fi
         printf '%s\n' "$said" >&2
         rm -f "$DMG"
-        printf '%s\n' "$said" | grep -q 'Disk image operation failed with error code 156$' || exit "$rc"
+        printf '%s\n' "$said" | grep -Eq 'Disk image operation failed with error code 156$|\(OSStatus error 16\.\)$' || exit "$rc"
         [ "$tries" -lt 3 ] || exit "$rc"
         echo "note: macOS wouldn't eject the scratch disk image; making the image again" >&2
         sleep $((tries * 5))
