@@ -1,12 +1,18 @@
 import CoreMotion
 import Foundation
 
+/// What AppState needs of a head tracker, so tests can give one of their own.
+protocol HeadFollowing: AnyObject {
+    func start()
+    func stop()
+}
+
 /// Follows head movement from AirPods (and other headphones that report
 /// it), so spatial keys stay where they are in the room when you turn your
 /// head, like the system's own spatial audio. Where the head points when
 /// tracking starts counts as straight ahead.
 @available(macOS 14, *)
-final class HeadTracker: NSObject, CMHeadphoneMotionManagerDelegate {
+final class HeadTracker: NSObject, HeadFollowing, CMHeadphoneMotionManagerDelegate {
     private let manager = CMHeadphoneMotionManager()
     private var reference: CMAttitude?
     private var wanted = false

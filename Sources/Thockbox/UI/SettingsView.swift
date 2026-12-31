@@ -115,6 +115,8 @@ private func showError(_ title: String, _ error: Error) {
 
 private struct SoundPage: View {
     @ObservedObject var state: AppState
+    /// How often Reset Tone was clicked.
+    @State private var toneResets = 0
 
     var body: some View {
         Form {
@@ -183,9 +185,11 @@ private struct SoundPage: View {
 
             Section {
                 ToneSlider(title: "Brightness", value: $state.toneX, ends: ("Darker", "Brighter"),
-                           spoken: SpokenValue.direction(state.toneX, up: "brighter", down: "darker"))
+                           spoken: SpokenValue.direction(state.toneX, up: "brighter", down: "darker"),
+                           resets: toneResets)
                 ToneSlider(title: "Pitch", value: $state.toneY, ends: ("Lower", "Higher"),
-                           spoken: SpokenValue.direction(state.toneY, up: "higher", down: "lower"))
+                           spoken: SpokenValue.direction(state.toneY, up: "higher", down: "lower"),
+                           resets: toneResets)
                 Slider(value: $state.pitchVariation, in: 0...150) {
                     Text("Variation")
                 } minimumValueLabel: {
@@ -195,6 +199,7 @@ private struct SoundPage: View {
                 }
                 .accessibilityValue(SpokenValue.percent(state.pitchVariation, of: 150))
                 Button("Reset Tone") {
+                    toneResets += 1
                     state.toneX = 0
                     state.toneY = 0
                     state.pitchVariation = 60
@@ -775,6 +780,8 @@ struct ToneSlider: View {
     @Binding var value: Float
     let ends: (String, String)
     let spoken: String
+    /// Changes when the slider is put back from outside, even from 0 to 0.
+    let resets: Int
     @State private var middle = ToneMiddle()
 
     private var dragged: Binding<Float> {
@@ -788,6 +795,7 @@ struct ToneSlider: View {
         slider
             .accessibilityValue(spoken)
             .sliderHaptics(value, in: -1...1, step: 1)
+            .onChange(of: resets) { _ in middle.putBack() }
     }
 
     @ViewBuilder private var slider: some View {
@@ -841,6 +849,11 @@ struct ToneMiddle {
         if old != last { reach = 0 }
         reach = max(reach, abs(old), abs(new))
         last = new
+    }
+
+    /// Reset Tone: whatever it was moved before, it wasn't let go of.
+    mutating func putBack() {
+        reach = 0
     }
 
     mutating func letGo(at value: Float) -> Float {

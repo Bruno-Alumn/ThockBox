@@ -943,6 +943,16 @@ final class AutoMuteTests: XCTestCase {
         XCTAssertEqual(state.automaticMute, .idle)
     }
 
+    /// A grant is looked for often while someone may be giving it, and
+    /// seldom on a Mac where nobody does.
+    func testAccessIsLookedForLessOftenAfterAWhile() {
+        XCTAssertEqual(AppState.accessibilityInterval(trusted: false, waited: 0), 2)
+        XCTAssertEqual(AppState.accessibilityInterval(trusted: false, waited: 599), 2)
+        XCTAssertEqual(AppState.accessibilityInterval(trusted: false, waited: 600), 30)
+        XCTAssertEqual(AppState.accessibilityInterval(trusted: false, waited: -60), 2, "the clock was set back")
+        XCTAssertEqual(AppState.accessibilityInterval(trusted: true, waited: 0), 30)
+    }
+
     func testIdleMuteIsOffByDefault() {
         let state = AppState(defaults: defaults)
         state.updateAutomaticMute(now: Date().addingTimeInterval(86_400))

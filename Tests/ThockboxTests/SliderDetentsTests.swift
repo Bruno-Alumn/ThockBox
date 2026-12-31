@@ -47,6 +47,12 @@ final class SliderDetentsTests: XCTestCase {
         XCTAssertEqual(middle.letGo(at: 0.02), 0)
         middle.moved(from: 0, to: 0.02)
         XCTAssertEqual(middle.letGo(at: 0.02), 0.02, "let go of in between")
+
+        middle.moved(from: 0.02, to: 0.5)
+        middle.moved(from: 0.5, to: 0)
+        middle.putBack()
+        middle.moved(from: 0, to: 0.03)
+        XCTAssertEqual(middle.letGo(at: 0.03), 0.03, "reset from 0 to 0")
     }
 
     /// A slider moved through each of `places`, then let go of.
