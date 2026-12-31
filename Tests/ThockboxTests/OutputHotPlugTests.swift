@@ -316,6 +316,15 @@ final class OutputHotPlugTests: XCTestCase {
         mac.defaultOutput = headphonesAgain.id
         state.outputRouteChanged()
         XCTAssertTrue(state.engine.spatialInUse)
+
+        let idle = Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1)
+        state.engine.pauseIfIdle(now: idle)
+        XCTAssertFalse(state.engine.spatialInUse)
+        let others = AudioDevices.Device(id: 900_005, uid: "others", name: "Others")
+        mac.devices = [speakers, headphonesAgain, others]
+        mac.defaultOutput = others.id
+        state.outputRouteChanged()
+        XCTAssertTrue(state.engine.spatialInUse)
     }
 
     /// The Mac sleeps on headphones and wakes without them (taken off and

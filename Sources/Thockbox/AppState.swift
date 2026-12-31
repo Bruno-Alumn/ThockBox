@@ -1085,7 +1085,7 @@ final class AppState: ObservableObject {
         ) { [weak self] _ in self?.macWoke() }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.placeMonitor?.rest() }
+        ) { [weak self] _ in self?.placeMonitor?.macWillSleep() }
         klog.notice("startup: trusted=\(self.accessibilityTrusted, privacy: .public) packs=\(self.packs.count, privacy: .public) device=\(self.outputDeviceUID ?? "default", privacy: .public)")
         // A Focus may have begun or ended while ThockBox wasn't running.
         // For now this only logs what macOS answers. Acting on it waits
