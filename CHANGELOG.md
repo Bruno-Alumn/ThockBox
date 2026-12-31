@@ -5,8 +5,8 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
 ## Unreleased
 
-- While you aren't typing, ThockBox no longer wakes the Mac every 10
-  seconds to check on its sound engine, which is paused by then.
+- Once its sound engine has paused, 30 seconds after the last key,
+  ThockBox no longer wakes the Mac every 10 seconds to check on it.
 
 ## 2.3.3
 
