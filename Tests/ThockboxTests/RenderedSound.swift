@@ -24,7 +24,9 @@ extension SoundEngine {
             for _ in 0..<3 { CFRunLoopRunInMode(.defaultMode, 0, false) }
             let silent = !out.left.contains { $0 != 0 } && !out.right.contains { $0 != 0 }
             guard silent, !out.left.isEmpty, busyVoiceCount > 0, Date() < latest else {
-                return try Self.fromTheSound(out) { try render(frames: $0) }
+                let sound = try Self.fromTheSound(out) { try render(frames: $0) }
+                for _ in 0..<3 { CFRunLoopRunInMode(.defaultMode, 0, false) }
+                return sound
             }
             Thread.sleep(forTimeInterval: 0.005)
         }

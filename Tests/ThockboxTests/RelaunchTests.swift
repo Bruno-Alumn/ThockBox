@@ -31,4 +31,30 @@ final class RelaunchTests: XCTestCase {
                                           own: ["ThockBox", "--health-check"]),
                        ["--relaunch", "--updated-unattended", "--health-check"])
     }
+
+    /// A second click on Reopen while the new copy is on its way opens no
+    /// other one. If it couldn't be opened, that's said and the next click
+    /// tries again.
+    @MainActor
+    func testASecondRestartWaitsForTheFirst() {
+        SharedAppState.isolate()
+        let real = Relaunch.open
+        defer { Relaunch.open = real }
+        var answers: [(Error?) -> Void] = []
+        Relaunch.open = { _, _, done in answers.append(done) }
+        var failures = 0
+        let app = URL(fileURLWithPath: "/nowhere/ThockBox.app")
+        // Only ever answered with a failure: the other quits what runs this.
+        for _ in 0..<2 {
+            let before = failures
+            Relaunch.now(app) { _ in failures += 1 }
+            Relaunch.now(app) { _ in failures += 1 }
+            XCTAssertEqual(answers.count, before + 1)
+            answers.last?(CocoaError(.fileNoSuchFile))
+            let done = expectation(description: "main queue")
+            DispatchQueue.main.async { done.fulfill() }
+            wait(for: [done], timeout: 10)
+            XCTAssertEqual(failures, before + 1)
+        }
+    }
 }

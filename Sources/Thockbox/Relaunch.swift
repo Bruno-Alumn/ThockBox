@@ -30,8 +30,19 @@ enum Relaunch {
             + (own.contains(healthCheckArgument) ? [healthCheckArgument] : [])
     }
 
+    /// How the new copy is opened; tests replace it.
+    static var open: (URL, NSWorkspace.OpenConfiguration, @escaping (Error?) -> Void) -> Void = { app, config, done in
+        NSWorkspace.shared.openApplication(at: app, configuration: config) { _, error in done(error) }
+    }
+
+    /// A new copy is on its way. A second click on a button that restarts
+    /// ThockBox opened another, and both stayed.
+    private static var isUnderway = false
+
     static func now(_ app: URL = Bundle.main.bundleURL, afterUnattendedUpdate: Bool = false,
                     failed: @escaping (Error) -> Void = { _ in }) {
+        guard !isUnderway else { return }
+        isUnderway = true
         // Save the counts first, so the new copy starts from them.
         AppState.shared.flushStats()
         let config = NSWorkspace.OpenConfiguration()
@@ -39,8 +50,9 @@ enum Relaunch {
         // Every restart starts on the main thread: a timer, a button.
         config.arguments = arguments(settingsOpen: MainActor.assumeIsolated { MainWindow.shared.isOpen },
                                      afterUnattendedUpdate: afterUnattendedUpdate)
-        NSWorkspace.shared.openApplication(at: app, configuration: config) { _, error in
+        open(app, config) { error in
             DispatchQueue.main.async {
+                isUnderway = false
                 if let error {
                     klog.error("relaunch failed: \(error, privacy: .public)")
                     failed(error)

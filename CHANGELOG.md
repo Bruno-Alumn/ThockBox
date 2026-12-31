@@ -10,7 +10,7 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   it's reopened, with a button that does it.
 
 - VoiceOver reads where to go in System Settings with a pause between the
-  steps, in every message in Settings.
+  steps, in the messages shown in Settings.
 
 - After places macOS couldn't watch are removed, the next one it can't
   watch is always tried again after a minute.

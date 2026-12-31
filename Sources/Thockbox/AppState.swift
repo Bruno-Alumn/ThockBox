@@ -2067,10 +2067,14 @@ final class AppState: ObservableObject {
             headTracker = makeHeadTracker { [weak self] yaw, pitch in
                 // One may still be on its way when following ends.
                 guard let self, isFollowingHead else { return }
-                if motionNeedsReopen { motionNeedsReopen = false }
                 engine.setListenerOrientation(yaw: yaw, pitch: pitch)
             }
             headTracker?.onFailure = { [weak self] in self?.headFollowingFailed() }
+            headTracker?.onReading = { [weak self] in
+                // It works in this copy: a later failure has other reasons.
+                self?.motionWasRefused = false
+                if self?.motionNeedsReopen == true { self?.motionNeedsReopen = false }
+            }
         }
         let follows = wanted && engine.spatialInUse && headTracker != nil
         if follows != isFollowingHead {
@@ -2092,7 +2096,7 @@ final class AppState: ObservableObject {
     /// Whether access was given since, but only counts once ThockBox is
     /// reopened: macOS offers to do that, and Later can be chosen.
     @Published private(set) var motionNeedsReopen = false
-    /// Whether it was refused at any time in this run.
+    /// Whether it was refused in this run, and the head not followed since.
     private var motionWasRefused = false
 
     /// Whether it does right now, as macOS says; tests replace it.
@@ -2114,9 +2118,14 @@ final class AppState: ObservableObject {
             if motionNeedsReopen { motionNeedsReopen = false }
         }
         // Allowed since it was started: what was refused has to be asked anew.
-        if !refused, isFollowingHead {
+        guard !refused else { return }
+        if isFollowingHead {
             headTracker?.stop()
             headTracker?.start()
+        } else {
+            // It rests by now, with the time spent in System Settings. Left
+            // to the next key, nothing would say here how it went.
+            engine.spatialIsWanted()
         }
     }
 
