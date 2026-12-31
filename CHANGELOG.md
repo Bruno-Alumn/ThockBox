@@ -3,6 +3,17 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.11
+
+- With Location Services off for the whole Mac as you turn on "Use your
+  location", ThockBox asks to use your location once you turn it on. It
+  never asked, and your places did nothing until ThockBox was reopened.
+  Settings also stops saying it's off as you come back to its window.
+
+- Back from allowing Motion access in System Settings, "Follow head
+  movement" says at once if ThockBox has to be reopened. After half a
+  minute without typing, it could wait for your next key.
+
 ## 2.3.10
 
 - When you allow Motion access and choose Later as macOS offers to quit

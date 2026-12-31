@@ -165,6 +165,18 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     /// The Mac woke, and may have moved.
     func macWoke() {
         isAsleep = false
+        lookAgain()
+    }
+
+    /// Location Services was turned on for the whole Mac. Off, access
+    /// couldn't be asked for, and what was tried was refused.
+    func servicesTurnedOn() {
+        hasAsked = false
+        requestAccess(servicesEnabled: true)
+        lookAgain()
+    }
+
+    private func lookAgain() {
         watchFailures = 0
         if access == .granted, !unwatched.isEmpty { askForStates(again: true) }
         refresh()
@@ -278,10 +290,14 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
 
     /// Asks for Location access if the user hasn't answered yet: as soon as
     /// muting by place is turned on, so the prompt comes when it makes sense.
-    func requestAccess() {
-        guard access == .unknown, CLLocationManager.locationServicesEnabled() else { return }
+    func requestAccess(servicesEnabled: Bool = PlaceMonitor.servicesEnabled) {
+        guard access == .unknown, servicesEnabled, !hasAsked else { return }
+        hasAsked = true
         manager.requestAlwaysAuthorization()
     }
+
+    /// Whether that prompt is out, so it's asked for once until it's answered.
+    private var hasAsked = false
 
     /// One location fix, for adding the current place. Asks for access first
     /// if needed; nil if it's refused or the Mac can't tell where it is.
@@ -293,7 +309,9 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         case .denied: finishLocation(nil)
         // The fix (and its timeout) starts once the prompt is answered, so
         // taking a while over it doesn't end in "couldn't find your location".
-        case .unknown: manager.requestAlwaysAuthorization()
+        case .unknown:
+            hasAsked = true
+            manager.requestAlwaysAuthorization()
         }
     }
 
@@ -344,6 +362,7 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         klog.notice("location access: \(String(describing: self.access), privacy: .public)")
+        if access != .unknown { hasAsked = false }
         onAccess(access)
         // Granted again after a refusal: every place needs asking again.
         asked = []

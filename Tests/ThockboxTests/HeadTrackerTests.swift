@@ -115,12 +115,95 @@ final class HeadTrackerTests: XCTestCase {
         weak var delegate: CMHeadphoneMotionManagerDelegate?
         var isDeviceMotionAvailable = true
         var isDeviceMotionActive = false
-        var handlers: [(CMAttitude?, Error?) -> Void] = []
-        func startReadings(_ handler: @escaping (CMAttitude?, Error?) -> Void) {
+        var handlers: [(HeadAttitude?, Error?) -> Void] = []
+        func startReadings(_ handler: @escaping (HeadAttitude?, Error?) -> Void) {
             isDeviceMotionActive = true
             handlers.append(handler)
         }
         func stopDeviceMotionUpdates() { isDeviceMotionActive = false }
+    }
+
+    private struct Facing: HeadAttitude {
+        var yaw = 0.0, pitch = 0.0
+        func turn(from start: HeadAttitude) -> (yaw: Double, pitch: Double) {
+            guard let start = start as? Facing else { return (.nan, .nan) }
+            return (yaw - start.yaw, pitch - start.pitch)
+        }
+    }
+
+    /// The first reading of each start says the head is followed and is
+    /// "ahead", and the ones after say how far it turned from there.
+    func testTheFirstReadingIsAhead() throws {
+        let headphones = Headphones()
+        var readings = 0, turns: [[Float]] = []
+        let tracker = HeadTracker(manager: headphones) { turns.append([$0.rounded(), $1.rounded()]) }
+        tracker.onReading = { readings += 1 }
+        tracker.start()
+        let first = try XCTUnwrap(headphones.handlers.first)
+        first(nil, nil)
+        XCTAssertEqual(readings, 0, "nothing in it")
+        first(Facing(yaw: .pi / 2, pitch: .pi / 6), nil)
+        XCTAssertEqual(readings, 1)
+        XCTAssertEqual(turns, [], "wherever it points, that's ahead")
+        first(Facing(yaw: .pi, pitch: 0), nil)
+        first(Facing(yaw: .pi / 2, pitch: .pi / 6), nil)
+        XCTAssertEqual(turns, [[-90, -30], [0, 0]], "both from the first, not from each other")
+        XCTAssertEqual(readings, 1, "said once")
+
+        turns = []
+        tracker.disconnected()
+        XCTAssertEqual(turns, [[0, 0]], "facing ahead as the headphones leave")
+        XCTAssertEqual(readings, 1, "which is no reading")
+        first(Facing(), nil)
+        XCTAssertEqual(readings, 1, "nor is one from before they left")
+        tracker.start()
+        XCTAssertEqual(headphones.handlers.count, 2)
+        headphones.handlers[1](Facing(yaw: .pi), nil)
+        XCTAssertEqual(readings, 2, "back again")
+        XCTAssertEqual(turns, [[0, 0]], "with a new ahead")
+        headphones.handlers[1](Facing(yaw: .pi / 2), nil)
+        XCTAssertEqual(turns.last, [90, 0])
+    }
+
+    /// Back from System Settings just before the rest that follows the last
+    /// key, the try gets its own time: cut short by the rest, its failure
+    /// went unheard, and nothing was said until the next key.
+    func testAccessGivenJustBeforeARestIsAnswered() throws {
+        let suite = TestStore.name()
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        try state.engine.renderInMemory()
+        let tracker = Tracker()
+        state.makeHeadTracker = { _ in tracker }
+        var refused = true
+        state.isMotionRefused = { refused }
+        state.setOutputIsSpeaker(false)
+        try state.engine.start()
+        defer { state.engine.stop() }
+        state.spatialAudio = true
+        state.followHeadMovement = true
+        settle()
+        let asked = Date()
+        Thread.sleep(forTimeInterval: 0.2)
+        refused = false
+        state.refreshMotionAccess()
+        XCTAssertEqual(tracker.starts, 2)
+        state.engine.pauseIfIdle(now: asked.addingTimeInterval(SoundEngine.idlePauseDelay + 0.05))
+        settle()
+        XCTAssertTrue(tracker.isOn, "the rest is counted from the try")
+
+        // The rest has begun, and following ends a turn of the queue later.
+        refused = true
+        state.refreshMotionAccess()
+        state.engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1))
+        refused = false
+        state.refreshMotionAccess()
+        settle()
+        XCTAssertTrue(tracker.isOn)
+        XCTAssertEqual(tracker.starts, 3, "tried anew")
+        try XCTUnwrap(tracker.onFailure)()
+        XCTAssertTrue(state.motionNeedsReopen)
     }
 
     /// A failure still on its way as following stops, or as the headphones
