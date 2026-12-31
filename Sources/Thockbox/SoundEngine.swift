@@ -266,8 +266,7 @@ final class SoundEngine {
         guard shouldRun, !heldBySleep else { return }
         restarts += 1
         isIdlePaused = false
-        startIdleTimer()
-        renderCheck = nil
+        stopIdleTimer()
         engine.stop()
         let hwFormat = engine.outputNode.outputFormat(forBus: 0)
         if hwFormat.sampleRate > 0 {
@@ -297,19 +296,20 @@ final class SoundEngine {
         }
         restartAttempts = 0
         revivalWait = Self.revivalInterval
+        startIdleTimer()
         reviveVoices()
         klog.notice("engine restarted (hw \(hwFormat.sampleRate, privacy: .public) Hz, output latency \(self.outputLatency * 1000, privacy: .public) ms)")
     }
 
     func start() throws {
         shouldRun = true
-        startIdleTimer()
-        guard !engine.isRunning else { return }
+        guard !engine.isRunning else { return startIdleTimer() }
         // Started all the same while the Mac sleeps: turning sounds off
         // and on is what's left to do if a wake is ever missed. Waking
         // starts it afresh.
         startedAsleep = isSleeping
         isIdlePaused = false
+        stopIdleTimer()
         // init() already prepared the graph; without a stop and a new
         // prepare the render size set below doesn't reach the nodes.
         engine.stop()
@@ -319,6 +319,7 @@ final class SoundEngine {
         // it and start it over, and the next key to find it stopped would
         // wait as long as the last that found nothing to start.
         forgetTries()
+        startIdleTimer()
         reviveVoices()
         lastSound = Date()
         klog.notice("engine started (output latency \(self.outputLatency * 1000, privacy: .public) ms)")
@@ -338,9 +339,9 @@ final class SoundEngine {
     }
 
     /// Checks every 10 s rather than re-arming per key, so typing costs
-    /// nothing extra. Only while the engine is meant to be running: paused,
-    /// stopped or held by a sleep, there's nothing to look at, and the Mac
-    /// isn't woken every 10 s for it.
+    /// nothing extra. Only while the engine runs: paused, stopped, asleep
+    /// or unable to start, there's nothing to look at, and the Mac isn't
+    /// woken every 10 s for it.
     private func startIdleTimer() {
         // Not while rendering in memory: a test looks for a pause or a
         // stall itself, at times it makes up, and this one's look at the
@@ -392,9 +393,9 @@ final class SoundEngine {
 
     private func resumeFromIdle() {
         isIdlePaused = false
-        startIdleTimer()
         do {
-            try engine.start()
+            try startEngine()
+            startIdleTimer()
         } catch {
             klog.error("engine resume failed: \(error, privacy: .public)")
             restart()

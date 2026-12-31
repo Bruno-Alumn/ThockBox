@@ -255,7 +255,7 @@ final class AppState: ObservableObject {
     /// opened. `now` is a parameter so tests can move the clock.
     func clockChanged(now: Date = Date()) {
         updateQuietTimer(now: now)
-        updateIdleTimer(now: now)
+        lookForIdling(now: now)
         stats.rollOver()
         resumeIfDue(now: now)
     }
@@ -1075,17 +1075,7 @@ final class AppState: ObservableObject {
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            // A sleep can span a whole quiet night or a day change: start
-            // fresh rather than carry an override or yesterday's counts over.
-            self?.overriddenMutes = []
-            self?.stats.rollOver()
-            self?.resumeIfDue()
-            self?.rotateSetIfNewDay()
-            self?.updateQuietTimer()
-            // The Mac may have moved while asleep.
-            self?.placeMonitor?.refresh()
-        }
+        ) { [weak self] _ in self?.macWoke() }
         klog.notice("startup: trusted=\(self.accessibilityTrusted, privacy: .public) packs=\(self.packs.count, privacy: .public) device=\(self.outputDeviceUID ?? "default", privacy: .public)")
         // A Focus may have begun or ended while ThockBox wasn't running.
         // For now this only logs what macOS answers. Acting on it waits
@@ -1614,6 +1604,22 @@ final class AppState: ObservableObject {
         reconcilingLoginItem = true
         launchAtLogin = enabled
         reconcilingLoginItem = false
+    }
+
+    /// The Mac woke from a sleep. `now` is a parameter so tests can say how
+    /// long it was.
+    func macWoke(now: Date = Date()) {
+        // A sleep can span a whole quiet night or a day change: start
+        // fresh rather than carry an override or yesterday's counts over.
+        overriddenMutes = []
+        stats.rollOver()
+        resumeIfDue(now: now)
+        rotateSetIfNewDay()
+        updateQuietTimer(now: now)
+        // A timer doesn't count the time asleep, and "No typing for" does.
+        lookForIdling(now: now)
+        // The Mac may have moved while asleep.
+        placeMonitor?.refresh()
     }
 
     /// Waits for "No typing for" to run out. Internal for tests.

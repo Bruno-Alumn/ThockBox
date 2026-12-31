@@ -88,6 +88,46 @@ final class SoundEngineTests: XCTestCase {
         XCTAssertFalse(engine.looksForIdling)
     }
 
+    /// An engine that couldn't be started isn't looked at every 10 s
+    /// either, whatever tried to; one that then starts is.
+    func testAnEngineThatWontStartIsntLookedAt() throws {
+        struct NotReady: Error {}
+        let engine = SoundEngine()
+        engine.volume = 0
+        engine.load(pack: try XCTUnwrap(Self.packs.first))
+        do { try engine.start() } catch { throw XCTSkip("no audio output (CI)") }
+        defer { engine.stop() }
+        engine.retryDelay = 60
+        XCTAssertTrue(engine.looksForIdling)
+
+        engine.startFailure = { NotReady() }
+        engine.outputConfigurationChanged()
+        XCTAssertFalse(engine.isRunning)
+        XCTAssertFalse(engine.looksForIdling, "restarted")
+        engine.stop()
+        XCTAssertThrowsError(try engine.start())
+        XCTAssertFalse(engine.looksForIdling, "started")
+        engine.systemWillSleep()
+        XCTAssertThrowsError(try engine.start())
+        XCTAssertFalse(engine.looksForIdling, "started during a sleep")
+
+        engine.startFailure = nil
+        engine.systemDidWake()
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertTrue(engine.looksForIdling)
+
+        engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1))
+        try XCTSkipIf(!engine.isIdlePaused, "output is Bluetooth-like, never pauses")
+        engine.startFailure = { NotReady() }
+        engine.playKey(keyClass: .row2, up: false, x: 0.5)
+        XCTAssertFalse(engine.isRunning)
+        XCTAssertFalse(engine.looksForIdling, "resumed")
+        engine.startFailure = nil
+        engine.outputConfigurationChanged()
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertTrue(engine.looksForIdling)
+    }
+
     /// A running engine with a pack loaded and the volume at zero, or a skip
     /// where there's no audio output (CI).
     private func runningEngine() throws -> SoundEngine {

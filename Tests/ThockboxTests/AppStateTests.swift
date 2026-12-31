@@ -894,7 +894,6 @@ final class AutoMuteTests: XCTestCase {
 
         // The clock set ahead, then put right with nothing typed.
         state.clockChanged(now: Date().addingTimeInterval(3600))
-        state.lookForIdling(now: Date().addingTimeInterval(3601))
         XCTAssertEqual(state.automaticMute, .idle)
         XCTAssertNil(state.idleTimer)
         state.clockChanged()
@@ -904,6 +903,26 @@ final class AutoMuteTests: XCTestCase {
         state.idleTimeoutMinutes = 0
         XCTAssertNil(state.idleTimer)
         XCTAssertFalse(last.isValid)
+    }
+
+    /// A timer stands still while the Mac sleeps, and the time without
+    /// typing doesn't: what's left of it is worked out again on waking.
+    func testTheIdleMuteCountsTheTimeAsleep() throws {
+        let state = AppState(defaults: defaults)
+        state.idleTimeoutMinutes = 30
+        let start = Date()
+        state.macWoke(now: start.addingTimeInterval(26 * 60))
+        XCTAssertNil(state.automaticMute)
+        XCTAssertEqual(try XCTUnwrap(state.idleTimer).fireDate.timeIntervalSince(start), 4 * 60, accuracy: 5)
+
+        state.macWoke(now: start.addingTimeInterval(2 * 3600))
+        XCTAssertEqual(state.automaticMute, .idle)
+        XCTAssertNil(state.idleTimer, "nothing to wait for")
+        state.macWoke(now: start.addingTimeInterval(3 * 3600))
+        XCTAssertNil(state.idleTimer)
+        state.handle(.keyDown(keycode: 0, isRepeat: false, flags: []))
+        XCTAssertNil(state.automaticMute)
+        XCTAssertNotNil(state.idleTimer)
     }
 
     /// The same when something else mutes as well: the time runs out again
