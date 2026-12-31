@@ -3,6 +3,17 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.9
+
+- "Follow head movement" says when ThockBox isn't allowed to follow your
+  head, with a button to the right page of System Settings. It stayed on
+  and did nothing. Once you've allowed it, ThockBox tries again when you
+  come back to its window.
+
+- A place macOS can't watch is left to its next try when you add, rename
+  or remove another, and isn't tried again with Location Services off.
+  Removing it no longer makes the next one that fails wait longer.
+
 ## 2.3.8
 
 - When macOS can't watch one of your places, ThockBox tries again after

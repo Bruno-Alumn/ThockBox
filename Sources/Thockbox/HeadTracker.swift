@@ -5,6 +5,9 @@ import Foundation
 protocol HeadFollowing: AnyObject {
     func start()
     func stop()
+    /// Called on the main queue when following the head fails, as without
+    /// Motion access.
+    var onFailure: (() -> Void)? { get set }
 }
 
 /// Follows head movement from AirPods (and other headphones that report
@@ -17,6 +20,15 @@ final class HeadTracker: NSObject, HeadFollowing, CMHeadphoneMotionManagerDelega
     private var reference: CMAttitude?
     private var wanted = false
     private let onTurn: (_ yaw: Float, _ pitch: Float) -> Void
+    var onFailure: (() -> Void)?
+
+    /// Whether ThockBox was refused Motion access. Asking doesn't prompt.
+    static var isRefused: Bool {
+        switch CMHeadphoneMotionManager.authorizationStatus() {
+        case .denied, .restricted: true
+        default: false
+        }
+    }
 
     /// Called on the main queue with the listener's orientation in degrees.
     init(onTurn: @escaping (_ yaw: Float, _ pitch: Float) -> Void) {
@@ -41,7 +53,8 @@ final class HeadTracker: NSObject, HeadFollowing, CMHeadphoneMotionManagerDelega
     private func begin() {
         guard wanted, manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
         reference = nil
-        manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+        manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, error in
+            if error != nil { self?.onFailure?() }
             guard let self, let attitude = motion?.attitude else { return }
             guard let reference else {
                 self.reference = attitude.copy() as? CMAttitude

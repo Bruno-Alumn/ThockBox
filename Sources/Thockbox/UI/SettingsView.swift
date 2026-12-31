@@ -177,7 +177,19 @@ private struct SoundPage: View {
                     }
                 }
                 if #available(macOS 14, *), state.spatialAudio {
-                    Toggle("Follow head movement (AirPods)", isOn: $state.followHeadMovement)
+                    Toggle(isOn: $state.followHeadMovement) {
+                        Text("Follow head movement (AirPods)")
+                        if state.followHeadMovement && state.motionRefused {
+                            Text("ThockBox can't follow your head. Allow it in System Settings › Privacy & Security › Motion & Fitness.")
+                        }
+                    }
+                    if state.followHeadMovement && state.motionRefused {
+                        LabeledContent("") {
+                            Button("Open Motion Settings…") {
+                                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Motion")!)
+                            }
+                        }
+                    }
                 }
             } footer: {
                 formFooter("Each output device keeps its own volume.")

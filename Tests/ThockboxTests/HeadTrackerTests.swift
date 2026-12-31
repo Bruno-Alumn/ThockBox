@@ -14,6 +14,59 @@ final class HeadTrackerTests: XCTestCase {
         XCTAssertEqual(nod.yaw, 0, accuracy: 0.001)
     }
 
+    private final class Tracker: HeadFollowing {
+        var starts = 0, stops = 0
+        var onFailure: (() -> Void)?
+        var isOn: Bool { starts > stops }
+        func start() { starts += 1 }
+        func stop() { stops += 1 }
+    }
+
+    /// Refused Motion access is said beside the setting, and following
+    /// starts over once it's allowed.
+    func testRefusedMotionAccessIsNoticed() throws {
+        let suite = TestStore.name()
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        try state.engine.renderInMemory()
+        let tracker = Tracker()
+        state.makeHeadTracker = { _ in tracker }
+        var refused = false, asked = 0
+        state.isMotionRefused = { asked += 1; return refused }
+        state.setOutputIsSpeaker(false)
+        try state.engine.start()
+        defer { state.engine.stop() }
+
+        state.refreshMotionAccess()
+        XCTAssertEqual(asked, 0, "of no interest while nothing is followed")
+        state.spatialAudio = true
+        state.followHeadMovement = true
+        settle()
+        XCTAssertFalse(state.motionRefused, "not decided yet")
+        XCTAssertEqual(tracker.starts, 1)
+
+        refused = true
+        try XCTUnwrap(tracker.onFailure)()
+        XCTAssertTrue(state.motionRefused, "the prompt was answered with no")
+        XCTAssertEqual(tracker.starts, 1)
+        state.refreshMotionAccess()
+        XCTAssertEqual(tracker.starts, 1)
+
+        refused = false
+        state.refreshMotionAccess()
+        XCTAssertFalse(state.motionRefused)
+        XCTAssertEqual(tracker.starts, 2, "allowed in System Settings")
+        XCTAssertEqual(tracker.stops, 1)
+        state.refreshMotionAccess()
+        XCTAssertEqual(tracker.starts, 2, "and only once")
+
+        state.followHeadMovement = false
+        refused = true
+        state.followHeadMovement = true
+        XCTAssertTrue(state.motionRefused, "seen as it's switched on")
+    }
+
     func testTheSettingIsSavedAndOffByDefault() {
         let suite = TestStore.name()
         let defaults = UserDefaults(suiteName: suite)!
@@ -29,12 +82,6 @@ final class HeadTrackerTests: XCTestCase {
     /// muted or off, nor once nobody has typed for a while. The headphones
     /// went on sending every movement through all three.
     func testTheHeadIsFollowedOnlyWhileKeysAreHeard() throws {
-        final class Tracker: HeadFollowing {
-            var starts = 0, stops = 0
-            var isOn: Bool { starts > stops }
-            func start() { starts += 1 }
-            func stop() { stops += 1 }
-        }
         let suite = TestStore.name()
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

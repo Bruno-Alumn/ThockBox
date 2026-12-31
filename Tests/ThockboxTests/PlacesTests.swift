@@ -279,8 +279,12 @@ final class PlacesTests: XCTestCase {
     /// A location manager that only notes what it's asked to watch.
     private final class QuietManager: CLLocationManager {
         var started: [String] = []
+        var onStart: ((CLRegion) -> Void)?
         override var monitoredRegions: Set<CLRegion> { [] }
-        override func startMonitoring(for region: CLRegion) { started.append(region.identifier) }
+        override func startMonitoring(for region: CLRegion) {
+            started.append(region.identifier)
+            onStart?(region)
+        }
         override func stopMonitoring(for region: CLRegion) {}
         override func requestState(for region: CLRegion) {}
         override func requestLocation() {}
@@ -429,6 +433,90 @@ final class PlacesTests: XCTestCase {
         monitor.watchFailed(office.id, isRefusal: false)
         settle()
         XCTAssertTrue(monitor.willWatchAgain, "the second")
+    }
+
+    private func fail(_ place: Place, _ monitor: PlaceMonitor, _ mac: QuietManager,
+                      code: CLError.Code = .regionMonitoringFailure) {
+        monitor.locationManager(mac, monitoringDidFailFor: PlaceMonitor.region(for: place), withError: CLError(code))
+    }
+
+    /// Renaming or adding a place leaves one that couldn't be watched to
+    /// its own try.
+    func testEditingPlacesLeavesAFailedOneToItsTry() {
+        let mac = QuietManager()
+        let monitor = quietMonitor(mac)
+        var asked = 0
+        monitor.requestFix = { asked += 1 }
+        monitor.watch([office])
+        fail(office, monitor, mac)
+        XCTAssertTrue(monitor.willWatchAgain)
+        mac.started = []
+        asked = 0
+        var renamed = office
+        renamed.name = "Work"
+        monitor.watch([renamed])
+        XCTAssertEqual(mac.started, [])
+        XCTAssertEqual(asked, 0)
+        monitor.watch([renamed, library])
+        XCTAssertEqual(mac.started, [library.id.uuidString], "only the new one")
+        XCTAssertTrue(monitor.willWatchAgain, "and the try is still to come")
+
+        fail(office, monitor, mac, code: .regionMonitoringDenied)
+        mac.started = []
+        monitor.watch([office, library])
+        XCTAssertEqual(mac.started, [], "refused, it waits as well")
+        monitor.macWoke()
+        XCTAssertEqual(mac.started, [office.id.uuidString])
+    }
+
+    /// Location Services turned off while a try is waiting: it isn't made.
+    func testARefusalCallsOffTheTryThatWasWaiting() {
+        let mac = QuietManager()
+        let monitor = quietMonitor(mac)
+        for code in [CLError.Code.regionMonitoringDenied, .denied] {
+            monitor.watch([office, library])
+            fail(office, monitor, mac)
+            XCTAssertTrue(monitor.willWatchAgain)
+            fail(library, monitor, mac, code: code)
+            XCTAssertFalse(monitor.willWatchAgain)
+            mac.started = []
+            monitor.macWoke()
+            XCTAssertEqual(mac.started, [office, library].map(\.id.uuidString), "both after a wake")
+        }
+    }
+
+    /// A try called off because its place was removed doesn't make the next
+    /// place that fails wait longer.
+    func testARemovedPlaceDoesntLengthenTheNextWait() {
+        let mac = QuietManager()
+        let monitor = quietMonitor(mac)
+        monitor.watchRetryDelays = [0, 3600]
+        monitor.watch([office, library])
+        fail(office, monitor, mac)
+        monitor.watch([library])
+        XCTAssertFalse(monitor.willWatchAgain)
+        fail(library, monitor, mac)
+        let done = expectation(description: "main queue")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { done.fulfill() }
+        wait(for: [done], timeout: 10)
+        XCTAssertFalse(monitor.willWatchAgain, "the first wait, which is over")
+    }
+
+    /// A place that fails again while it's being tried is tried later.
+    func testAFailureDuringATryIsNotMissed() {
+        let mac = QuietManager()
+        let monitor = quietMonitor(mac)
+        monitor.watch([office])
+        fail(office, monitor, mac)
+        mac.onStart = { [self] _ in fail(office, monitor, mac) }
+        mac.started = []
+        monitor.macWoke()
+        XCTAssertEqual(mac.started, [office.id.uuidString], "once")
+        XCTAssertTrue(monitor.willWatchAgain)
+        mac.onStart = nil
+        monitor.macWoke()
+        XCTAssertEqual(mac.started.count, 2, "still known to need one")
+        XCTAssertFalse(monitor.willWatchAgain)
     }
 
     func testRegionMatchesThePlace() {
