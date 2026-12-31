@@ -3,6 +3,19 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.6
+
+- "Follow head movement" rests when no key is heard: while sounds are
+  muted, while the Mac sleeps, and 30 seconds after the last key. The
+  headphones went on sending every movement of your head, and ThockBox
+  went on reading them, for as long as sounds were on. The next key
+  starts it again, with the way you face then as straight ahead.
+
+- Waiting for Accessibility access, ThockBox looks for it every 2
+  seconds for ten minutes, and every 30 after that. It looked every 2
+  for as long as the Mac was on. Opening ThockBox or its menu starts
+  the ten minutes over.
+
 ## 2.3.5
 
 - With "No typing for" set under Muting, ThockBox no longer wakes the
