@@ -3,6 +3,18 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.10
+
+- When you allow Motion access and choose Later as macOS offers to quit
+  and reopen ThockBox, Settings says that following your head starts once
+  it's reopened, with a button that does it.
+
+- VoiceOver reads where to go in System Settings with a pause between the
+  steps, in the messages shown in Settings.
+
+- After places macOS couldn't watch are removed, the next one it can't
+  watch is always tried again after a minute.
+
 ## 2.3.9
 
 - "Follow head movement" says when ThockBox isn't allowed to follow your

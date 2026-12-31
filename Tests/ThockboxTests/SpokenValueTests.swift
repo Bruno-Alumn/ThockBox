@@ -57,6 +57,12 @@ final class SpokenValueTests: XCTestCase {
         }
     }
 
+    func testWhereToGoIsSpokenWithCommas() {
+        XCTAssertEqual(SpokenValue.path("Allow it in System Settings › Privacy & Security › Calendars."),
+                       "Allow it in System Settings, Privacy & Security, Calendars.")
+        XCTAssertEqual(SpokenValue.path("Connect headphones."), "Connect headphones.")
+    }
+
     /// An accent with a width of its own, which the dead keys of many
     /// layouts type alone (ˇ on a Czech one, ˆ on a French one), and the
     /// apostrophe that is a letter on a Ukrainian one. To Unicode they

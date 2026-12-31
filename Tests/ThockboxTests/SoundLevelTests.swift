@@ -54,6 +54,33 @@ final class SoundLevelTests: XCTestCase {
         { engine.playKey(keyClass: .space, up: false, x: 0.5) }
     }
 
+    /// A sound that begins as the rendered frames end is measured whole.
+    func testASoundThatBeginsLateIsMeasuredWhole() throws {
+        let sound: [Float] = [0.001, 0.5, -0.9, 0.2] + Array(repeating: 0, count: 96)
+        let all = Array(repeating: Float(0), count: 98) + sound
+        var asked = 0
+        let late = (left: Array(all[..<100]), right: Array(all[..<100]))
+        let out = SoundEngine.fromTheSound(late) { frames in
+            asked += frames
+            return (Array(all[100..<(100 + frames)]), Array(all[100..<(100 + frames)]))
+        }
+        XCTAssertEqual(asked, 98)
+        XCTAssertEqual(out.left, sound)
+        XCTAssertEqual(out.right, sound)
+
+        // Heard on one side only, it begins there.
+        let oneSided = SoundEngine.fromTheSound((left: [0, 0, 0], right: [0, 0.5, 0])) { frames in
+            (Array(repeating: 0, count: frames), Array(repeating: 0, count: frames))
+        }
+        XCTAssertEqual(oneSided.left, [0, 0, 0])
+        XCTAssertEqual(oneSided.right, [0.5, 0, 0])
+        let silence = SoundEngine.fromTheSound((left: [0, 0], right: [0, 0])) { _ in
+            XCTFail("nothing to wait for")
+            return ([], [])
+        }
+        XCTAssertEqual(silence.left, [0, 0])
+    }
+
     /// The scroll tick is a soft one, at a third of the level of the mouse
     /// button it's taken from. A voice's level was set as its sound began,
     /// and the mixer moves to a new level over some twenty milliseconds:

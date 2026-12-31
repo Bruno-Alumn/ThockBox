@@ -929,6 +929,29 @@ final class ReleaseScriptsTests: XCTestCase {
         }
     }
 
+    /// diskutil has said the same in other words, on a Mac as busy: 16 is
+    /// EBUSY. It's tried again for that too, and not for its neighbors.
+    func testABusyImageIsTriedAgainInDiskutilsOtherWords() throws {
+        let busy = "The operation couldn’t be completed. (OSStatus error 16.)"
+        let once = try makingAnImage(failing: busy, times: 1)
+        XCTAssertEqual(once.status, 0, once.output)
+        XCTAssertEqual(once.runs, 2)
+        XCTAssertEqual(once.waits, ["5"])
+        XCTAssertTrue(once.output.contains(busy), "what went wrong is still told")
+        XCTAssertEqual(once.image, "image\n")
+
+        let always = try makingAnImage(failing: busy, times: 9)
+        XCTAssertEqual(always.status, 1, always.output)
+        XCTAssertEqual(always.runs, 3)
+        XCTAssertNil(always.image)
+
+        for other in ["(OSStatus error 160.)", "(OSStatus error 1.)", "(OSStatus error -16.)", "(OSStatus error 16.) then more"] {
+            let failed = try makingAnImage(failing: "The operation couldn’t be completed. " + other, times: 1)
+            XCTAssertEqual(failed.status, 1, failed.output)
+            XCTAssertEqual(failed.runs, 1, "\(other) was tried again")
+        }
+    }
+
     /// The script fails with diskutil's own exit status, which is what
     /// tells one failure from another to whatever ran it, and not always
     /// with 1.

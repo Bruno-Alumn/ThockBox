@@ -71,7 +71,7 @@ private struct AttentionSection: View {
             Section {
                 Label {
                     Text(status.title)
-                    if let detail = status.detail { Text(detail) }
+                    if let detail = status.detail { pathText(detail) }
                 } icon: {
                     Image(systemName: status.symbol)
                         .foregroundStyle(.orange)
@@ -180,13 +180,21 @@ private struct SoundPage: View {
                     Toggle(isOn: $state.followHeadMovement) {
                         Text("Follow head movement (AirPods)")
                         if state.followHeadMovement && state.motionRefused {
-                            Text("ThockBox can't follow your head. Allow it in System Settings › Privacy & Security › Motion & Fitness.")
+                            pathText("ThockBox can't follow your head. Allow it in System Settings › Privacy & Security › Motion & Fitness.")
+                        } else if state.followHeadMovement && state.motionNeedsReopen {
+                            Text("Quit and reopen ThockBox to start following your head.")
                         }
                     }
                     if state.followHeadMovement && state.motionRefused {
                         LabeledContent("") {
                             Button("Open Motion Settings…") {
                                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Motion")!)
+                            }
+                        }
+                    } else if state.followHeadMovement && state.motionNeedsReopen {
+                        LabeledContent("") {
+                            Button("Reopen ThockBox") {
+                                Relaunch.now { showError("Couldn't Reopen ThockBox", $0) }
                             }
                         }
                     }
@@ -427,7 +435,7 @@ private struct MutingPage: View {
                 Toggle(isOn: $state.muteDuringMeetings) {
                     Text("Calendar events")
                     if state.muteDuringMeetings && state.calendarAccess == .denied {
-                        Text("ThockBox can't see your calendars. Allow it in System Settings › Privacy & Security › Calendars.")
+                        pathText("ThockBox can't see your calendars. Allow it in System Settings › Privacy & Security › Calendars.")
                     }
                 }
                 if state.muteDuringMeetings && !state.calendars.isEmpty {
@@ -487,9 +495,9 @@ private struct MutingPage: View {
                     Toggle(isOn: $state.muteByPlace) {
                         Text("Use your location")
                         if state.muteByPlace && !PlaceMonitor.servicesEnabled {
-                            Text("Location Services is off for this Mac. Turn it on in System Settings › Privacy & Security › Location Services.")
+                            pathText("Location Services is off for this Mac. Turn it on in System Settings › Privacy & Security › Location Services.")
                         } else if state.muteByPlace && state.locationAccess == .denied {
-                            Text("ThockBox can't use your location. Allow it in System Settings › Privacy & Security › Location Services.")
+                            pathText("ThockBox can't use your location. Allow it in System Settings › Privacy & Security › Location Services.")
                         }
                     }
                     if state.muteByPlace && (state.locationAccess == .denied || !PlaceMonitor.servicesEnabled) {
@@ -659,7 +667,7 @@ private struct GeneralPage: View {
                 Toggle(isOn: $state.notifySetChanges) {
                     Text("Notify when the switch set changes")
                     if state.notifySetChanges && state.notificationsRefused {
-                        Text("ThockBox isn't allowed to show notifications. Allow them in System Settings › Notifications.")
+                        pathText("ThockBox isn't allowed to show notifications. Allow them in System Settings › Notifications.")
                     } else {
                         Text("When a Focus, Shortcuts, AppleScript, your next-set shortcut or a new day picks a different set.")
                     }

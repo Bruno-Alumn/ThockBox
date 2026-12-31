@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreMotion
 import XCTest
 @testable import Thockbox
 
@@ -17,9 +18,144 @@ final class HeadTrackerTests: XCTestCase {
     private final class Tracker: HeadFollowing {
         var starts = 0, stops = 0
         var onFailure: (() -> Void)?
+        var onReading: (() -> Void)?
         var isOn: Bool { starts > stops }
         func start() { starts += 1 }
         func stop() { stops += 1 }
+    }
+
+    /// Allowed with macOS's "Later", following still fails until ThockBox
+    /// is reopened, which is said until a movement arrives after all. A
+    /// failure with access never refused says nothing of the kind.
+    func testAccessThatNeedsAReopenIsSaid() throws {
+        let suite = TestStore.name()
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        try state.engine.renderInMemory()
+        let tracker = Tracker()
+        var turn: ((Float, Float) -> Void)?
+        state.makeHeadTracker = { turn = $0; return tracker }
+        var refused = false
+        state.isMotionRefused = { refused }
+        state.setOutputIsSpeaker(false)
+        try state.engine.start()
+        defer { state.engine.stop() }
+        state.spatialAudio = true
+        state.followHeadMovement = true
+        settle()
+        let fail = try XCTUnwrap(tracker.onFailure)
+        fail()
+        XCTAssertFalse(state.motionNeedsReopen, "never refused")
+
+        refused = true
+        fail()
+        XCTAssertTrue(state.motionRefused)
+        XCTAssertFalse(state.motionNeedsReopen)
+        refused = false
+        fail()
+        XCTAssertFalse(state.motionRefused)
+        XCTAssertFalse(state.motionNeedsReopen, "it was started before access was given")
+        XCTAssertEqual(tracker.starts, 2)
+        fail()
+        XCTAssertTrue(state.motionNeedsReopen, "and this one after")
+        XCTAssertEqual(tracker.starts, 2, "without trying on and on")
+
+        refused = true
+        state.refreshMotionAccess()
+        XCTAssertFalse(state.motionNeedsReopen, "refused again, which is said instead")
+        refused = false
+        state.refreshMotionAccess()
+        fail()
+        XCTAssertTrue(state.motionNeedsReopen)
+        try XCTUnwrap(turn)(0, 0)
+        XCTAssertTrue(state.motionNeedsReopen, "facing ahead again as the headphones leave, which is no reading")
+        try XCTUnwrap(tracker.onReading)()
+        XCTAssertFalse(state.motionNeedsReopen, "the head is followed")
+        fail()
+        XCTAssertFalse(state.motionNeedsReopen, "it worked here, so this is something else")
+    }
+
+    /// Allowing access takes longer than following goes on without a key:
+    /// it's tried as Settings is come back to all the same.
+    func testAccessGivenDuringARestIsTriedAtOnce() throws {
+        let suite = TestStore.name()
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        try state.engine.renderInMemory()
+        let tracker = Tracker()
+        state.makeHeadTracker = { _ in tracker }
+        var refused = true
+        state.isMotionRefused = { refused }
+        state.setOutputIsSpeaker(false)
+        try state.engine.start()
+        defer { state.engine.stop() }
+        state.spatialAudio = true
+        state.followHeadMovement = true
+        settle()
+        XCTAssertTrue(state.motionRefused)
+        state.engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1))
+        settle()
+        XCTAssertFalse(tracker.isOn)
+        state.refreshMotionAccess()
+        settle()
+        XCTAssertFalse(tracker.isOn, "still refused")
+
+        refused = false
+        state.refreshMotionAccess()
+        settle()
+        XCTAssertTrue(tracker.isOn)
+        try XCTUnwrap(tracker.onFailure)()
+        XCTAssertTrue(state.motionNeedsReopen)
+    }
+
+    /// The headphones, as far as HeadTracker sees them.
+    private final class Headphones: HeadphoneMotion {
+        weak var delegate: CMHeadphoneMotionManagerDelegate?
+        var isDeviceMotionAvailable = true
+        var isDeviceMotionActive = false
+        var handlers: [(CMAttitude?, Error?) -> Void] = []
+        func startReadings(_ handler: @escaping (CMAttitude?, Error?) -> Void) {
+            isDeviceMotionActive = true
+            handlers.append(handler)
+        }
+        func stopDeviceMotionUpdates() { isDeviceMotionActive = false }
+    }
+
+    /// A failure still on its way as following stops, or as the headphones
+    /// leave, isn't taken for one of the start after.
+    func testAFailureFromBeforeIsPassedOver() throws {
+        let headphones = Headphones()
+        var failures = 0
+        let tracker = HeadTracker(manager: headphones) { _, _ in }
+        tracker.onFailure = { failures += 1 }
+        let error = NSError(domain: CMErrorDomain, code: 1)
+        tracker.start()
+        let first = try XCTUnwrap(headphones.handlers.first)
+        first(nil, error)
+        XCTAssertEqual(failures, 1)
+        tracker.stop()
+        first(nil, error)
+        XCTAssertEqual(failures, 1, "stopped")
+        headphones.isDeviceMotionAvailable = false
+        tracker.start()
+        first(nil, error)
+        XCTAssertEqual(failures, 1, "wanted again, with no headphones to start")
+
+        headphones.isDeviceMotionAvailable = true
+        tracker.start()
+        XCTAssertEqual(headphones.handlers.count, 2)
+        headphones.handlers[1](nil, error)
+        XCTAssertEqual(failures, 2)
+        tracker.disconnected()
+        headphones.handlers[1](nil, error)
+        XCTAssertEqual(failures, 2, "the headphones left")
+        tracker.start()
+        first(nil, error)
+        XCTAssertEqual(failures, 2)
+        headphones.handlers[2](nil, error)
+        XCTAssertEqual(failures, 3, "and are heard again once back")
     }
 
     /// Refused Motion access is said beside the setting, and following

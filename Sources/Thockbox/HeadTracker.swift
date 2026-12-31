@@ -8,6 +8,27 @@ protocol HeadFollowing: AnyObject {
     /// Called on the main queue when following the head fails, as without
     /// Motion access.
     var onFailure: (() -> Void)? { get set }
+    /// Called on the main queue with the first reading after each start:
+    /// the headphones really do report the head's movement.
+    var onReading: (() -> Void)? { get set }
+}
+
+/// What HeadTracker needs of Core Motion's manager, so tests can stand in
+/// for the headphones: a real one asks for Motion access.
+@available(macOS 14, *)
+protocol HeadphoneMotion: AnyObject {
+    var delegate: CMHeadphoneMotionManagerDelegate? { get set }
+    var isDeviceMotionAvailable: Bool { get }
+    var isDeviceMotionActive: Bool { get }
+    func startReadings(_ handler: @escaping (CMAttitude?, Error?) -> Void)
+    func stopDeviceMotionUpdates()
+}
+
+@available(macOS 14, *)
+extension CMHeadphoneMotionManager: HeadphoneMotion {
+    func startReadings(_ handler: @escaping (CMAttitude?, Error?) -> Void) {
+        startDeviceMotionUpdates(to: .main) { motion, error in handler(motion?.attitude, error) }
+    }
 }
 
 /// Follows head movement from AirPods (and other headphones that report
@@ -16,11 +37,15 @@ protocol HeadFollowing: AnyObject {
 /// tracking starts counts as straight ahead.
 @available(macOS 14, *)
 final class HeadTracker: NSObject, HeadFollowing, CMHeadphoneMotionManagerDelegate {
-    private let manager = CMHeadphoneMotionManager()
+    private let manager: HeadphoneMotion
     private var reference: CMAttitude?
     private var wanted = false
+    /// Counts the starts and stops, so what was still on its way from
+    /// before the last of them is passed over.
+    private var session = 0
     private let onTurn: (_ yaw: Float, _ pitch: Float) -> Void
     var onFailure: (() -> Void)?
+    var onReading: (() -> Void)?
 
     /// Whether ThockBox was refused Motion access. Asking doesn't prompt.
     static var isRefused: Bool {
@@ -31,7 +56,9 @@ final class HeadTracker: NSObject, HeadFollowing, CMHeadphoneMotionManagerDelega
     }
 
     /// Called on the main queue with the listener's orientation in degrees.
-    init(onTurn: @escaping (_ yaw: Float, _ pitch: Float) -> Void) {
+    init(manager: HeadphoneMotion = CMHeadphoneMotionManager(),
+         onTurn: @escaping (_ yaw: Float, _ pitch: Float) -> Void) {
+        self.manager = manager
         self.onTurn = onTurn
         super.init()
         // Headphones that connect later start tracking then; ones that
@@ -53,11 +80,15 @@ final class HeadTracker: NSObject, HeadFollowing, CMHeadphoneMotionManagerDelega
     private func begin() {
         guard wanted, manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
         reference = nil
-        manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, error in
-            if error != nil { self?.onFailure?() }
-            guard let self, let attitude = motion?.attitude else { return }
+        session += 1
+        let session = session
+        manager.startReadings { [weak self] attitude, error in
+            guard let self, wanted, session == self.session else { return }
+            if error != nil { onFailure?() }
+            guard let attitude else { return }
             guard let reference else {
                 self.reference = attitude.copy() as? CMAttitude
+                onReading?()
                 return
             }
             attitude.multiply(byInverseOf: reference)
@@ -71,16 +102,20 @@ final class HeadTracker: NSObject, HeadFollowing, CMHeadphoneMotionManagerDelega
     }
 
     func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.manager.stopDeviceMotionUpdates()
-            reference = nil
-            onTurn(0, 0)
-        }
+        DispatchQueue.main.async { [weak self] in self?.disconnected() }
+    }
+
+    /// Internal so tests can say it happened.
+    func disconnected() {
+        session += 1
+        manager.stopDeviceMotionUpdates()
+        reference = nil
+        onTurn(0, 0)
     }
 
     func stop() {
         wanted = false
+        session += 1
         manager.stopDeviceMotionUpdates()
         reference = nil
     }

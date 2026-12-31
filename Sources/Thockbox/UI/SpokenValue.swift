@@ -7,6 +7,12 @@ enum SpokenValue {
         "\(Int((value / maximum * 100).rounded()))%"
     }
 
+    /// Where to go in System Settings, with commas: a voice says "›" by
+    /// its name, or skips it and runs the places together.
+    static func path(_ text: String) -> String {
+        text.replacingOccurrences(of: " › ", with: ", ")
+    }
+
     /// "Neutral", "30% brighter", "20% darker" for a value in -1...1.
     static func direction(_ value: Float, up: String, down: String) -> String {
         let percent = Int((abs(value) * 100).rounded())

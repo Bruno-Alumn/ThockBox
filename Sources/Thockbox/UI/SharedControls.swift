@@ -2,6 +2,12 @@ import SwiftUI
 
 /// Controls used in the settings window that SwiftUI doesn't provide as is.
 
+/// Text that may say where to go in System Settings, with "›" to the eye
+/// and commas to VoiceOver.
+func pathText(_ text: String) -> Text {
+    Text(text).accessibilityLabel(Text(SpokenValue.path(text)))
+}
+
 /// Section footer text in the standard footnote style, leading-aligned as
 /// in System Settings. A Form sized to its content (as each settings tab
 /// is) drops the default footer styling and alignment, so it's set here.
