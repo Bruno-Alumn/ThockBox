@@ -3,6 +3,20 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.8
+
+- When macOS can't watch one of your places, ThockBox tries again after
+  a minute, then less and less often, down to once an hour. It tried
+  every minute, and looked for where the Mac is each time, for as long
+  as macOS refused. It also tries as soon as the Mac wakes.
+
+- ThockBox no longer looks for where the Mac is in the moments a
+  sleeping Mac wakes by itself, or goes on trying with Location Services
+  off. It looks again when you wake the Mac.
+
+- With "Follow head movement" on, unplugging your headphones no longer
+  keeps the sound engine running a little longer when you aren't typing.
+
 ## 2.3.7
 
 - Muting at your places settles where the Mac is more surely after a

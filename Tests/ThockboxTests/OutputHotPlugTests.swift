@@ -289,6 +289,35 @@ final class OutputHotPlugTests: XCTestCase {
         XCTAssertTrue(try plays(state))
     }
 
+    /// Headphones that leave long after the last key don't count as one:
+    /// the engine, now on the speakers, pauses when it's next looked at.
+    /// Other headphones do, to be followed at once.
+    func testSpeakersDontKeepAnIdleEngineRunning() throws {
+        let mac = Mac([speakers, headphones])
+        mac.defaultOutput = headphones.id
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        state.spatialAudio = true
+        state.followHeadMovement = true
+        XCTAssertTrue(try plays(state))
+        let afterTheKey = Date()
+        Thread.sleep(forTimeInterval: 0.2)
+
+        mac.devices = [speakers]
+        mac.defaultOutput = speakers.id
+        state.outputRouteChanged()
+        XCTAssertFalse(state.engine.spatial)
+        XCTAssertFalse(state.engine.spatialInUse)
+        XCTAssertTrue(state.engine.isRunning)
+        state.engine.pauseIfIdle(now: afterTheKey.addingTimeInterval(SoundEngine.idlePauseDelay + 0.05))
+        XCTAssertTrue(state.engine.isIdlePaused)
+
+        mac.devices = [speakers, headphonesAgain]
+        mac.defaultOutput = headphonesAgain.id
+        state.outputRouteChanged()
+        XCTAssertTrue(state.engine.spatialInUse)
+    }
+
     /// The Mac sleeps on headphones and wakes without them (taken off and
     /// put in their case meanwhile): sound is on the speakers afterwards.
     func testWakingWithoutTheHeadphonesPlaysOnTheDefault() throws {

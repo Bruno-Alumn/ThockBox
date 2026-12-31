@@ -50,6 +50,8 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     }
 
     deinit {
+        fixRetry?.cancel()
+        watchRetry?.cancel()
         for region in manager.monitoredRegions { manager.stopMonitoring(for: region) }
     }
 
@@ -79,6 +81,9 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         }
         inside = inside.filter { id in self.places.contains { $0.id == id } }
         reported = reported.filter { id in self.places.contains { $0.id == id } }
+        unwatched = unwatched.filter { id in self.places.contains { $0.id == id } }
+        // Nothing to look for, or not allowed to: no try is left waiting.
+        if self.places.isEmpty || access != .granted { rest() }
         guard access == .granted else { report(); return }
         // macOS keeps watching an app's regions across launches, so a place
         // can be watched already and still have no state in this run: ask
@@ -113,6 +118,24 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         lookForFix()
     }
 
+    /// The Mac is going to sleep: the tries that are due are left to the
+    /// wake. A Mac wakes by itself for moments of a sleep, and a try fell
+    /// due then with nobody there and, as a rule, no Wi-Fi.
+    func rest() {
+        fixRetry?.cancel()
+        fixRetry = nil
+        awaitsFix = false
+        watchRetry?.cancel()
+        watchRetry = nil
+    }
+
+    /// The Mac woke, and may have moved.
+    func macWoke() {
+        watchFailures = 0
+        watchAgain()
+        refresh()
+    }
+
     /// How long each fix that failed is followed by the next try. Tests
     /// shorten them.
     var fixRetryDelays: [TimeInterval] = [5, 15, 45, 120]
@@ -141,6 +164,44 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         fixRetry = retry
         DispatchQueue.main.asyncAfter(deadline: .now() + fixRetryDelays[failedFixes], execute: retry)
         failedFixes += 1
+    }
+
+    /// Places macOS said it couldn't watch, not tried again yet.
+    private var unwatched: Set<UUID> = []
+    private var watchFailures = 0
+    private var watchRetry: DispatchWorkItem?
+    /// How long until the places that couldn't be watched are tried again;
+    /// the last is for every try from then on. It was a minute each time,
+    /// with a look for where the Mac is to go with it, for as long as
+    /// macOS refused. Tests shorten them.
+    var watchRetryDelays: [TimeInterval] = [60, 300, 900, 3600]
+    /// Whether another try is on its way. For tests.
+    var willWatchAgain: Bool { watchRetry != nil }
+
+    /// One try for all of them, however many times macOS says it.
+    private func watchFailed(_ id: UUID) {
+        unwatched.insert(id)
+        guard watchRetry == nil, access == .granted, let last = watchRetryDelays.last else { return }
+        let delay = watchFailures < watchRetryDelays.count ? watchRetryDelays[watchFailures] : last
+        watchFailures += 1
+        let retry = DispatchWorkItem { [weak self] in self?.watchAgain() }
+        watchRetry = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: retry)
+    }
+
+    private func watchAgain() {
+        watchRetry?.cancel()
+        watchRetry = nil
+        guard access == .granted, !unwatched.isEmpty else { return }
+        let again = places.filter { unwatched.contains($0.id) }
+        unwatched = []
+        for place in again {
+            let region = Self.region(for: place)
+            asked.remove(place.id)
+            manager.stopMonitoring(for: region)
+            manager.startMonitoring(for: region)
+        }
+        watch(places)
     }
 
     /// The fixes worth trusting: recent, and no vaguer than a few blocks.
@@ -250,6 +311,8 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
             case .unknown: break
             }
         }
+        watchFailures = 0
+        watchAgain()
         watch(places)
     }
 
@@ -288,6 +351,9 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         klog.notice("location failed: \(error.localizedDescription, privacy: .public)")
+        // Not allowed, which asking again doesn't change: macOS says when
+        // it is, and the next wake looks too.
+        if (error as? CLError)?.code == .denied { awaitsFix = false }
         // One fix was asked for, and this is the end of it.
         if pendingLocation == nil { return fixFailed() }
         // "Unknown" means not yet: keep waiting for the fix or the timeout.
@@ -299,13 +365,7 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         guard let region, let id = UUID(uuidString: region.identifier) else { return }
         klog.notice("watching a place failed: \(error.localizedDescription, privacy: .public)")
         set(.unknown, for: region)
-        // Try again a minute later rather than leave the place unknown.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
-            guard let self, let place = self.places.first(where: { $0.id == id }) else { return }
-            self.asked.remove(id)
-            self.manager.stopMonitoring(for: region)
-            self.manager.startMonitoring(for: Self.region(for: place))
-            self.watch(self.places)
-        }
+        // Tried again later rather than left unknown.
+        if places.contains(where: { $0.id == id }) { watchFailed(id) }
     }
 }
