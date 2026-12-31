@@ -957,6 +957,7 @@ final class AutoMuteTests: XCTestCase {
     /// has it looked for often again, however long nobody gave it.
     func testAccessIsLookedForOftenAgainWhereItsGiven() throws {
         let state = AppState(defaults: defaults)
+        defer { state.accessibilityTimer?.invalidate() }
         state.setFrontApp(id: "com.apple.systempreferences", name: "System Settings")
         XCTAssertNil(state.accessibilityTimer, "not before it's looked for at all")
         for comeBack in [{ state.setFrontApp(id: "com.apple.systempreferences", name: "System Settings") },
@@ -973,7 +974,6 @@ final class AutoMuteTests: XCTestCase {
             comeBack()
             XCTAssertTrue(state.accessibilityTimer === often, "already often")
         }
-        state.accessibilityTimer?.invalidate()
     }
 
     func testIdleMuteIsOffByDefault() {

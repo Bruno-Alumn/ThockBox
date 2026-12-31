@@ -68,7 +68,7 @@ final class SoundEngine {
     /// Counts as a key: following the head was just asked for, and should
     /// start (and ask for Motion access) there and then.
     func spatialIsWanted() {
-        guard spatial else { return }
+        guard spatial, !isSleeping else { return }
         lastSound = Date()
         if isIdlePaused { resumeFromIdle() }
         guard engine.isRunning else { return }

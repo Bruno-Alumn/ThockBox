@@ -2099,6 +2099,9 @@ final class AppState: ObservableObject {
         quietVolumeChange = true
         volume = volumeByDevice[uid] ?? volume
         quietVolumeChange = false
+        // Headphones that may report the head's movement where the ones
+        // before didn't: they're followed at once, and not from the next key.
+        if followHeadMovement { engine.spatialIsWanted() }
     }
 
     /// Saves a volume that has been heard already. The menu's slider plays
