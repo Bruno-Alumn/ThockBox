@@ -780,7 +780,7 @@ struct ToneSlider: View {
 
     private var dragged: Binding<Float> {
         Binding { value } set: {
-            reach = max(reach, abs($0))
+            reach = max(reach, abs(value), abs($0))
             value = $0
         }
     }
@@ -822,7 +822,9 @@ struct ToneSlider: View {
     }
 
     private func edit(_ isEditing: Bool) {
-        if isEditing { reach = abs(value) } else { value = Self.settled(value, reach: reach) }
+        guard !isEditing else { return }
+        value = Self.settled(value, reach: reach)
+        reach = 0
     }
 
     /// Let go of close to the middle, it's meant to be there. Not when it
