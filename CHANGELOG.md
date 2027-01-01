@@ -3,6 +3,19 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.13
+
+- Adding your current location goes on when you look at another page of
+  Settings, and says so when you come back. It looked as if nothing was
+  happening, and a second click could add the place twice. Turning off
+  "Use your location" meanwhile now calls it off.
+
+- "Couldn't find your location" goes away when Location Services is turned
+  off or ThockBox isn't allowed to use your location.
+
+- With Location Services turned off while ThockBox looks for your location,
+  VoiceOver says that it's off, not that ThockBox isn't allowed.
+
 ## 2.3.12
 
 - "Add Current Location" can't be clicked while Location Services is off

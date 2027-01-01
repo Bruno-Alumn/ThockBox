@@ -10,8 +10,6 @@ struct PlacesList: View {
     @ObservedObject var state: AppState
     /// Tells VoiceOver how adding a place went.
     var announce: (String) -> Void = Announcement.say
-    @State private var adding = false
-    @State private var problem: String?
 
     var body: some View {
         ForEach(state.places) { place in
@@ -40,15 +38,15 @@ struct PlacesList: View {
         HStack(spacing: 8) {
             let obstacle = Self.obstacle(in: state)
             Button("Add Current Location", action: addHere)
-                .disabled(adding || obstacle != nil)
+                .disabled(state.isAddingPlace || obstacle != nil)
                 .help(obstacle ?? "Save where this Mac is now")
-            if adding {
+            if state.isAddingPlace {
                 ProgressView().controlSize(.small)
                 Text("Finding your location…").foregroundStyle(.secondary)
             }
             Spacer()
         }
-        if let problem {
+        if let problem = state.placeProblem {
             pathText(problem).font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -82,17 +80,7 @@ struct PlacesList: View {
     }
 
     private func addHere() {
-        adding = true
-        problem = nil
-        Self.add(using: { state.addCurrentPlace($0) }, places: { state.places }, announce: announce) { message in
-            adding = false
-            problem = Self.shown(message, in: state)
-        }
-    }
-
-    /// Whether the line under the toggle already says what's in the way.
-    private static func isExplained(in state: AppState) -> Bool {
-        !state.locationServicesOn || state.locationAccess == .denied
+        Self.add(using: { state.addCurrentPlace($0) }, places: { state.places }, announce: announce) { _ in }
     }
 
     /// Why no place can be added now, as the button's help says it. A click
@@ -101,13 +89,6 @@ struct PlacesList: View {
         if !state.locationServicesOn { return "Turn on Location Services first" }
         if state.locationAccess == .denied { return "Allow ThockBox to use your location first" }
         return state.places.count >= 20 ? "macOS watches at most 20 places" : nil
-    }
-
-    /// What's shown of what went wrong. What the line under the toggle says
-    /// too stays out: that line goes once it's put right, and this one
-    /// stayed, saying Location Services was off with it on.
-    static func shown(_ problem: String?, in state: AppState) -> String? {
-        isExplained(in: state) ? nil : problem
     }
 
     /// Looks for where the Mac is with `search`, which answers with what

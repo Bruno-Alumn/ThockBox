@@ -537,6 +537,7 @@ private struct MutingPage: View {
                 }
             }
         }
+        .onDisappear { state.placeProblemSeen() }
     }
 }
 

@@ -226,7 +226,11 @@ final class PlacesTests: XCTestCase {
         override var monitoredRegions: Set<CLRegion> { [] }
         override func startUpdatingLocation() {}
         override func stopUpdatingLocation() {}
-        override func requestAlwaysAuthorization() { asked += 1 }
+        override func requestAlwaysAuthorization() {
+            asked += 1
+            onAsk?()
+        }
+        var onAsk: (() -> Void)?
         override func requestLocation() { fixes += 1 }
         override func startMonitoring(for region: CLRegion) {}
         override func stopMonitoring(for region: CLRegion) {}
@@ -358,7 +362,6 @@ final class PlacesTests: XCTestCase {
         let state = makeState(asking: mac) { isOn }
         state.muteByPlace = true
         XCTAssertNil(PlacesList.obstacle(in: state))
-        XCTAssertEqual(PlacesList.shown("No fix.", in: state), "No fix.")
 
         // Turned off behind Settings' back: the click finds out.
         isOn = false
@@ -366,7 +369,9 @@ final class PlacesTests: XCTestCase {
         state.addCurrentPlace { message = $0 }
         let problem = try XCTUnwrap(message)
         XCTAssertFalse(state.locationServicesOn)
-        XCTAssertNil(PlacesList.shown(problem, in: state), "said under the toggle")
+        XCTAssertTrue(problem.contains("Location Services is off"), problem)
+        XCTAssertNil(state.placeProblem, "said under the toggle")
+        XCTAssertFalse(state.isAddingPlace)
         XCTAssertEqual(PlacesList.obstacle(in: state), "Turn on Location Services first")
 
         isOn = true
@@ -374,10 +379,153 @@ final class PlacesTests: XCTestCase {
         XCTAssertNil(PlacesList.obstacle(in: state))
         mac.answer(.denied)
         XCTAssertEqual(PlacesList.obstacle(in: state), "Allow ThockBox to use your location first")
-        XCTAssertNil(PlacesList.shown("No.", in: state))
         mac.answer(.authorizedAlways)
         state.places = (0..<20).map { Place(name: "\($0)", latitude: Double($0), longitude: 0) }
         XCTAssertEqual(PlacesList.obstacle(in: state), "macOS watches at most 20 places")
+    }
+
+    /// What went wrong stays until the next try, or until the page is left,
+    /// and goes once the line under the toggle says something else.
+    func testAStaleProblemGoes() throws {
+        try XCTSkipUnless(PlaceMonitor.isAvailable)
+        let mac = AskedManager()
+        mac.status = .authorizedAlways
+        var isOn = true
+        let state = makeState(asking: mac) { isOn }
+        state.muteByPlace = true
+        let fail = {
+            state.addCurrentPlace { _ in }
+            XCTAssertTrue(state.isAddingPlace)
+            XCTAssertNil(state.placeProblem, "the last one's is gone")
+            mac.said?.locationManager?(mac, didFailWithError: CLError(.network))
+            XCTAssertFalse(state.isAddingPlace)
+            XCTAssertEqual(state.placeProblem, "Couldn't find your location. Check that Wi-Fi is on, then try again.")
+        }
+        fail()
+        fail()
+        isOn = false
+        state.refreshOnOpen()
+        XCTAssertNil(state.placeProblem)
+        isOn = true
+        state.refreshOnOpen()
+        XCTAssertNil(state.placeProblem, "nor does it come back")
+        fail()
+        mac.answer(.denied)
+        XCTAssertNil(state.placeProblem)
+        mac.answer(.authorizedAlways)
+        fail()
+        state.placeProblemSeen()
+        XCTAssertNil(state.placeProblem)
+    }
+
+    /// Location Services turned off while the Mac is looked for: macOS
+    /// says access is refused then, and VoiceOver was told to allow it.
+    func testLocationServicesTurnedOffDuringASearchSaysSo() throws {
+        try XCTSkipUnless(PlaceMonitor.isAvailable)
+        let mac = AskedManager()
+        mac.status = .authorizedAlways
+        var isOn = true
+        let state = makeState(asking: mac) { isOn }
+        state.muteByPlace = true
+        var said: [String] = []
+        let add = {
+            said = []
+            PlacesList.add(using: { state.addCurrentPlace($0) }, places: { state.places },
+                           announce: { said.append($0) }) { _ in }
+        }
+        let off = "Location Services is off for this Mac. Turn it on in System Settings, "
+            + "Privacy & Security, Location Services, then try again."
+        // By the report of access, by the search failing first, and by
+        // Settings seeing it with the prompt still out.
+        add()
+        isOn = false
+        mac.answer(.denied)
+        XCTAssertEqual(said, ["Finding your location.", off])
+
+        isOn = true
+        mac.answer(.authorizedAlways)
+        add()
+        isOn = false
+        mac.said?.locationManager?(mac, didFailWithError: CLError(.denied))
+        XCTAssertEqual(said, ["Finding your location.", off])
+        XCTAssertNil(state.placeProblem)
+
+        isOn = true
+        mac.answer(.notDetermined)
+        add()
+        XCTAssertTrue(state.isAddingPlace)
+        isOn = false
+        state.refreshOnOpen()
+        XCTAssertEqual(said, ["Finding your location.", off])
+        XCTAssertFalse(state.isAddingPlace)
+
+        // Refused with it on is still said to be that.
+        isOn = true
+        mac.answer(.authorizedAlways)
+        add()
+        mac.answer(.denied)
+        XCTAssertEqual(said, ["Finding your location.", "ThockBox can't use your location. Allow it in "
+                              + "System Settings, Privacy & Security, Location Services."])
+    }
+
+    /// One search at a time, whichever page Settings shows meanwhile, and
+    /// none that goes on with location switched off.
+    func testAPlaceIsAddedOnceAndOnlyWhileWanted() throws {
+        try XCTSkipUnless(PlaceMonitor.isAvailable)
+        let mac = AskedManager()
+        mac.status = .authorizedAlways
+        let state = makeState(asking: mac) { true }
+        var name: ((String?) -> Void)?
+        state.nameOfLocation = { name = $1 }
+        state.muteByPlace = true
+        let fix = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 40, longitude: -3), altitude: 0,
+                             horizontalAccuracy: 20, verticalAccuracy: -1, timestamp: Date())
+        var answers = 0
+        state.addCurrentPlace { _ in answers += 1 }
+        state.addCurrentPlace { _ in XCTFail("the first is still looking") }
+        mac.said?.locationManager?(mac, didUpdateLocations: [fix])
+        XCTAssertTrue(state.isAddingPlace, "without a name yet")
+        state.addCurrentPlace { _ in XCTFail("and still is") }
+        try XCTUnwrap(name)("Home")
+        XCTAssertEqual(state.places.map(\.name), ["Office", "Library", "Home"])
+        XCTAssertEqual(answers, 1)
+        XCTAssertFalse(state.isAddingPlace)
+
+        state.addCurrentPlace { _ in answers += 1 }
+        mac.said?.locationManager?(mac, didUpdateLocations: [fix])
+        state.muteByPlace = false
+        XCTAssertFalse(state.isAddingPlace)
+        try XCTUnwrap(name)("Too late")
+        XCTAssertEqual(state.places.count, 3)
+        XCTAssertEqual(answers, 1)
+
+        state.muteByPlace = true
+        state.addCurrentPlace { _ in answers += 1 }
+        mac.said?.locationManager?(mac, didUpdateLocations: [fix])
+        try XCTUnwrap(name)(nil)
+        XCTAssertEqual(state.places.last?.name, "Place 4", "macOS has no name for it")
+        XCTAssertEqual(answers, 2)
+    }
+
+    /// An answer that comes while access is still being asked for is the
+    /// one that counts, and looks for the Mac once.
+    func testAnAnswerThereAndThenLooksOnce() throws {
+        try XCTSkipUnless(PlaceMonitor.isAvailable)
+        for bySettings in [true, false] {
+            let mac = AskedManager()
+            var isOn = false
+            let state = makeState(asking: mac) { isOn }
+            state.muteByPlace = true
+            mac.onAsk = { mac.answer(.authorizedAlways) }
+            isOn = true
+            if bySettings { state.refreshOnOpen() } else { mac.answer(.notDetermined) }
+            XCTAssertEqual(state.locationAccess, .granted)
+            XCTAssertEqual(mac.asked, 1)
+            XCTAssertEqual(mac.fixes, 1, "by Settings: \(bySettings)")
+            XCTAssertEqual(mac.states, 2)
+            mac.answer(.authorizedAlways)
+            XCTAssertEqual(mac.fixes, 2, "its places asked about anew, as before")
+        }
     }
 
     /// The one fix after a wake often fails, with Wi-Fi not back yet. It's
