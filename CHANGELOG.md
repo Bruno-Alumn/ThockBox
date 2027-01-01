@@ -3,6 +3,15 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.12
+
+- "Add Current Location" can't be clicked while Location Services is off
+  for the whole Mac, and its help says why. A click said it a second time,
+  and that message stayed after Location Services was turned on.
+
+- Turning Location Services off and on makes ThockBox look up where your
+  Mac is once, not twice.
+
 ## 2.3.11
 
 - With Location Services off for the whole Mac as you turn on "Use your
