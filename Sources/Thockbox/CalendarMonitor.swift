@@ -1,6 +1,21 @@
 import EventKit
 import AppKit
 
+/// What CalendarMonitor reads: the Mac's calendars (EventKitCalendars), or
+/// a test's own, as asking for the real ones puts up a prompt.
+protocol CalendarSource: AnyObject {
+    /// Whether macOS lets ThockBox read events right now.
+    var isAuthorized: Bool { get }
+    /// What posts `.EKEventStoreChanged` when calendars change.
+    var changes: AnyObject { get }
+    func requestAccess(_ done: @escaping (Bool) -> Void)
+    /// Access was allowed since: reads the calendars anew.
+    func reset()
+    func calendars() -> [CalendarMonitor.CalendarInfo]
+    /// Events in these calendars that touch the time between two dates.
+    func events(in calendarIDs: Set<String>, from start: Date, to end: Date) -> [CalendarMonitor.Event]
+}
+
 /// Reports whether a calendar event is happening now, so sounds can stay
 /// quiet during meetings. Reads the calendars macOS already has (iCloud,
 /// Google, Exchange) after the user allows it once; nothing leaves the Mac.
@@ -40,47 +55,36 @@ final class CalendarMonitor {
         didSet { if access == .granted { check() } }
     }
 
-    private(set) var inEvent = false
+    /// When the event that's on now started, the last to if there are more;
+    /// nil when there's none.
+    private(set) var eventStart: Date?
     private(set) var access = Access.unknown
-    private let store = EKEventStore()
-    private let onChange: (Bool) -> Void
+    private let source: CalendarSource
+    private let onChange: (Date?) -> Void
     private let onAccess: (Access) -> Void
     private let onCalendars: ([CalendarInfo]) -> Void
     private var timer: Timer?
+    private var changeTimer: Timer?
     private var observers: [NSObjectProtocol] = []
 
-    init(ignoring ignored: Set<String> = [],
-         onChange: @escaping (Bool) -> Void, onAccess: @escaping (Access) -> Void,
+    init(source: CalendarSource = EventKitCalendars(), ignoring ignored: Set<String> = [],
+         onChange: @escaping (Date?) -> Void, onAccess: @escaping (Access) -> Void,
          onCalendars: @escaping ([CalendarInfo]) -> Void) {
+        self.source = source
         self.ignoredCalendarIDs = ignored
         self.onChange = onChange
         self.onAccess = onAccess
         self.onCalendars = onCalendars
-        requestAccess()
+        source.requestAccess { [weak self] granted in
+            DispatchQueue.main.async { self?.accessDecided(granted) }
+        }
     }
 
     deinit {
         timer?.invalidate()
+        changeTimer?.invalidate()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
-    }
-
-    private func requestAccess() {
-        let done: (Bool, Error?) -> Void = { [weak self] granted, _ in
-            DispatchQueue.main.async { self?.accessDecided(granted) }
-        }
-        if #available(macOS 14, *) {
-            store.requestFullAccessToEvents(completion: done)
-        } else {
-            store.requestAccess(to: .event, completion: done)
-        }
-    }
-
-    /// Whether macOS lets ThockBox read events right now.
-    private static var isAuthorized: Bool {
-        let status = EKEventStore.authorizationStatus(for: .event)
-        if #available(macOS 14, *) { return status == .fullAccess }
-        return status == .authorized
     }
 
     /// What a look at System Settings changes: access is `allowed` there
@@ -101,22 +105,45 @@ final class CalendarMonitor {
     /// Picks up Calendars access switched on or off in System Settings
     /// since it was first decided; nothing announces that change.
     func refreshAccess() {
-        switch Self.accessChange(from: access, allowed: Self.isAuthorized) {
+        switch Self.accessChange(from: access, allowed: source.isAuthorized) {
         case .unchanged:
             break
         case .allowed:
-            store.reset()
+            source.reset()
             accessDecided(true)
         case .withdrawn:
             access = .denied
             onAccess(.denied)
             timer?.invalidate()
             onCalendars([])
-            if inEvent {
-                inEvent = false
-                onChange(false)
-            }
+            setEventStart(nil)
         }
+    }
+
+    /// The clock was changed. The timer goes on counting from before, so a
+    /// meeting the clock had jumped into, or out of, was noticed up to 15
+    /// minutes late.
+    func clockChanged(now: Date = Date()) {
+        if access == .granted { check(now: now) }
+    }
+
+    /// Calendars that sync announce it over and over for a while, and each
+    /// look reads two days of events on the thread that plays the keys. One
+    /// look a second later does for all that came until then.
+    private func calendarsChanged() {
+        guard changeTimer == nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: false) { [weak self] _ in
+            self?.changeTimer = nil
+            self?.check()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        changeTimer = timer
+    }
+
+    private func setEventStart(_ start: Date?) {
+        guard start != eventStart else { return }
+        eventStart = start
+        onChange(start)
     }
 
     private func accessDecided(_ granted: Bool) {
@@ -125,8 +152,8 @@ final class CalendarMonitor {
         guard granted else { return }
         guard observers.isEmpty else { return check() }
         observers.append(NotificationCenter.default.addObserver(
-            forName: .EKEventStoreChanged, object: store, queue: .main
-        ) { [weak self] _ in self?.check() })
+            forName: .EKEventStoreChanged, object: source.changes, queue: .main
+        ) { [weak self] _ in self?.calendarsChanged() })
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.check() })
@@ -134,33 +161,21 @@ final class CalendarMonitor {
     }
 
     private func check(now: Date = Date()) {
-        guard Self.isAuthorized else { return refreshAccess() }
-        let all = store.calendars(for: .event)
-        onCalendars(all.map {
-            CalendarInfo(id: $0.calendarIdentifier, title: $0.title, account: $0.source?.title ?? "")
-        }.sorted { ($0.account, $0.title) < ($1.account, $1.title) })
-        let counted = all.filter { !ignoredCalendarIDs.contains($0.calendarIdentifier) }
-        // An empty list would mean every calendar to EventKit.
-        let events = counted.isEmpty ? [] : store.events(matching: store.predicateForEvents(
-            withStart: now.addingTimeInterval(-86_400), end: now.addingTimeInterval(86_400),
-            calendars: counted)).map(Self.event)
-        let busy = Self.isBusy(events, at: now)
-        if busy != inEvent {
-            inEvent = busy
-            onChange(busy)
-        }
+        // Also when access was withdrawn and is back: a change of calendars
+        // or a wake can come before anything else has noticed.
+        guard access == .granted, source.isAuthorized else { return refreshAccess() }
+        let all = source.calendars()
+        onCalendars(all.sorted { ($0.account, $0.title) < ($1.account, $1.title) })
+        let counted = Set(all.map(\.id)).subtracting(ignoredCalendarIDs)
+        let events = source.events(in: counted, from: now.addingTimeInterval(-86_400),
+                                   to: now.addingTimeInterval(86_400))
+        setEventStart(Self.latestStart(events, at: now))
         timer?.invalidate()
         let next = Self.nextCheck(events, after: now)
         let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in self?.check() }
         timer.tolerance = 5
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
-    }
-
-    private static func event(_ event: EKEvent) -> Event {
-        let declined = event.attendees?.contains { $0.isCurrentUser && $0.participantStatus == .declined } ?? false
-        return Event(start: event.startDate, end: event.endDate, isAllDay: event.isAllDay,
-                     isFree: isFree(availability: event.availability, declined: declined, status: event.status))
     }
 
     /// Whether an event leaves its time free: marked free, declined, or
@@ -178,7 +193,13 @@ final class CalendarMonitor {
     }
 
     static func isBusy(_ events: [Event], at now: Date) -> Bool {
-        events.contains { counts($0) && $0.start <= now && now < $0.end }
+        latestStart(events, at: now) != nil
+    }
+
+    /// When the last to start of the events on now did, which tells a
+    /// meeting from the one that ended as it began. Nil with none on.
+    static func latestStart(_ events: [Event], at now: Date) -> Date? {
+        events.filter { counts($0) && $0.start <= now && now < $0.end }.map(\.start).max()
     }
 
     /// The next time the answer can change: an event starting or ending,
@@ -187,5 +208,52 @@ final class CalendarMonitor {
         let limit = now.addingTimeInterval(15 * 60)
         let edges = events.filter(counts).flatMap { [$0.start, $0.end] }.filter { $0 > now }
         return min(edges.min() ?? limit, limit)
+    }
+}
+
+/// The calendars macOS has, once it's been allowed.
+final class EventKitCalendars: CalendarSource {
+    private let store = EKEventStore()
+
+    var changes: AnyObject { store }
+
+    var isAuthorized: Bool {
+        let status = EKEventStore.authorizationStatus(for: .event)
+        if #available(macOS 14, *) { return status == .fullAccess }
+        return status == .authorized
+    }
+
+    func requestAccess(_ done: @escaping (Bool) -> Void) {
+        if #available(macOS 14, *) {
+            store.requestFullAccessToEvents { granted, _ in done(granted) }
+        } else {
+            store.requestAccess(to: .event) { granted, _ in done(granted) }
+        }
+    }
+
+    func reset() {
+        store.reset()
+    }
+
+    func calendars() -> [CalendarMonitor.CalendarInfo] {
+        store.calendars(for: .event).map {
+            CalendarMonitor.CalendarInfo(id: $0.calendarIdentifier, title: $0.title, account: $0.source?.title ?? "")
+        }
+    }
+
+    func events(in calendarIDs: Set<String>, from start: Date, to end: Date) -> [CalendarMonitor.Event] {
+        guard !calendarIDs.isEmpty else { return [] }
+        let calendars = store.calendars(for: .event).filter { calendarIDs.contains($0.calendarIdentifier) }
+        // An empty list would mean every calendar to EventKit.
+        guard !calendars.isEmpty else { return [] }
+        return store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: calendars))
+            .map(Self.event)
+    }
+
+    private static func event(_ event: EKEvent) -> CalendarMonitor.Event {
+        let declined = event.attendees?.contains { $0.isCurrentUser && $0.participantStatus == .declined } ?? false
+        return CalendarMonitor.Event(
+            start: event.startDate, end: event.endDate, isAllDay: event.isAllDay,
+            isFree: CalendarMonitor.isFree(availability: event.availability, declined: declined, status: event.status))
     }
 }
