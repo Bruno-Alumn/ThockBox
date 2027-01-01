@@ -184,8 +184,10 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     /// It was turned off: nothing will be found, and a prompt that's out
     /// may never be answered.
     func servicesTurnedOff() {
-        forgetFix()
         finishLocation(nil)
+        // After it: a search that ends like that has the next try made.
+        forgetFix()
+        forgetWatchRetry()
     }
 
     private var isHearingAccess = false

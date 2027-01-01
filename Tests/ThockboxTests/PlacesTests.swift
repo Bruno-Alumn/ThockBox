@@ -414,6 +414,10 @@ final class PlacesTests: XCTestCase {
         XCTAssertNil(state.placeProblem)
         mac.answer(.authorizedAlways)
         fail()
+        state.muteByPlace = false
+        state.muteByPlace = true
+        XCTAssertNil(state.placeProblem, "switched off and on")
+        fail()
         state.placeProblemSeen()
         XCTAssertNil(state.placeProblem)
     }
@@ -505,6 +509,36 @@ final class PlacesTests: XCTestCase {
         try XCTUnwrap(name)(nil)
         XCTAssertEqual(state.places.last?.name, "Place 4", "macOS has no name for it")
         XCTAssertEqual(answers, 2)
+    }
+
+    /// No try is left waiting once Location Services is off, whether for
+    /// where the Mac is or for a place macOS couldn't watch.
+    func testNothingIsTriedWithLocationServicesOff() {
+        let mac = QuietManager()
+        let monitor = quietMonitor(mac)
+        monitor.watch([office])
+        monitor.locationManager(mac, didFailWithError: CLError(.network))
+        monitor.watchFailed(office.id, isRefusal: false)
+        XCTAssertTrue(monitor.willRetryFix)
+        XCTAssertTrue(monitor.willWatchAgain)
+        monitor.servicesTurnedOff()
+        XCTAssertFalse(monitor.willRetryFix)
+        XCTAssertFalse(monitor.willWatchAgain)
+
+        // Nor by a search that ends as it's turned off.
+        monitor.refresh()
+        var answers = 0
+        monitor.currentLocation { location in
+            XCTAssertNil(location)
+            answers += 1
+        }
+        monitor.servicesTurnedOff()
+        XCTAssertEqual(answers, 1)
+        XCTAssertFalse(monitor.willRetryFix)
+
+        mac.started = []
+        monitor.servicesTurnedOn()
+        XCTAssertEqual(mac.started, [office.id.uuidString], "the place has its try as it's back")
     }
 
     /// An answer that comes while access is still being asked for is the
@@ -601,6 +635,8 @@ final class PlacesTests: XCTestCase {
         }
         override func stopMonitoring(for region: CLRegion) {}
         override func requestState(for region: CLRegion) { states.append(region.identifier) }
+        override func startUpdatingLocation() {}
+        override func stopUpdatingLocation() {}
         override func requestLocation() {}
     }
 

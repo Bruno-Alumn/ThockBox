@@ -1851,6 +1851,7 @@ final class AppState: ObservableObject {
         guard muteByPlace else {
             placeMonitor = nil
             if isAddingPlace { placeSearch = nil }
+            placeProblemSeen()
             setPlaces(inside: [], known: false)
             return
         }

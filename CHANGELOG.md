@@ -11,7 +11,7 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   "Use your location" meanwhile now calls it off.
 
 - "Couldn't find your location" goes away when Location Services is turned
-  off or ThockBox isn't allowed to use your location.
+  off, ThockBox isn't allowed to use your location, or Settings is closed.
 
 - With Location Services turned off while ThockBox looks for your location,
   VoiceOver says that it's off, not that ThockBox isn't allowed.
