@@ -80,7 +80,7 @@ struct WelcomeView: View {
                         } else {
                             // Prominent but not the default button: Return in the
                             // Try it field below would open System Settings.
-                            Button("Open System Settings") { Permissions.openSystemSettings() }
+                            Button(SystemSettingsPage.accessibility.buttonTitle) { Permissions.openSystemSettings() }
                                 .buttonStyle(.borderedProminent)
                         }
                     } label: {

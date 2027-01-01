@@ -435,11 +435,40 @@ final class PlacesTests: XCTestCase {
         state.placeProblemSeen()
         XCTAssertTrue(state.isAddingPlace, "closing Settings doesn't end the search")
         mac.said?.locationManager?(mac, didFailWithError: CLError(.network))
-        state.refreshOnOpen()
+        state.refreshSettingsOnOpen()
         XCTAssertNotNil(state.placeProblem, "opened soon after")
         state.forgetOldPlaceProblem(now: Date().addingTimeInterval(590))
         XCTAssertNotNil(state.placeProblem)
         state.forgetOldPlaceProblem(now: Date().addingTimeInterval(610))
+        XCTAssertNil(state.placeProblem)
+    }
+
+    /// The menu closes as it opens when something it follows changes then,
+    /// so only Settings forgets the problem.
+    func testOnlySettingsForgetsAnOldProblem() throws {
+        try XCTSkipUnless(PlaceMonitor.isAvailable)
+        let mac = AskedManager()
+        mac.status = .authorizedAlways
+        let state = makeState(asking: mac) { true }
+        state.muteByPlace = true
+        state.addCurrentPlace { _ in }
+        mac.said?.locationManager?(mac, didFailWithError: CLError(.network))
+        state.placeProblemSince = Date().addingTimeInterval(-700)
+        state.refreshOnOpen()
+        XCTAssertNotNil(state.placeProblem, "the menu opened")
+        state.refreshSettingsOnOpen()
+        XCTAssertNil(state.placeProblem)
+    }
+
+    func testAProblemFromBeforeTheClockWasSetBackIsForgotten() throws {
+        try XCTSkipUnless(PlaceMonitor.isAvailable)
+        let mac = AskedManager()
+        mac.status = .authorizedAlways
+        let state = makeState(asking: mac) { true }
+        state.muteByPlace = true
+        state.addCurrentPlace { _ in }
+        mac.said?.locationManager?(mac, didFailWithError: CLError(.network))
+        state.forgetOldPlaceProblem(now: Date().addingTimeInterval(-3600))
         XCTAssertNil(state.placeProblem)
     }
 

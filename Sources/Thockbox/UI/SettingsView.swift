@@ -57,7 +57,7 @@ struct SettingsPageView: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { state.refreshOnOpen() }
+        .onAppear { state.refreshSettingsOnOpen() }
     }
 }
 
@@ -79,7 +79,7 @@ private struct AttentionSection: View {
                 if status == .needsAccess {
                     HStack {
                         Button("Reset…", action: confirmAccessibilityReset)
-                        Button("Open System Settings") { Permissions.openSystemSettings() }
+                        Button(SystemSettingsPage.accessibility.buttonTitle) { Permissions.openSystemSettings() }
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 }
