@@ -248,8 +248,8 @@ final class AppState: ObservableObject {
     }
 
     /// The clock or the time zone was changed. Quiet hours, the day's
-    /// counts and a timed off all go by the clock. The last was left out:
-    /// after Turn Off For › 1 Hour, with the clock then set two hours
+    /// counts, calendar events and a timed off all go by the clock. The last
+    /// was left out: after Turn Off For › 1 Hour, with the clock then set two hours
     /// ahead, sounds stayed off under "Sounds off until" a time already
     /// past, until the timer had counted its hour out or the menu was
     /// opened. `now` is a parameter so tests can move the clock.
@@ -258,6 +258,7 @@ final class AppState: ObservableObject {
         lookForIdling(now: now)
         stats.rollOver()
         resumeIfDue(now: now)
+        calendarMonitor?.clockChanged(now: now)
     }
     @Published var volume: Float {
         didSet {
@@ -879,6 +880,8 @@ final class AppState: ObservableObject {
     private var microphoneMonitor: AudioActivityMonitor?
     private var mediaMonitor: AudioActivityMonitor?
     private var calendarMonitor: CalendarMonitor?
+    /// Where the calendars are read from; tests give their own.
+    var makeCalendarSource: () -> CalendarSource = { EventKitCalendars() }
     private var placeMonitor: PlaceMonitor?
     /// Tests turn this off: watching places asks for Location access.
     var watchesPlaces = true
@@ -1846,8 +1849,8 @@ final class AppState: ObservableObject {
         }
         guard calendarMonitor == nil, readsCalendars else { return }
         calendarMonitor = CalendarMonitor(
-            ignoring: ignoredCalendarIDs,
-            onChange: { [weak self] inEvent in self?.setInCalendarEvent(inEvent) },
+            source: makeCalendarSource(), ignoring: ignoredCalendarIDs,
+            onChange: { [weak self] start in self?.setInCalendarEvent(start != nil, since: start) },
             onAccess: { [weak self] access in self?.calendarAccess = access },
             onCalendars: { [weak self] calendars in
                 if self?.calendars != calendars { self?.calendars = calendars }
@@ -1996,9 +1999,15 @@ final class AppState: ObservableObject {
         return here.map { .place($0.name) }
     }
 
-    /// Called by the calendar monitor (and by tests).
-    func setInCalendarEvent(_ inEvent: Bool) {
+    /// Called by the calendar monitor (and by tests). `since` is when the
+    /// event started, the last to if several are on. One that started after
+    /// Play Anyway was chosen isn't the one it was chosen for: with no time
+    /// between two meetings, the second was played through like the first.
+    func setInCalendarEvent(_ inEvent: Bool, since start: Date? = nil) {
         inCalendarEvent = inEvent
+        if let start, let chosen = playingThroughMeetingSince, start > chosen {
+            overriddenMutes.removeAll { $0.isSame(as: .meeting) }
+        }
         updateAutomaticMute()
     }
 
@@ -2007,13 +2016,17 @@ final class AppState: ObservableObject {
     /// often apply at once (a call during a calendar event): with only one
     /// set aside, Play Anyway just swapped which of the two was shown.
     private var overriddenMutes: [AutomaticMute] = []
+    /// When Play Anyway was last chosen for a calendar event.
+    private var playingThroughMeetingSince: Date?
     /// Whether a mute is being played through right now.
     var isPlayingAnyway: Bool { !overriddenMutes.isEmpty }
 
-    func playAnyway() {
+    /// `now` is a parameter so tests can say when it is.
+    func playAnyway(now: Date = Date()) {
         guard let mute = automaticMute, mute != .idle else { return }
         overriddenMutes.append(mute)
-        updateAutomaticMute()
+        if mute == .meeting { playingThroughMeetingSince = now }
+        updateAutomaticMute(now: now)
     }
 
     /// `now` is a parameter so tests can check the idle timeout without waiting.

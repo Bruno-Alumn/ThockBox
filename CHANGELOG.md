@@ -3,6 +3,18 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.15
+
+- "Play Anyway" during a calendar event is over when the next event
+  starts, also with no time between the two. ThockBox played through the
+  second as well, and any after it that followed on.
+
+- With the Mac's clock changed, muting during calendar events follows at
+  once. It could take up to 15 minutes.
+
+- While your calendars sync, ThockBox looks at them at most once a
+  second. It looked at every change, and there can be many in a row.
+
 ## 2.3.14
 
 - When ThockBox can't see your calendars or isn't allowed to show
