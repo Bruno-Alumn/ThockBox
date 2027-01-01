@@ -41,8 +41,11 @@ final class SettingsNavigationTests: XCTestCase {
         window.refresh = {}
         window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
         XCTAssertEqual(following, [true])
+        var seen = 0
+        window.problemsSeen = { seen += 1 }
         window.windowWillClose(Notification(name: NSWindow.willCloseNotification))
         XCTAssertEqual(following, [true, false])
+        XCTAssertEqual(seen, 1, "what went wrong isn't shown again the next time")
         window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
         XCTAssertEqual(following, [true, false, true])
     }

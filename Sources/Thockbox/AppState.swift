@@ -847,10 +847,14 @@ final class AppState: ObservableObject {
     /// The saved places the Mac is at, and whether macOS has said yet.
     @Published private(set) var placesInside: Set<UUID> = []
     @Published private(set) var placesKnown = false
-    @Published private(set) var locationAccess = PlaceMonitor.Access.unknown
+    @Published private(set) var locationAccess = PlaceMonitor.Access.unknown {
+        didSet { if isLocationBlocked { placeProblemSeen() } }
+    }
     /// Whether Location Services is on for the whole Mac, as last seen
     /// while muting by place is on.
-    @Published private(set) var locationServicesOn = true
+    @Published private(set) var locationServicesOn = true {
+        didSet { if isLocationBlocked { placeProblemSeen() } }
+    }
     /// Whether ThockBox may read calendars, once it has asked.
     @Published private(set) var calendarAccess = CalendarMonitor.Access.unknown
     /// The Mac's calendars, once access is allowed, for choosing which count.
@@ -1846,6 +1850,8 @@ final class AppState: ObservableObject {
     private func updatePlaceMonitor() {
         guard muteByPlace else {
             placeMonitor = nil
+            if isAddingPlace { placeSearch = nil }
+            placeProblemSeen()
             setPlaces(inside: [], known: false)
             return
         }
@@ -1881,7 +1887,7 @@ final class AppState: ObservableObject {
         let on = areLocationServicesOn()
         guard on != locationServicesOn else { return }
         locationServicesOn = on
-        if on { placeMonitor?.servicesTurnedOn() }
+        if on { placeMonitor?.servicesTurnedOn() } else { placeMonitor?.servicesTurnedOff() }
     }
 
     /// Called by the place monitor (and by tests).
@@ -1891,34 +1897,69 @@ final class AppState: ObservableObject {
         updateAutomaticMute()
     }
 
+    /// The search for where the Mac is, to add it as a place. It's kept
+    /// here and not in Settings, which forgets it as another page is shown:
+    /// back on this one, nothing said it was still looking, and a second
+    /// click added the place twice or left the first without an answer.
+    @Published private var placeSearch: UUID?
+    var isAddingPlace: Bool { placeSearch != nil }
+    /// What went wrong with the last one, until it's been seen.
+    @Published private(set) var placeProblem: String?
+
+    func placeProblemSeen() {
+        if placeProblem != nil { placeProblem = nil }
+    }
+
+    /// Whether Settings says under the toggle why places can't work.
+    var isLocationBlocked: Bool { !locationServicesOn || locationAccess == .denied }
+
+    /// What's at a location, as Apple has it. Tests replace it.
+    var nameOfLocation: (CLLocation, @escaping (String?) -> Void) -> Void = { location, done in
+        CLGeocoder().reverseGeocodeLocation(location) { placemarks, _ in
+            let mark = placemarks?.first
+            DispatchQueue.main.async { done(mark?.name ?? mark?.locality) }
+        }
+    }
+
     /// Saves where the Mac is now as a place, named after the address.
     /// Asks for Location access the first time. Calls back with an error
     /// message when it can't.
     func addCurrentPlace(_ done: @escaping (String?) -> Void) {
+        guard !isAddingPlace else { return }
+        let search = UUID()
+        placeSearch = search
+        placeProblem = nil
+        let finish = { [weak self] (problem: String?) in
+            guard let self, placeSearch == search else { return }
+            placeSearch = nil
+            // What's said under the toggle isn't said again: that goes once
+            // it's put right, and this stayed.
+            placeProblem = isLocationBlocked ? nil : problem
+            done(problem)
+        }
         // With Location Services off for the whole Mac nothing is even
         // tried. That used to end in the message for a fix that didn't
         // come, "Check that Wi-Fi is on", which is the wrong place to look.
+        let servicesOff = "Location Services is off for this Mac. Turn it on in System Settings › Privacy & Security › Location Services, then try again."
         refreshLocationServices()
-        guard areLocationServicesOn() else {
-            return done("Location Services is off for this Mac. Turn it on in System Settings › Privacy & Security › Location Services, then try again.")
-        }
-        guard let monitor = placeMonitor else { return done("Location Services isn't available on this Mac.") }
+        guard areLocationServicesOn() else { return finish(servicesOff) }
+        guard let monitor = placeMonitor else { return finish("Location Services isn't available on this Mac.") }
         monitor.currentLocation { [weak self] location in
-            guard let self else { return }
+            guard let self, placeSearch == search else { return }
             guard let location else {
-                return done(self.locationAccess == .denied
+                // Turned off while it looked, macOS says access is refused.
+                refreshLocationServices()
+                guard areLocationServicesOn() else { return finish(servicesOff) }
+                return finish(locationAccess == .denied
                     ? "ThockBox can't use your location. Allow it in System Settings › Privacy & Security › Location Services."
                     : "Couldn't find your location. Check that Wi-Fi is on, then try again.")
             }
-            CLGeocoder().reverseGeocodeLocation(location) { [weak self] placemarks, _ in
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    let mark = placemarks?.first
-                    let name = mark?.name ?? mark?.locality ?? "Place \(self.places.count + 1)"
-                    self.places.append(Place(name: name, latitude: location.coordinate.latitude,
-                                             longitude: location.coordinate.longitude))
-                    done(nil)
-                }
+            nameOfLocation(location) { [weak self] name in
+                // Location switched off meanwhile: no place is wanted.
+                guard let self, placeSearch == search else { return }
+                places.append(Place(name: name ?? "Place \(places.count + 1)", latitude: location.coordinate.latitude,
+                                    longitude: location.coordinate.longitude))
+                finish(nil)
             }
         }
     }

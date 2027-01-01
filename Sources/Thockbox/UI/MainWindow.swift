@@ -89,6 +89,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         isOpen = false
         followCounts(false)
+        problemsSeen()
         Self.backToMenuBar(closing: notification.object as? NSWindow)
     }
 
@@ -96,6 +97,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
     /// follows the keystroke counts (see StatsStore.windowIsOpen); tests
     /// replace it.
     var followCounts: (Bool) -> Void = { AppState.shared.stats.windowIsOpen = $0 }
+
+    /// A closed window keeps its page, which would show what went wrong
+    /// with adding a place again the next time; tests replace it.
+    var problemsSeen: () -> Void = { AppState.shared.placeProblemSeen() }
 
     /// What looks again at things that change outside ThockBox; tests
     /// replace it.

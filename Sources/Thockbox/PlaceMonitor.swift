@@ -173,13 +173,26 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     /// couldn't be asked for, and what was tried was refused.
     func servicesTurnedOn() {
         hasAsked = false
-        requestAccess(servicesEnabled: true)
         // Seen as macOS says what's allowed, which looks by itself after.
-        if isHearingAccess { looksOnceHeard = true } else { lookAgain() }
+        looksOnceHeard = isHearingAccess
+        let before = timesHeard
+        requestAccess(servicesEnabled: true)
+        // Answered there and then, that has looked already.
+        if !isHearingAccess, timesHeard == before { lookAgain() }
+    }
+
+    /// It was turned off: nothing will be found, and a prompt that's out
+    /// may never be answered.
+    func servicesTurnedOff() {
+        finishLocation(nil)
+        // After it: a search that ends like that has the next try made.
+        forgetFix()
+        forgetWatchRetry()
     }
 
     private var isHearingAccess = false
     private var looksOnceHeard = false
+    private var timesHeard = 0
 
     private func lookAgain() {
         watchFailures = 0
@@ -306,8 +319,8 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
 
     /// One location fix, for adding the current place. Asks for access first
     /// if needed; nil if it's refused or the Mac can't tell where it is.
+    /// For a Mac with Location Services on, which the caller looks at.
     func currentLocation(_ done: @escaping (CLLocation?) -> Void) {
-        guard CLLocationManager.locationServicesEnabled() else { return done(nil) }
         pendingLocation = done
         switch access {
         case .granted: startFix()
@@ -368,9 +381,14 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         klog.notice("location access: \(String(describing: self.access), privacy: .public)")
         if access != .unknown { hasAsked = false }
+        timesHeard += 1
+        let this = timesHeard
+        let wasHearing = isHearingAccess
         isHearingAccess = true
         onAccess(access)
-        isHearingAccess = false
+        isHearingAccess = wasHearing
+        // Said anew meanwhile, which has seen to all of it.
+        guard this == timesHeard else { return }
         let looks = looksOnceHeard
         looksOnceHeard = false
         // Granted again after a refusal: every place needs asking again.
