@@ -1568,6 +1568,13 @@ final class AppState: ObservableObject {
 
     // MARK: - System integration
 
+    /// What Settings refreshes as it's opened or come back to. The menu
+    /// doesn't show the problem, and a change would close it as it opens.
+    func refreshSettingsOnOpen() {
+        forgetOldPlaceProblem()
+        refreshOnOpen()
+    }
+
     /// What the menu and the settings windows refresh when they open.
     func refreshOnOpen() {
         refreshAccessibilityStatus()
@@ -1904,10 +1911,23 @@ final class AppState: ObservableObject {
     @Published private var placeSearch: UUID?
     var isAddingPlace: Bool { placeSearch != nil }
     /// What went wrong with the last one, until it's been seen.
-    @Published private(set) var placeProblem: String?
+    @Published private(set) var placeProblem: String? {
+        didSet { if placeProblem != nil { placeProblemSince = Date() } }
+    }
+    /// When that was; tests set it back.
+    var placeProblemSince = Date.distantPast
 
     func placeProblemSeen() {
         if placeProblem != nil { placeProblem = nil }
+    }
+
+    /// A search goes on with Settings closed, and one that fails then is
+    /// told of the next time it's opened: the place isn't there. Not long
+    /// after, though, when it says nothing of the Wi-Fi as it is by then.
+    /// A clock set back since counts as long, too. `now` is a parameter so
+    /// tests can say when it is.
+    func forgetOldPlaceProblem(now: Date = Date()) {
+        if abs(now.timeIntervalSince(placeProblemSince)) > 600 { placeProblemSeen() }
     }
 
     /// Whether Settings says under the toggle why places can't work.

@@ -11,7 +11,7 @@ struct MenuView: View {
         let status = state.status
         Text(status.title)
         if status == .needsAccess {
-            Button("Open System Settings") { Permissions.openSystemSettings() }
+            Button(SystemSettingsPage.accessibility.buttonTitle) { Permissions.openSystemSettings() }
         }
         if case .blocked = status {
             Button("Why Are Sounds Paused?") { explain(status) }

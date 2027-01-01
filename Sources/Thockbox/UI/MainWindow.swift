@@ -104,7 +104,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     /// What looks again at things that change outside ThockBox; tests
     /// replace it.
-    var refresh: () -> Void = { AppState.shared.refreshOnOpen() }
+    var refresh: () -> Void = { AppState.shared.refreshSettingsOnOpen() }
 
     /// A page looks when it opens, but the window is often left open while
     /// the change is made elsewhere: Calendars access allowed in System

@@ -52,6 +52,8 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     deinit {
         fixRetry?.cancel()
         watchRetry?.cancel()
+        // Switched off while it was looking, to add a place.
+        manager.stopUpdatingLocation()
         for region in manager.monitoredRegions { manager.stopMonitoring(for: region) }
     }
 
