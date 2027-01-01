@@ -161,7 +161,9 @@ final class CalendarMonitor {
     }
 
     private func check(now: Date = Date()) {
-        guard source.isAuthorized else { return refreshAccess() }
+        // Also when access was withdrawn and is back: a change of calendars
+        // or a wake can come before anything else has noticed.
+        guard access == .granted, source.isAuthorized else { return refreshAccess() }
         let all = source.calendars()
         onCalendars(all.sorted { ($0.account, $0.title) < ($1.account, $1.title) })
         let counted = Set(all.map(\.id)).subtracting(ignoredCalendarIDs)
@@ -240,6 +242,7 @@ final class EventKitCalendars: CalendarSource {
     }
 
     func events(in calendarIDs: Set<String>, from start: Date, to end: Date) -> [CalendarMonitor.Event] {
+        guard !calendarIDs.isEmpty else { return [] }
         let calendars = store.calendars(for: .event).filter { calendarIDs.contains($0.calendarIdentifier) }
         // An empty list would mean every calendar to EventKit.
         guard !calendars.isEmpty else { return [] }

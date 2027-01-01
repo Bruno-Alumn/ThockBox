@@ -92,6 +92,12 @@ final class CalendarMonitorTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
+    /// For as long as a busy Mac takes.
+    private func waitUntil(_ done: () -> Bool) {
+        let end = Date().addingTimeInterval(20)
+        while !done(), Date() < end { wait() }
+    }
+
     private func makeState(reading calendars: TestCalendars) -> AppState {
         let suite = TestStore.name()
         let defaults = UserDefaults(suiteName: suite)!
@@ -145,6 +151,20 @@ final class CalendarMonitorTests: XCTestCase {
         XCTAssertNil(state.automaticMute)
     }
 
+    /// Chosen at 11:10 by a clock that's then set back an hour, it held
+    /// through the meeting at 11:00 as well.
+    func testPlayAnywayWithTheClockSetBack() {
+        let calendars = TestCalendars()
+        calendars.all = [("work", meeting(from: -30, to: 30)), ("work", meeting(from: 30, to: 90))]
+        let state = makeState(reading: calendars)
+        state.clockChanged(now: Date().addingTimeInterval(40 * 60))
+        state.playAnyway(now: Date().addingTimeInterval(40 * 60))
+        state.clockChanged()
+        XCTAssertNil(state.automaticMute)
+        state.clockChanged(now: Date().addingTimeInterval(31 * 60))
+        XCTAssertEqual(state.automaticMute, .meeting)
+    }
+
     /// One that starts while another is on mutes as well; once it's over,
     /// what was chosen for the longer one isn't undone a second time.
     func testAMeetingInsideAnother() {
@@ -166,12 +186,13 @@ final class CalendarMonitorTests: XCTestCase {
         XCTAssertEqual(calendars.looks, 1)
         calendars.all = [("work", meeting(from: -10, to: 10))]
         for _ in 0..<20 { NotificationCenter.default.post(name: .EKEventStoreChanged, object: calendars.changes) }
-        wait(1.3)
+        waitUntil { calendars.looks > 1 }
+        wait(0.2)
         XCTAssertEqual(calendars.looks, 2)
         XCTAssertEqual(state.automaticMute, .meeting)
         calendars.all = []
         NotificationCenter.default.post(name: .EKEventStoreChanged, object: calendars.changes)
-        wait(1.3)
+        waitUntil { calendars.looks > 2 }
         XCTAssertEqual(calendars.looks, 3, "a later change is looked at too")
         XCTAssertNil(state.automaticMute)
     }
@@ -202,6 +223,22 @@ final class CalendarMonitorTests: XCTestCase {
         state.refreshOnOpen()
         XCTAssertEqual(state.calendarAccess, .granted)
         XCTAssertEqual(state.automaticMute, .meeting)
+    }
+
+    /// Allowed again, and the calendars change before Settings or the menu
+    /// is opened: Settings went on saying ThockBox can't see them.
+    func testAChangeNoticesThatAccessIsBack() {
+        let calendars = TestCalendars()
+        calendars.all = [("work", meeting(from: -10, to: 10))]
+        let state = makeState(reading: calendars)
+        calendars.isAuthorized = false
+        state.refreshOnOpen()
+        XCTAssertEqual(state.calendarAccess, .denied)
+        calendars.isAuthorized = true
+        NotificationCenter.default.post(name: .EKEventStoreChanged, object: calendars.changes)
+        waitUntil { state.automaticMute == .meeting }
+        XCTAssertEqual(state.automaticMute, .meeting)
+        XCTAssertEqual(state.calendarAccess, .granted)
     }
 
     func testIgnoredCalendarsAreSaved() {

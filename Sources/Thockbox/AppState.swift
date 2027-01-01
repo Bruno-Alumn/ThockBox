@@ -258,6 +258,9 @@ final class AppState: ObservableObject {
         lookForIdling(now: now)
         stats.rollOver()
         resumeIfDue(now: now)
+        // Set back, Play Anyway was chosen no later than now: it would hold
+        // through every meeting until the clock was there again.
+        if let chosen = playingThroughMeetingSince, chosen > now { playingThroughMeetingSince = now }
         calendarMonitor?.clockChanged(now: now)
     }
     @Published var volume: Float {
