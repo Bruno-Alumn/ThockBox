@@ -127,7 +127,8 @@ final class PlacesTests: XCTestCase {
     func testAddingAPlaceWithLocationServicesOffSaysSo() throws {
         let state = makeState()
         var message: String?
-        state.addCurrentPlace(servicesEnabled: false) { message = $0 }
+        state.areLocationServicesOn = { false }
+        state.addCurrentPlace { message = $0 }
         let said = try XCTUnwrap(message, "answers at once: there's nothing to wait for")
         XCTAssertTrue(said.contains("Location Services is off for this Mac"), said)
         XCTAssertFalse(said.contains("Wi-Fi"), said)
@@ -162,7 +163,8 @@ final class PlacesTests: XCTestCase {
     func testAPlaceThatCouldNotBeAddedIsSpoken() {
         let state = makeState()
         var said: [String] = [], shown: [String?] = []
-        PlacesList.add(using: { state.addCurrentPlace(servicesEnabled: false, $0) }, places: { state.places },
+        state.areLocationServicesOn = { false }
+        PlacesList.add(using: { state.addCurrentPlace($0) }, places: { state.places },
                        announce: { said.append($0) }) { shown.append($0) }
         XCTAssertEqual(said, ["Location Services is off for this Mac. Turn it on in System Settings, "
                               + "Privacy & Security, Location Services, then try again."],
@@ -219,13 +221,16 @@ final class PlacesTests: XCTestCase {
     /// the prompt.
     private final class AskedManager: CLLocationManager {
         var status = CLAuthorizationStatus.notDetermined
-        var asked = 0, fixes = 0
+        var asked = 0, fixes = 0, states = 0
         override var authorizationStatus: CLAuthorizationStatus { status }
+        override var monitoredRegions: Set<CLRegion> { [] }
+        override func startUpdatingLocation() {}
+        override func stopUpdatingLocation() {}
         override func requestAlwaysAuthorization() { asked += 1 }
         override func requestLocation() { fixes += 1 }
         override func startMonitoring(for region: CLRegion) {}
         override func stopMonitoring(for region: CLRegion) {}
-        override func requestState(for region: CLRegion) {}
+        override func requestState(for region: CLRegion) { states += 1 }
         // What macOS has to say of the real one stays out of it.
         override var delegate: CLLocationManagerDelegate? {
             get { nil }
@@ -301,6 +306,78 @@ final class PlacesTests: XCTestCase {
         mac.answer(.denied)
         state.refreshOnOpen()
         XCTAssertEqual(mac.asked, 2, "a no is a no")
+    }
+
+    /// Location Services off and on with access given: the Mac is looked
+    /// for once, whether macOS says so or Settings sees it first.
+    func testTheMacIsLookedForOnceAsLocationServicesComesBack() throws {
+        try XCTSkipUnless(PlaceMonitor.isAvailable)
+        let mac = AskedManager()
+        mac.status = .authorizedAlways
+        var isOn = true
+        let state = makeState(asking: mac) { isOn }
+        state.muteByPlace = true
+        XCTAssertEqual(mac.fixes, 1)
+        XCTAssertEqual(mac.states, 2)
+        isOn = false
+        mac.answer(.denied)
+        XCTAssertFalse(state.locationServicesOn)
+        isOn = true
+        mac.answer(.authorizedAlways)
+        XCTAssertTrue(state.locationServicesOn)
+        XCTAssertEqual(mac.fixes, 2, "once, not twice")
+        XCTAssertEqual(mac.states, 4, "and each place asked about once")
+
+        // Every place has its answer, and only Settings saw it go off.
+        let here = CLLocation(latitude: office.latitude, longitude: office.longitude)
+        mac.said?.locationManager?(mac, didUpdateLocations: [CLLocation(
+            coordinate: here.coordinate, altitude: 0, horizontalAccuracy: 20, verticalAccuracy: -1, timestamp: Date())])
+        XCTAssertTrue(state.placesKnown)
+        isOn = false
+        state.refreshOnOpen()
+        isOn = true
+        mac.answer(.authorizedAlways)
+        XCTAssertEqual(mac.fixes, 3, "it may have moved meanwhile")
+        XCTAssertEqual(mac.states, 4)
+        isOn = false
+        state.refreshOnOpen()
+        isOn = true
+        state.refreshOnOpen()
+        XCTAssertEqual(mac.fixes, 4)
+        mac.answer(.authorizedAlways)
+        XCTAssertEqual(mac.fixes, 4, "nothing is left over for the next answer")
+    }
+
+    /// With Location Services off no place can be added, which the line
+    /// under the toggle says, and goes once it's on. A click said it again
+    /// below, and that stayed.
+    func testNoPlaceIsAddedWithLocationServicesOff() throws {
+        try XCTSkipUnless(PlaceMonitor.isAvailable)
+        let mac = AskedManager()
+        var isOn = true
+        let state = makeState(asking: mac) { isOn }
+        state.muteByPlace = true
+        XCTAssertNil(PlacesList.obstacle(in: state))
+        XCTAssertEqual(PlacesList.shown("No fix.", in: state), "No fix.")
+
+        // Turned off behind Settings' back: the click finds out.
+        isOn = false
+        var message: String?
+        state.addCurrentPlace { message = $0 }
+        let problem = try XCTUnwrap(message)
+        XCTAssertFalse(state.locationServicesOn)
+        XCTAssertNil(PlacesList.shown(problem, in: state), "said under the toggle")
+        XCTAssertEqual(PlacesList.obstacle(in: state), "Turn on Location Services first")
+
+        isOn = true
+        state.refreshOnOpen()
+        XCTAssertNil(PlacesList.obstacle(in: state))
+        mac.answer(.denied)
+        XCTAssertEqual(PlacesList.obstacle(in: state), "Allow ThockBox to use your location first")
+        XCTAssertNil(PlacesList.shown("No.", in: state))
+        mac.answer(.authorizedAlways)
+        state.places = (0..<20).map { Place(name: "\($0)", latitude: Double($0), longitude: 0) }
+        XCTAssertEqual(PlacesList.obstacle(in: state), "macOS watches at most 20 places")
     }
 
     /// The one fix after a wake often fails, with Wi-Fi not back yet. It's

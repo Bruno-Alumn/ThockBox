@@ -75,8 +75,9 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     /// Watches these places (at most 20, macOS's limit for one app).
     func watch(_ places: [Place]) { watch(places, again: false) }
 
-    /// `again` is whether to have another try at those macOS couldn't watch.
-    private func watch(_ places: [Place], again: Bool) {
+    /// `again` is whether to have another try at those macOS couldn't watch,
+    /// and `looks` whether to look for the Mac with every place answered.
+    private func watch(_ places: [Place], again: Bool, looks: Bool = false) {
         self.places = Array(places.prefix(20))
         let ids = Set(self.places.map(\.id.uuidString))
         for region in manager.monitoredRegions where !ids.contains(region.identifier) {
@@ -92,7 +93,7 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         if hadUnwatched, unwatched.isEmpty { watchFailures = 0 }
         if unwatched.isEmpty || access != .granted { forgetWatchRetry() }
         guard access == .granted else { report(); return }
-        if askForStates(again: again) { refresh() }
+        if askForStates(again: again) || looks { refresh() }
         report()
     }
 
@@ -173,8 +174,12 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     func servicesTurnedOn() {
         hasAsked = false
         requestAccess(servicesEnabled: true)
-        lookAgain()
+        // Seen as macOS says what's allowed, which looks by itself after.
+        if isHearingAccess { looksOnceHeard = true } else { lookAgain() }
     }
+
+    private var isHearingAccess = false
+    private var looksOnceHeard = false
 
     private func lookAgain() {
         watchFailures = 0
@@ -363,7 +368,11 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         klog.notice("location access: \(String(describing: self.access), privacy: .public)")
         if access != .unknown { hasAsked = false }
+        isHearingAccess = true
         onAccess(access)
+        isHearingAccess = false
+        let looks = looksOnceHeard
+        looksOnceHeard = false
         // Granted again after a refusal: every place needs asking again.
         asked = []
         if access != .granted { reported = []; inside = [] }
@@ -375,7 +384,7 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
             }
         }
         watchFailures = 0
-        watch(places, again: true)
+        watch(places, again: true, looks: looks)
     }
 
     func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {

@@ -38,12 +38,10 @@ struct PlacesList: View {
             }
         }
         HStack(spacing: 8) {
-            // Refused Location access: a click found nothing and said
-            // nothing, since the refusal is explained under the toggle.
+            let obstacle = Self.obstacle(in: state)
             Button("Add Current Location", action: addHere)
-                .disabled(adding || state.places.count >= 20 || state.locationAccess == .denied)
-                .help(state.locationAccess == .denied ? "Allow ThockBox to use your location first"
-                      : state.places.count >= 20 ? "macOS watches at most 20 places" : "Save where this Mac is now")
+                .disabled(adding || obstacle != nil)
+                .help(obstacle ?? "Save where this Mac is now")
             if adding {
                 ProgressView().controlSize(.small)
                 Text("Finding your location…").foregroundStyle(.secondary)
@@ -88,9 +86,28 @@ struct PlacesList: View {
         problem = nil
         Self.add(using: { state.addCurrentPlace($0) }, places: { state.places }, announce: announce) { message in
             adding = false
-            // A refusal is already explained under the toggle.
-            problem = state.locationAccess == .denied ? nil : message
+            problem = Self.shown(message, in: state)
         }
+    }
+
+    /// Whether the line under the toggle already says what's in the way.
+    private static func isExplained(in state: AppState) -> Bool {
+        !state.locationServicesOn || state.locationAccess == .denied
+    }
+
+    /// Why no place can be added now, as the button's help says it. A click
+    /// with access refused found nothing and said nothing.
+    static func obstacle(in state: AppState) -> String? {
+        if !state.locationServicesOn { return "Turn on Location Services first" }
+        if state.locationAccess == .denied { return "Allow ThockBox to use your location first" }
+        return state.places.count >= 20 ? "macOS watches at most 20 places" : nil
+    }
+
+    /// What's shown of what went wrong. What the line under the toggle says
+    /// too stays out: that line goes once it's put right, and this one
+    /// stayed, saying Location Services was off with it on.
+    static func shown(_ problem: String?, in state: AppState) -> String? {
+        isExplained(in: state) ? nil : problem
     }
 
     /// Looks for where the Mac is with `search`, which answers with what
