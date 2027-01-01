@@ -141,6 +141,61 @@ final class KeystrokeStatsTests: XCTestCase {
         XCTAssertEqual(stats.streak(now: day("2026-11-03", hour: 13)), 3)
     }
 
+    /// Keys typed while the clock was months ahead are on a day that hasn't
+    /// come. Once it's put right that day is in no figure: it used to be the
+    /// best day, count in the average and be the last row of the CSV, until
+    /// it came.
+    func testADayThatHasntComeIsInNoFigure() {
+        var stats = KeystrokeStats(defaults: defaults, now: day("2027-01-09"))
+        for _ in 0..<5 { stats.record(now: day("2027-01-09")) }
+        for _ in 0..<3 { stats.record(now: day("2027-01-10")) }
+        for _ in 0..<9 { stats.record(now: day("2027-03-10")) }
+        XCTAssertEqual(stats.bestDay?.count, 9, "as far as anyone can tell it's March")
+        stats.rollOver(now: day("2027-01-10", hour: 13))
+        for figures in [stats, KeystrokeStats(defaults: defaults, now: day("2027-01-10", hour: 14))] {
+            XCTAssertEqual(figures.today, 3, "the 10th, where it left off")
+            XCTAssertEqual(figures.bestDay?.date, "2027-01-09")
+            XCTAssertEqual(figures.dailyAverage, 5)
+            XCTAssertEqual(figures.csv(), "date,keystrokes\n2027-01-09,5\n2027-01-10,3\n")
+            XCTAssertEqual(figures.total, 17, "the total has every key")
+        }
+    }
+
+    /// The other way round, a clock set back by mistake: now every real day
+    /// is one that hasn't come. They're out of the figures meanwhile, and
+    /// all back once it's put right, also with a midnight in between.
+    func testAClockSetBackAndPutRightKeepsTheHistory() {
+        var stats = KeystrokeStats(defaults: defaults, now: day("2027-03-08"))
+        for d in ["2027-03-08", "2027-03-09", "2027-03-10"] {
+            for _ in 0..<5 { stats.record(now: day(d)) }
+        }
+        stats.rollOver(now: day("2027-01-10"))
+        XCTAssertNil(stats.bestDay)
+        XCTAssertNil(stats.dailyAverage)
+        XCTAssertEqual(stats.csv(), "date,keystrokes\n2027-01-10,0\n")
+        for _ in 0..<2 { stats.record(now: day("2027-01-10")) }
+        stats.rollOver(now: day("2027-01-11"))
+        stats.rollOver(now: day("2027-01-12"))
+
+        stats = KeystrokeStats(defaults: defaults, now: day("2027-03-10", hour: 13))
+        XCTAssertEqual(stats.today, 5, "the 10th, where it left off")
+        XCTAssertEqual(stats.csv(), "date,keystrokes\n2027-03-08,5\n2027-03-09,5\n2027-03-10,5\n")
+        XCTAssertEqual(stats.streak(now: day("2027-03-10", hour: 13)), 3)
+    }
+
+    /// Flying west over midnight leaves keys on tomorrow, and over the date
+    /// line on the day after. They were typed: they go on counting.
+    func testTomorrowsKeysCountAfterFlyingWest() {
+        var stats = KeystrokeStats(defaults: defaults, now: day("2027-01-10"))
+        stats.record(now: day("2027-01-10"))
+        for _ in 0..<4 { stats.record(now: day("2027-01-11", hour: 1)) }
+        for _ in 0..<6 { stats.record(now: day("2027-01-12", hour: 1)) }
+        stats.record(now: day("2027-01-10", hour: 22))
+        XCTAssertEqual(stats.bestDay?.date, "2027-01-12")
+        XCTAssertEqual(stats.dailyAverage, 5)
+        XCTAssertEqual(stats.csv(), "date,keystrokes\n2027-01-10,2\n2027-01-11,4\n2027-01-12,6\n")
+    }
+
     /// The same wait doesn't keep old days around: back from a long break,
     /// they're out of the figures that day and gone at the next midnight.
     func testDaysThatPassedThirtyAreGoneADayLater() {

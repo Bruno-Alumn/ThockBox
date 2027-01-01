@@ -21,6 +21,30 @@ final class LiveInputTests: XCTestCase {
         XCTAssertNotNil(GlobalHotKey(shortcut, from: centre) {}, "free again once released")
     }
 
+    /// Where macOS lets the tests have a tap, it's on from the start, and on
+    /// again when asked after being off. Where it doesn't, monitors stand in.
+    func testMacOSGivesATapOrMonitorsStandIn() throws {
+        let listener = KeyListener()
+        listener.start(hearing: SystemInput())
+        let hasTap = listener.usesKeyTap
+        listener.stop()
+        XCTAssertFalse(listener.usesKeyTap)
+        XCTAssertEqual(hasTap, CGPreflightListenEventAccess())
+
+        let input = SystemInput()
+        var nothing = 0
+        let tap = input.makeKeyTap(1 << CGEventType.keyDown.rawValue, { _, _, event, _ in .passUnretained(event) }, &nothing)
+        XCTAssertEqual(tap != nil, hasTap)
+        guard let tap else { return print("LiveInputTests: no tap for the tests on this Mac") }
+        print("LiveInputTests: macOS gave a tap")
+        defer { CFMachPortInvalidate(tap) }
+        XCTAssertTrue(CGEvent.tapIsEnabled(tap: tap))
+        input.enableKeyTap(tap, false)
+        XCTAssertFalse(CGEvent.tapIsEnabled(tap: tap))
+        input.enableKeyTap(tap, true)
+        XCTAssertTrue(CGEvent.tapIsEnabled(tap: tap))
+    }
+
     func testMacOSGivesMonitorsAndTakesThemBack() {
         let listener = KeyListener()
         listener.start(hearing: SystemInput())
