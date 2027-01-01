@@ -1,8 +1,22 @@
+import AVFoundation
 import CoreAudio
 import XCTest
 @testable import Thockbox
 
 final class SystemAudioListenerTests: XCTestCase {
+    /// Two seconds of nothing, for another app to play: as far as the
+    /// system can tell it's playing like any other, and nobody hears it.
+    private func silence() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("silence-\(UUID().uuidString).wav")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 88_200))
+        buffer.frameLength = buffer.frameCapacity
+        try XCTUnwrap(buffer.floatChannelData)[0].update(repeating: 0, count: Int(buffer.frameLength))
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
     /// A released listener must stop firing. Listener blocks passed from
     /// Swift were never removed, so they piled up with every re-register.
     func testReleasedListenerStopsFiring() throws {
@@ -35,7 +49,7 @@ final class SystemAudioListenerTests: XCTestCase {
         try XCTSkipUnless(AudioActivityMonitor.isSupported)
         let player = Process()
         player.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
-        player.arguments = ["-v", "0.01", "-t", "2", "/System/Library/Sounds/Submarine.aiff"]
+        player.arguments = [try silence().path]
         try player.run()
         defer { player.terminate() }
         var apps: Set<String> = []
@@ -58,7 +72,7 @@ final class SystemAudioListenerTests: XCTestCase {
         let monitor = AudioActivityMonitor(.playing) { _ in }
         let player = Process()
         player.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
-        player.arguments = ["-v", "0.01", "-t", "2", "/System/Library/Sounds/Submarine.aiff"]
+        player.arguments = [try silence().path]
         try player.run()
         defer { player.terminate() }
         var directSaw = false

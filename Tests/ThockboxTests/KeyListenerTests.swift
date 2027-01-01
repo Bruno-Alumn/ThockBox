@@ -1,10 +1,137 @@
 import XCTest
 @testable import Thockbox
 
+/// Stands in for macOS: the tests hear nothing of what's typed or clicked
+/// on the Mac that runs them, and the events they use are their own.
+private final class TestInput: InputSource {
+    /// Whether ThockBox may have a tap, as with Accessibility access.
+    var allowsTap = true
+    /// Each time a tap was switched on or off.
+    private(set) var tapSwitched: [Bool] = []
+    private(set) var tap: CFMachPort?
+    private(set) var tappedKeys: CGEventMask = 0
+    private(set) var global: [Int: NSEvent.EventTypeMask] = [:]
+    private(set) var local: [Int: NSEvent.EventTypeMask] = [:]
+    private var made = 0
+
+    func makeKeyTap(_ keys: CGEventMask, _ callback: @escaping CGEventTapCallBack,
+                    _ info: UnsafeMutableRawPointer) -> CFMachPort? {
+        guard allowsTap else { return nil }
+        tappedKeys = keys
+        // A port that nothing sends to.
+        tap = CFMachPortCreate(nil, nil, nil, nil)
+        return tap
+    }
+
+    func enableKeyTap(_ tap: CFMachPort, _ on: Bool) {
+        XCTAssertTrue(tap === self.tap)
+        tapSwitched.append(on)
+    }
+
+    func addGlobalMonitor(_ events: NSEvent.EventTypeMask, _ handler: @escaping (NSEvent) -> Void) -> Any? {
+        made += 1
+        global[made] = events
+        return made
+    }
+
+    func addLocalMonitor(_ events: NSEvent.EventTypeMask, _ handler: @escaping (NSEvent) -> NSEvent?) -> Any? {
+        made += 1
+        local[made] = events
+        return made
+    }
+
+    func removeMonitor(_ monitor: Any) {
+        guard let monitor = monitor as? Int else { return XCTFail("not one of these: \(monitor)") }
+        let known = global.removeValue(forKey: monitor) != nil || local.removeValue(forKey: monitor) != nil
+        XCTAssertTrue(known, "removed twice")
+    }
+}
+
 final class KeyListenerTests: XCTestCase {
+    private static let keys: NSEvent.EventTypeMask = [.keyDown, .keyUp, .flagsChanged]
+
+    /// With a tap nothing else listens to the keys of other apps, and with
+    /// mouse sounds off nothing to their clicks.
+    func testKeysComeFromTheTap() {
+        let input = TestInput(), listener = KeyListener()
+        listener.start(hearing: input)
+        XCTAssertTrue(listener.usesKeyTap)
+        XCTAssertEqual(input.tappedKeys, [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(0) { $0 | 1 << $1.rawValue })
+        XCTAssertEqual(input.global, [:])
+        XCTAssertEqual(input.local.count, 1, "clicks on ThockBox's own windows")
+        XCTAssertTrue(input.local.values.allSatisfy { $0.intersection(Self.keys).isEmpty }, "its keys are in the tap")
+    }
+
+    /// Without Accessibility access there's no tap: monitors stand in.
+    func testWithoutATapMonitorsStandIn() {
+        let input = TestInput(), listener = KeyListener()
+        input.allowsTap = false
+        listener.start(hearing: input)
+        XCTAssertFalse(listener.usesKeyTap)
+        XCTAssertEqual(Array(input.global.values), [Self.keys])
+        XCTAssertEqual(input.local.values.filter { $0 == Self.keys }.count, 1, "ThockBox's own windows")
+        listener.stop()
+        XCTAssertEqual(input.global, [:])
+        XCTAssertEqual(input.local, [:])
+    }
+
+    /// macOS switches a tap off when ThockBox is slow to answer, or for a
+    /// password, and says so in the tap. Left off, no key would be heard
+    /// until ThockBox was opened again.
+    func testATapSwitchedOffIsSwitchedOnAgain() throws {
+        let input = TestInput(), listener = KeyListener()
+        var heard = 0
+        listener.handler = { _ in heard += 1 }
+        listener.start(hearing: input)
+        let event = try XCTUnwrap(CGEvent(source: nil))
+        listener.tapped(.tapDisabledByTimeout, event)
+        XCTAssertEqual(input.tapSwitched, [true])
+        listener.tapped(.tapDisabledByUserInput, event)
+        XCTAssertEqual(input.tapSwitched, [true, true])
+        XCTAssertEqual(heard, 0, "it isn't a key")
+        listener.stop()
+        listener.tapped(.tapDisabledByTimeout, event)
+        XCTAssertEqual(input.tapSwitched, [true, true, false], "stopped: it stays off")
+    }
+
+    func testStoppingGivesEverythingBack() throws {
+        let input = TestInput(), listener = KeyListener()
+        listener.listensToMouse = true
+        listener.start(hearing: input)
+        let tap = try XCTUnwrap(input.tap)
+        XCTAssertTrue(CFMachPortIsValid(tap))
+        listener.stop()
+        XCTAssertFalse(listener.usesKeyTap)
+        XCTAssertFalse(CFMachPortIsValid(tap))
+        XCTAssertEqual(input.tapSwitched, [false])
+        XCTAssertEqual(input.global, [:])
+        XCTAssertEqual(input.local, [:])
+
+        // Mouse sounds turned on meanwhile wait for the next start.
+        listener.listensToMouse = false
+        listener.listensToMouse = true
+        XCTAssertEqual(input.global, [:])
+        listener.start(hearing: input)
+        listener.start(hearing: input)
+        XCTAssertEqual(input.global.count, 1, "started twice, each monitor is there once")
+        XCTAssertEqual(input.local.count, 1)
+    }
+
+    func testScrollingIsHeardOnlyForItsSounds() {
+        let input = TestInput(), listener = KeyListener()
+        listener.start(hearing: input)
+        listener.listensToScroll = true
+        XCTAssertEqual(Array(input.global.values), [.scrollWheel])
+        listener.listensToMouse = true
+        XCTAssertEqual(input.global.count, 1, "one for both")
+        XCTAssertTrue(input.global.values.allSatisfy { $0.contains([.scrollWheel, .leftMouseDown, .otherMouseUp]) })
+        listener.listensToScroll = false
+        XCTAssertTrue(input.global.values.allSatisfy { !$0.contains(.scrollWheel) && $0.contains(.leftMouseDown) })
+    }
+
     func testMouseMonitorsOnlyWhileMouseSoundsAreOn() {
         let listener = KeyListener()
-        listener.start()
+        listener.start(hearing: TestInput())
         defer { listener.stop() }
         XCTAssertTrue(listener.mouseMonitors.isEmpty, "off by default")
 
@@ -19,7 +146,7 @@ final class KeyListenerTests: XCTestCase {
         let listener = KeyListener()
         listener.listensToMouse = true
         XCTAssertTrue(listener.mouseMonitors.isEmpty, "nothing installed before start")
-        listener.start()
+        listener.start(hearing: TestInput())
         XCTAssertFalse(listener.mouseMonitors.isEmpty)
         listener.stop()
         XCTAssertTrue(listener.mouseMonitors.isEmpty, "stop removes them")

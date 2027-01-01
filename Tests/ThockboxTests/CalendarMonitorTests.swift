@@ -105,7 +105,7 @@ final class CalendarMonitorTests: XCTestCase {
         let state = AppState(defaults: defaults)
         state.makeCalendarSource = { calendars }
         state.muteDuringMeetings = true
-        wait()
+        waitUntil { state.calendarAccess != .unknown }
         return state
     }
 
