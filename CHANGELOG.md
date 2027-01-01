@@ -3,6 +3,13 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.16
+
+- After the Mac's clock was set ahead by mistake and put right again,
+  Activity leaves out the day that hasn't come yet. The keys typed
+  meanwhile could make it your best day, and it counted in the daily
+  average and the CSV.
+
 ## 2.3.15
 
 - "Play Anyway" during a calendar event is over when the next event
