@@ -115,8 +115,6 @@ final class CalendarMonitor {
             access = .denied
             onAccess(.denied)
             timer?.invalidate()
-            changeTimer?.invalidate()
-            changeTimer = nil
             onCalendars([])
             setEventStart(nil)
         }
