@@ -1575,6 +1575,7 @@ final class AppState: ObservableObject {
         calendarMonitor?.refreshAccess()
         refreshMotionAccess()
         refreshLocationServices()
+        forgetOldPlaceProblem()
         refreshNotificationAccess()
         refreshPacks()
         resumeIfDue()
@@ -1904,10 +1905,21 @@ final class AppState: ObservableObject {
     @Published private var placeSearch: UUID?
     var isAddingPlace: Bool { placeSearch != nil }
     /// What went wrong with the last one, until it's been seen.
-    @Published private(set) var placeProblem: String?
+    @Published private(set) var placeProblem: String? {
+        didSet { if placeProblem != nil { placeProblemSince = Date() } }
+    }
+    private var placeProblemSince = Date.distantPast
 
     func placeProblemSeen() {
         if placeProblem != nil { placeProblem = nil }
+    }
+
+    /// A search goes on with Settings closed, and one that fails then is
+    /// told of the next time it's opened: the place isn't there. Not long
+    /// after, though, when it says nothing of the Wi-Fi as it is by then.
+    /// `now` is a parameter so tests can say when it is.
+    func forgetOldPlaceProblem(now: Date = Date()) {
+        if now.timeIntervalSince(placeProblemSince) > 600 { placeProblemSeen() }
     }
 
     /// Whether Settings says under the toggle why places can't work.

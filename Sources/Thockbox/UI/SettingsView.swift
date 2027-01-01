@@ -186,11 +186,7 @@ private struct SoundPage: View {
                         }
                     }
                     if state.followHeadMovement && state.motionRefused {
-                        LabeledContent("") {
-                            Button("Open Motion Settings…") {
-                                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Motion")!)
-                            }
-                        }
+                        SystemSettingsPage.motion.row
                     } else if state.followHeadMovement && state.motionNeedsReopen {
                         LabeledContent("") {
                             Button("Reopen ThockBox") {
@@ -438,6 +434,9 @@ private struct MutingPage: View {
                         pathText("ThockBox can't see your calendars. Allow it in System Settings › Privacy & Security › Calendars.")
                     }
                 }
+                if state.muteDuringMeetings && state.calendarAccess == .denied {
+                    SystemSettingsPage.calendars.row
+                }
                 if state.muteDuringMeetings && !state.calendars.isEmpty {
                     CalendarChoice(state: state)
                 }
@@ -501,11 +500,7 @@ private struct MutingPage: View {
                         }
                     }
                     if state.muteByPlace && (state.locationAccess == .denied || !state.locationServicesOn) {
-                        LabeledContent("") {
-                            Button("Open Location Settings…") {
-                                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")!)
-                            }
-                        }
+                        SystemSettingsPage.location.row
                     }
                     if state.muteByPlace {
                         Picker("These places", selection: $state.playOnlyAtPlaces) {
@@ -672,6 +667,9 @@ private struct GeneralPage: View {
                     } else {
                         Text("When a Focus, Shortcuts, AppleScript, your next-set shortcut or a new day picks a different set.")
                     }
+                }
+                if state.notifySetChanges && state.notificationsRefused {
+                    SystemSettingsPage.notifications.row
                 }
             }
 

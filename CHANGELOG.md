@@ -3,6 +3,15 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.14
+
+- When ThockBox can't see your calendars or isn't allowed to show
+  notifications, Settings has a button that opens the right page of System
+  Settings, as it has for your location and following your head.
+
+- "Couldn't find your location" isn't shown as you open Settings more than
+  ten minutes after the search failed.
+
 ## 2.3.13
 
 - Adding your current location goes on when you look at another page of

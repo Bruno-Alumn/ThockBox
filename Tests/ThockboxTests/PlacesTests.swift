@@ -224,8 +224,9 @@ final class PlacesTests: XCTestCase {
         var asked = 0, fixes = 0, states = 0
         override var authorizationStatus: CLAuthorizationStatus { status }
         override var monitoredRegions: Set<CLRegion> { [] }
-        override func startUpdatingLocation() {}
-        override func stopUpdatingLocation() {}
+        private(set) var isUpdating = false
+        override func startUpdatingLocation() { isUpdating = true }
+        override func stopUpdatingLocation() { isUpdating = false }
         override func requestAlwaysAuthorization() {
             asked += 1
             onAsk?()
@@ -422,6 +423,26 @@ final class PlacesTests: XCTestCase {
         XCTAssertNil(state.placeProblem)
     }
 
+    /// A search that fails with Settings closed is told of as it's opened,
+    /// unless that's long after.
+    func testAProblemFromLongAgoIsForgotten() throws {
+        try XCTSkipUnless(PlaceMonitor.isAvailable)
+        let mac = AskedManager()
+        mac.status = .authorizedAlways
+        let state = makeState(asking: mac) { true }
+        state.muteByPlace = true
+        state.addCurrentPlace { _ in }
+        state.placeProblemSeen()
+        XCTAssertTrue(state.isAddingPlace, "closing Settings doesn't end the search")
+        mac.said?.locationManager?(mac, didFailWithError: CLError(.network))
+        state.refreshOnOpen()
+        XCTAssertNotNil(state.placeProblem, "opened soon after")
+        state.forgetOldPlaceProblem(now: Date().addingTimeInterval(590))
+        XCTAssertNotNil(state.placeProblem)
+        state.forgetOldPlaceProblem(now: Date().addingTimeInterval(610))
+        XCTAssertNil(state.placeProblem)
+    }
+
     /// Location Services turned off while the Mac is looked for: macOS
     /// says access is refused then, and VoiceOver was told to allow it.
     func testLocationServicesTurnedOffDuringASearchSaysSo() throws {
@@ -503,6 +524,11 @@ final class PlacesTests: XCTestCase {
         XCTAssertEqual(state.places.count, 3)
         XCTAssertEqual(answers, 1)
 
+        state.muteByPlace = true
+        state.addCurrentPlace { _ in XCTFail("called off") }
+        XCTAssertTrue(mac.isUpdating)
+        state.muteByPlace = false
+        XCTAssertFalse(mac.isUpdating, "called off before it was found")
         state.muteByPlace = true
         state.addCurrentPlace { _ in answers += 1 }
         mac.said?.locationManager?(mac, didUpdateLocations: [fix])
