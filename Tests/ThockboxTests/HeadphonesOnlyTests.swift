@@ -28,6 +28,24 @@ final class HeadphonesOnlyTests: XCTestCase {
         XCTAssertFalse(AudioDevices.isSpeaker(transport: kAudioDeviceTransportTypeUSB, dataSource: nil))
     }
 
+    /// A Studio Display's speakers are on USB inside, as a headset can be:
+    /// their name is what tells them apart, whatever the Mac's language.
+    func testADisplaysSpeakersOnUSBAreSpeakers() {
+        func isSpeaker(_ name: String?, _ transport: UInt32 = kAudioDeviceTransportTypeUSB) -> Bool {
+            AudioDevices.isSpeaker(transport: transport, dataSource: nil, name: name)
+        }
+        for name in ["Studio Display Speakers", "Display Audio", "Studio Display-Lautsprecher", "Studio Displayのスピーカー"] {
+            XCTAssertTrue(isSpeaker(name), name)
+        }
+        for name in ["USB Headset", "External Headphones", "DisplayLink Audio", "", nil] {
+            XCTAssertFalse(isSpeaker(name), name ?? "no name")
+        }
+        XCTAssertFalse(isSpeaker("AirPods Pro", kAudioDeviceTransportTypeBluetooth))
+        XCTAssertFalse(AudioDevices.isSpeaker(transport: kAudioDeviceTransportTypeBuiltIn,
+                                              dataSource: AudioDevices.headphoneDataSource, name: "Studio Display"),
+                       "the headphone jack is what it says")
+    }
+
     func testMutesOnSpeakersOnlyWhenOn() {
         let state = AppState(defaults: defaults)
         state.setAccessibilityTrusted(true)

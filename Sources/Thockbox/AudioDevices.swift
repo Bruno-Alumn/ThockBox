@@ -41,13 +41,16 @@ enum AudioDevices {
     /// someone's ears: the Mac's own speakers, a display, or AirPlay.
     static func isSpeaker(_ id: AudioDeviceID) -> Bool {
         isSpeaker(transport: uint32(id, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal),
-                  dataSource: uint32(id, kAudioDevicePropertyDataSource, kAudioDevicePropertyScopeOutput))
+                  dataSource: uint32(id, kAudioDevicePropertyDataSource, kAudioDevicePropertyScopeOutput),
+                  name: stringProperty(id, kAudioObjectPropertyName))
     }
 
     /// Built-in output is speakers unless it reports the headphone jack
     /// ('hdpn'); unsure, it counts as speakers, since the point is not to
-    /// play out loud. Bluetooth, USB and the rest count as headphones.
-    static func isSpeaker(transport: UInt32?, dataSource: UInt32?) -> Bool {
+    /// play out loud. Bluetooth, USB and the rest count as headphones,
+    /// unless the name says it's a display: a Studio Display's speakers are
+    /// on USB inside ("Studio Display Speakers").
+    static func isSpeaker(transport: UInt32?, dataSource: UInt32?, name: String? = nil) -> Bool {
         switch transport {
         case kAudioDeviceTransportTypeBuiltIn:
             return dataSource != headphoneDataSource
@@ -55,7 +58,8 @@ enum AudioDevices {
              kAudioDeviceTransportTypeAirPlay:
             return true
         default:
-            return false
+            // The word by itself: a DisplayLink dock has a headphone jack.
+            return name?.range(of: "(?<![A-Za-z])Display(?![A-Za-z])", options: .regularExpression) != nil
         }
     }
 

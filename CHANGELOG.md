@@ -11,6 +11,9 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   there, so that the first key after a break is heard. Now it stops when
   the display goes to sleep, and is back when the display is.
 
+- "Playing on speakers" mutes on a Studio Display too. Its speakers are
+  connected by USB inside, and ThockBox took them for headphones.
+
 ## 2.3.16
 
 - After the Mac's clock was set ahead by mistake and put right again,

@@ -1,12 +1,14 @@
 import AppKit
+import CoreAudio
 import XCTest
 @testable import Thockbox
 
 /// What only macOS can answer: whether it gives ThockBox a shortcut and
-/// monitors, and takes them back, and says when the display sleeps. They
-/// take the shortcut from every other app, hear what's typed and clicked
-/// and turn the display off, if only for a moment, so they run where
-/// nobody is using the Mac: on GitHub's, for every pull request.
+/// monitors, and takes them back, says when the display sleeps, and what a
+/// sound device is called. They take the shortcut from every other app,
+/// hear what's typed and clicked and turn the display off, if only for a
+/// moment, so they run where nobody is using the Mac: on GitHub's, for
+/// every pull request.
 final class LiveInputTests: XCTestCase {
     override func setUpWithError() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
@@ -87,5 +89,18 @@ final class LiveInputTests: XCTestCase {
         wait { engine.isRunning }
         XCTAssertTrue(engine.isRunning, "as the display wakes")
         XCTAssertFalse(engine.displayIsAsleep())
+    }
+
+    /// A display's speakers are known by their name, as the device has it:
+    /// one made for the test, which only this process sees.
+    func testASoundDeviceIsKnownByItsName() {
+        for (name, isSpeaker) in [("Studio Display Speakers", true), ("USB Headset", false)] {
+            var id = AudioDeviceID(kAudioObjectUnknown)
+            let device: [String: Any] = [kAudioAggregateDeviceNameKey: name, kAudioAggregateDeviceIsPrivateKey: 1,
+                                         kAudioAggregateDeviceUIDKey: UUID().uuidString]
+            XCTAssertEqual(AudioHardwareCreateAggregateDevice(device as CFDictionary, &id), noErr)
+            XCTAssertEqual(AudioDevices.isSpeaker(id), isSpeaker, name)
+            AudioHardwareDestroyAggregateDevice(id)
+        }
     }
 }
