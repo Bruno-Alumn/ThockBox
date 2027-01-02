@@ -364,6 +364,82 @@ final class SleepWakeTests: XCTestCase {
         XCTAssertEqual(engine.stallRestarts, 0, "rendering again: it starts counting afresh")
     }
 
+    /// Exhausted stall retries reset on sleep/wake, stop/start, and output
+    /// device changes so stall recovery isn't permanently disabled.
+    func testStallRestartsResetAfterSleepWakeStopAndDeviceChange() throws {
+        let engine = try engine()
+        defer { engine.stop() }
+        var now: TimeInterval = 100
+        engine.restartIfStalled(uptime: now)
+        for _ in 0..<3 {
+            now += 10
+            engine.restartIfStalled(uptime: now)
+            now += 10
+            engine.restartIfStalled(uptime: now)
+        }
+        XCTAssertEqual(engine.stallRestarts, 3)
+
+        engine.systemWillSleep()
+        XCTAssertEqual(engine.stallRestarts, 0)
+        engine.systemDidWake()
+        now += 10
+        engine.restartIfStalled(uptime: now)
+        now += 10
+        engine.restartIfStalled(uptime: now)
+        XCTAssertEqual(engine.stallRestarts, 1, "recovers again after wake")
+
+        engine.setOutputDevice(nil)
+        XCTAssertEqual(engine.stallRestarts, 0, "recovers again after device change")
+
+        engine.stop()
+        XCTAssertEqual(engine.stallRestarts, 0, "recovers again after stop")
+    }
+
+    /// Multi-channel interfaces (>2 channels) are clamped to stereo and
+    /// zero-channel / zero-rate formats are skipped instead of throwing an
+    /// Objective-C exception in AVAudioEngine.connect.
+    func testOutputConnectionFormatClampsMultiChannelAndSkipsEmpty() throws {
+        let mono = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        XCTAssertEqual(SoundEngine.outputConnectionFormat(for: mono)?.channelCount, 1)
+
+        let stereo = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 96_000, channels: 2))
+        let stereoOut = try XCTUnwrap(SoundEngine.outputConnectionFormat(for: stereo))
+        XCTAssertEqual(stereoOut.channelCount, 2)
+        XCTAssertEqual(stereoOut.sampleRate, 96_000)
+
+        let layout16 = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 16))
+        let sixteen = AVAudioFormat(standardFormatWithSampleRate: 48_000, channelLayout: layout16)
+        let clamped = try XCTUnwrap(SoundEngine.outputConnectionFormat(for: sixteen))
+        XCTAssertEqual(clamped.channelCount, 2)
+        XCTAssertEqual(clamped.sampleRate, 48_000)
+
+        var zeroStream = AudioStreamBasicDescription()
+        let empty = AVAudioFormat(streamDescription: &zeroStream)
+        if let empty {
+            XCTAssertNil(SoundEngine.outputConnectionFormat(for: empty))
+        }
+    }
+
+    /// A direct start() failure schedules the exponential backoff retry so
+    /// unmuting mid-Bluetooth transition recovers without waiting for a key.
+    func testDirectStartFailureSchedulesRetry() throws {
+        struct Transient: Error {}
+        let engine = try engine()
+        defer { engine.stop() }
+        engine.stop()
+        engine.retryDelay = 0.01
+        var failures = 1
+        engine.startFailure = {
+            guard failures > 0 else { return nil }
+            failures -= 1
+            return Transient()
+        }
+        XCTAssertThrowsError(try engine.start())
+        engine.scheduleStartRetry()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(engine.isRunning, "recovered automatically after retry")
+    }
+
     /// Two looks close together (two timer fires after the main thread
     /// was busy) aren't a stall.
     func testTwoLooksCloseTogetherArentAStall() throws {

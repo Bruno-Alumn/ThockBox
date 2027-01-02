@@ -1461,4 +1461,40 @@ final class AutoMuteTests: XCTestCase {
         state.muteWhileSharing = true
         XCTAssertEqual(state.automaticMute, .screenShared)
     }
+
+    /// Screen-share polling pauses when sounds are off or the screen is
+    /// locked, and re-checks immediately when sounds come back or unlock.
+    func testScreenSharePollingPausesWhenOffOrLocked() {
+        let state = AppState(defaults: defaults)
+        var captured = false
+        state.isScreenCaptured = { captured }
+        state.enabled = true
+        state.muteWhileSharing = true
+        XCTAssertEqual(state.watchesScreenShare, ScreenCapture.isAvailable)
+
+        state.enabled = false
+        XCTAssertFalse(state.watchesScreenShare, "off: no polling")
+
+        captured = true
+        state.enabled = true
+        XCTAssertEqual(state.watchesScreenShare, ScreenCapture.isAvailable)
+        if ScreenCapture.isAvailable {
+            XCTAssertEqual(state.automaticMute, .screenShared, "re-checked on re-enable")
+        }
+
+        state.setScreenLocked(true)
+        XCTAssertFalse(state.watchesScreenShare, "locked: no polling")
+
+        captured = false
+        state.setScreenLocked(false)
+        XCTAssertEqual(state.watchesScreenShare, ScreenCapture.isAvailable)
+        XCTAssertNil(state.automaticMute, "re-checked on unlock")
+    }
+
+    /// Typing speed uses localized digits and singular/plural wording.
+    func testActivitySpeedTextFormatsSingularAndLocalizedDigits() {
+        XCTAssertEqual(ActivityPage.speedText(1, locale: Locale(identifier: "en_US")), "1 word per minute")
+        XCTAssertEqual(ActivityPage.speedText(65, locale: Locale(identifier: "en_US")), "65 words per minute")
+        XCTAssertEqual(ActivityPage.speedText(65, locale: Locale(identifier: "en@numbers=arab")), "٦٥ words per minute")
+    }
 }

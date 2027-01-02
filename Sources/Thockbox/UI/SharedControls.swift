@@ -152,13 +152,29 @@ struct OutputDevicePicker: View {
                 Text("Delays sound by about \(latencyMs) ms, typical for Bluetooth.")
             }
         }
-        .onAppear {
-            devices = AudioDevices.outputDevices()
-            deviceMonitor = SystemAudioListener.devices {
-                devices = AudioDevices.outputDevices()
-            }
+        .onAppear { startWatching() }
+        .onDisappear { stopWatching() }
+        // Closing Settings keeps this view alive (isReleasedWhenClosed = false),
+        // so stop listening on close and re-arm + refresh on reopen.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            if MainWindow.shared.isSettingsWindow(note.object) { stopWatching() }
         }
-        .onDisappear { deviceMonitor = nil }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if MainWindow.shared.isSettingsWindow(note.object) { startWatching() }
+        }
+    }
+
+    private func startWatching() {
+        devices = AudioDevices.outputDevices()
+        guard deviceMonitor == nil else { return }
+        let devicesBinding = $devices
+        deviceMonitor = SystemAudioListener.devices {
+            devicesBinding.wrappedValue = AudioDevices.outputDevices()
+        }
+    }
+
+    private func stopWatching() {
+        deviceMonitor = nil
     }
 
     // Bluetooth headphones buffer ~100–250 ms on their own; say so,

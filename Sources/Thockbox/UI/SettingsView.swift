@@ -368,9 +368,13 @@ private struct KeysPage: View {
 private struct CalendarChoice: View {
     @ObservedObject var state: AppState
 
+    private var summary: String {
+        CalendarMonitor.summary(state.calendars, ignoring: state.ignoredCalendarIDs)
+    }
+
     var body: some View {
         LabeledContent("Calendars") {
-            Menu(CalendarMonitor.summary(state.calendars, ignoring: state.ignoredCalendarIDs)) {
+            Menu {
                 ForEach(state.calendars) { calendar in
                     Toggle(calendar.account.isEmpty ? calendar.title : "\(calendar.title) (\(calendar.account))",
                            isOn: Binding(
@@ -380,8 +384,13 @@ private struct CalendarChoice: View {
                                 else { state.ignoredCalendarIDs.insert(calendar.id) }
                             }))
                 }
+            } label: {
+                Text(summary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            .fixedSize()
+            .accessibilityLabel("Calendars")
+            .accessibilityValue(summary)
         }
     }
 }
@@ -577,6 +586,12 @@ struct ActivityPage: View {
             .weekday(.wide).month(spoken ? .wide : .abbreviated).day())
     }
 
+    /// Localized typing speed text with proper singular/plural wording.
+    static func speedText(_ wpm: Int, locale: Locale = .current) -> String {
+        let count = wpm.formatted(.number.locale(locale))
+        return wpm == 1 ? "\(count) word per minute" : "\(count) words per minute"
+    }
+
     var body: some View {
         Form {
             Section {
@@ -584,7 +599,7 @@ struct ActivityPage: View {
                 LabeledContent("All time") { Text(counts.shown.total.formatted()).monospacedDigit() }
                 LabeledContent("Typing speed today") {
                     if let wpm = counts.shown.wordsPerMinute {
-                        Text("\(wpm) words per minute").monospacedDigit()
+                        Text(Self.speedText(wpm)).monospacedDigit()
                     } else {
                         Text("Not enough typing yet").foregroundStyle(.secondary)
                     }
@@ -622,11 +637,11 @@ struct ActivityPage: View {
                         }
                     }
                     if let average = counts.shown.dailyAverage {
-                        LabeledContent("Daily average", value: average.formatted())
+                        LabeledContent("Daily average") { Text(average.formatted()).monospacedDigit() }
                     }
                     let streak = counts.shown.streak()
                     if streak >= 2 {
-                        LabeledContent("Streak", value: "\(streak.formatted()) days in a row")
+                        LabeledContent("Streak") { Text("\(streak.formatted()) days in a row").monospacedDigit() }
                     }
                 }
             }
@@ -719,6 +734,7 @@ private struct GeneralPage: View {
                 UpdateStatusView(updater: updater)
                 if let notes = updater.availableRelease?.notesPreview {
                     Text(notes)
+                        .accessibilityLabel(SpokenValue.path(notes))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(8)
@@ -893,8 +909,8 @@ struct ToneMiddle {
 
 private extension View {
     /// The words at each end of a Tone slider, in a fixed width so the three
-    /// sliders line up.
+    /// sliders line up, wide enough for "Brighter" under Bold Text too.
     func toneEnd(_ alignment: Alignment) -> some View {
-        frame(width: 52, alignment: alignment)
+        frame(width: 60, alignment: alignment)
     }
 }

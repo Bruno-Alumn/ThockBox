@@ -10,6 +10,7 @@ struct MenuView: View {
     var body: some View {
         let status = state.status
         Text(status.title)
+            .accessibilityLabel(status.spokenTitle())
         if status == .needsAccess {
             Button(SystemSettingsPage.accessibility.buttonTitle) { Permissions.openSystemSettings() }
         }

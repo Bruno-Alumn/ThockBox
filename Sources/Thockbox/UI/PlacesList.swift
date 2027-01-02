@@ -25,14 +25,15 @@ struct PlacesList: View {
                     .textFieldStyle(.plain)
                     .labelsHidden()
                     .accessibilityLabel("Place name")
+                let removeLabel = place.name.isEmpty ? "Remove this place" : "Remove \(place.name)"
                 Button {
                     remove(place)
                 } label: {
                     Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
-                .help("Remove \(place.name)")
-                .accessibilityLabel("Remove \(place.name)")
+                .help(removeLabel)
+                .accessibilityLabel(removeLabel)
             }
         }
         HStack(spacing: 8) {

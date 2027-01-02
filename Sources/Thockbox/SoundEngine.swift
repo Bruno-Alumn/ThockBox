@@ -253,6 +253,7 @@ final class SoundEngine {
         restartRetry?.cancel()
         restartRetry = nil
         restartAttempts = 0
+        stallRestarts = 0
         revivalWait = Self.revivalInterval
     }
 
@@ -294,6 +295,53 @@ final class SoundEngine {
     /// How often the engine was started again. For tests.
     private(set) var restarts = 0
 
+    /// Format to connect the mixer to the output node with: the hardware's
+    /// own when mono or stereo, clamped to stereo for >2-channel interfaces
+    /// (e.g. BlackHole 16ch/64ch or multi-channel DACs) so AVAudioEngine
+    /// doesn't throw an Objective-C exception, and nil when the device
+    /// reports no sample rate or zero channels.
+    static func outputConnectionFormat(for hwFormat: AVAudioFormat) -> AVAudioFormat? {
+        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else { return nil }
+        if hwFormat.channelCount > 2 {
+            return AVAudioFormat(standardFormatWithSampleRate: hwFormat.sampleRate, channels: 2)
+        }
+        return hwFormat
+    }
+
+    private func connectOutput() -> Double {
+        let hwFormat = engine.outputNode.outputFormat(forBus: 0)
+        if let target = Self.outputConnectionFormat(for: hwFormat) {
+            engine.connect(engine.mainMixerNode, to: engine.outputNode, format: target)
+        }
+        return hwFormat.sampleRate
+    }
+
+    private func scheduleRetry() {
+        spatialInUse = false
+        restartAttempts += 1
+        if restartAttempts <= 5 {
+            let retry = DispatchWorkItem { [weak self] in self?.restart() }
+            restartRetry = retry
+            DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay * pow(2, Double(restartAttempts - 1)),
+                                          execute: retry)
+        } else {
+            restartAttempts = 0
+            // Not while the Mac sleeps: a device that doesn't answer
+            // then may only be asleep too, and waking tries it again.
+            if outputDeviceID != nil, !isSleeping {
+                setOutputDevice(nil)
+                onFallbackToDefault?()
+            }
+        }
+    }
+
+    /// Schedules the usual backoff retry after a direct `start()` fails
+    /// (for instance, Bluetooth still mid-transition back from a call).
+    func scheduleStartRetry() {
+        guard shouldRun, !heldBySleep, restartRetry == nil else { return }
+        scheduleRetry()
+    }
+
     /// Re-negotiate the mixer→output connection (the hardware format may have
     /// changed) and get every voice playing again.
     private func restart() {
@@ -304,38 +352,20 @@ final class SoundEngine {
         isIdlePaused = false
         stopIdleTimer()
         engine.stop()
-        let hwFormat = engine.outputNode.outputFormat(forBus: 0)
-        if hwFormat.sampleRate > 0 {
-            engine.connect(engine.mainMixerNode, to: engine.outputNode, format: hwFormat)
-        }
+        let sampleRate = connectOutput()
         prepareForLongCycles()
         do {
             try startEngine()
         } catch {
             klog.error("engine restart failed: \(error, privacy: .public)")
-            spatialInUse = false
-            restartAttempts += 1
-            if restartAttempts <= 5 {
-                let retry = DispatchWorkItem { [weak self] in self?.restart() }
-                restartRetry = retry
-                DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay * pow(2, Double(restartAttempts - 1)),
-                                              execute: retry)
-            } else {
-                restartAttempts = 0
-                // Not while the Mac sleeps: a device that doesn't answer
-                // then may only be asleep too, and waking tries it again.
-                if outputDeviceID != nil, !isSleeping {
-                    setOutputDevice(nil)
-                    onFallbackToDefault?()
-                }
-            }
+            scheduleRetry()
             return
         }
         restartAttempts = 0
         revivalWait = Self.revivalInterval
         startIdleTimer()
         reviveVoices()
-        klog.notice("engine restarted (hw \(hwFormat.sampleRate, privacy: .public) Hz, output latency \(self.outputLatency * 1000, privacy: .public) ms)")
+        klog.notice("engine restarted (hw \(sampleRate, privacy: .public) Hz, output latency \(self.outputLatency * 1000, privacy: .public) ms)")
     }
 
     func start() throws {
@@ -350,6 +380,9 @@ final class SoundEngine {
         // init() already prepared the graph; without a stop and a new
         // prepare the render size set below doesn't reach the nodes.
         engine.stop()
+        // Hardware format may have changed while muted (e.g. a Bluetooth
+        // call switching HFP↔A2DP or a DAC changing sample rate).
+        if !engine.isInManualRenderingMode { _ = connectOutput() }
         prepareForLongCycles()
         try startEngine()
         // It runs: a try left waiting by a start that failed would stop
@@ -420,8 +453,9 @@ final class SoundEngine {
     /// macOS 15 says when the display wakes, macOS 26 doesn't (the
     /// workspace's `screensDidWakeNotification`, tried on both).
     private func resumeWithDisplay() {
-        let timer = Timer(timeInterval: displayLook, repeats: true) { [weak self] _ in
-            guard let self, !self.displayIsAsleep() else { return }
+        let timer = Timer(timeInterval: displayLook, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            guard !self.displayIsAsleep() else { return }
             self.resumeFromIdle()
         }
         timer.tolerance = displayLook / 2

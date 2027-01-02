@@ -34,6 +34,7 @@ final class AppState: ObservableObject {
             }
             syncEngineState()
             updateHeadTracking()
+            updateScreenShareWatch()
         }
     }
     /// When sounds come back after Turn Off For; nil otherwise.
@@ -1038,6 +1039,7 @@ final class AppState: ObservableObject {
         }
         keysWatch = objectWillChange.sink { [weak self] _ in self?.keysAreStale = true }
         // Afterwards: a key that starts it is played first, and an engine
+        engine.onFallbackToDefault = { [weak self] in self?.outputFellBackToDefault() }
         // started again (another output) is running by then.
         engine.onSpatialUse = { [weak self] in
             DispatchQueue.main.async { self?.updateHeadTracking() }
@@ -1087,10 +1089,6 @@ final class AppState: ObservableObject {
 
         // NSEvent monitor callbacks arrive on the main thread already; calling
         // straight through keeps keystroke→sound latency at one buffer.
-        engine.onFallbackToDefault = { [weak self] in
-            guard let self else { return }
-            self.appliedOutputDevice = self.defaultOutput()
-        }
         MainActor.assumeIsolated {
             MenuVolumeItem.shared.install(state: self)
             MenuStatsItem.shared.install(state: self)
@@ -1746,20 +1744,24 @@ final class AppState: ObservableObject {
         idleUntilAKey = true
     }
 
+    /// Whether screen sharing is being polled right now. For tests.
+    var watchesScreenShare: Bool { screenShareTimer != nil }
+
     /// Called from the screen lock/unlock notifications (and by tests).
     /// Screen capture has no notification, so it's checked every 2 s, and
-    /// only while the setting is on.
+    /// only while the setting is on and sounds can play.
     private func updateScreenShareWatch() {
         screenShareTimer?.invalidate()
         screenShareTimer = nil
-        guard muteWhileSharing, ScreenCapture.isAvailable else {
-            setScreenShared(false)
+        guard muteWhileSharing, enabled, !screenLocked, ScreenCapture.isAvailable else {
+            if !muteWhileSharing { setScreenShared(false) }
             return
         }
         setScreenShared(isScreenCaptured())
-        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            setScreenShared(isScreenCaptured())
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            let shared = isScreenCaptured()
+            if shared != screenShared { setScreenShared(shared) }
         }
         timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
@@ -1790,6 +1792,7 @@ final class AppState: ObservableObject {
 
     func setScreenLocked(_ locked: Bool) {
         screenLocked = locked
+        updateScreenShareWatch()
         updateAutomaticMute()
     }
 
@@ -2132,24 +2135,19 @@ final class AppState: ObservableObject {
             engine.stop()
             return
         }
+        // Point the engine first when the output changed while sounds were
+        // off or muted: starting first would start on the old device (or
+        // speakers, or one that had left) and then restart a second time.
+        if outputChangedWhileDisabled
+            || (outputDeviceUID != nil && Self.needsReapply(target: outputTarget(), applied: appliedOutputDevice)) {
+            applyOutputDevice()
+            return
+        }
         do {
             try engine.start()
         } catch {
             klog.error("engine start failed: \(error, privacy: .public)")
-        }
-        // Pointing the engine at a device restarts it, so only when it
-        // isn't there already: the device was picked, came back or
-        // became the default while sounds were off. A picked device
-        // used to be given again every time sounds came back, which
-        // started the engine twice (37 ms instead of 18 on the Mac's
-        // own speakers).
-        // Whether or not it started: a start can fail because the device
-        // it was on left while sounds were off, and then this is what
-        // puts it right. It was skipped, and each later try was made on
-        // the device that had left.
-        if outputChangedWhileDisabled
-            || (outputDeviceUID != nil && Self.needsReapply(target: outputTarget(), applied: appliedOutputDevice)) {
-            applyOutputDevice()
+            engine.scheduleStartRetry()
         }
     }
 
@@ -2166,25 +2164,44 @@ final class AppState: ObservableObject {
     func outputRouteChanged() {
         let devices = listOutputs()
         let picked = pickedDevice(in: devices)
+        // Update speaker status, per-device volume and spatial mode before
+        // pointing the engine so unplugging headphones under "Playing on
+        // speakers" mutes without starting audio on speakers, and spatial
+        // mode doesn't restart the engine a second time right after.
+        if let current = picked ?? devices.first(where: { $0.id == defaultOutput() }) {
+            watchDataSource(of: current.id)
+            let isSpeaker = playsOutLoud(current.id)
+            setActiveOutput(uid: current.uid, isSpeaker: isSpeaker)
+            setOutputIsSpeaker(isSpeaker)
+        }
         // A picked device that was unplugged and comes back gets the sound
         // again; one that just left hands it to the default right away.
         if Self.needsReapply(target: picked?.id ?? defaultOutput(),
                              applied: appliedOutputDevice) {
             applyOutputDevice()
         }
-        // Asked again: giving it to the engine is where a device is found
-        // not to answer, and then it isn't the one sound goes to.
-        let current = pickedDevice(in: devices) ?? devices.first { $0.id == defaultOutput() }
-        guard let current else { return }
-        if current.id != dataSourceDevice {
-            dataSourceDevice = current.id
-            dataSourceListener = SystemAudioListener.dataSource(of: current.id) { [weak self] in
-                self?.outputRouteChanged()
-            }
-        }
+    }
+
+    /// Called when the picked output device failed every restart attempt
+    /// and the engine fell back to the system default: update active
+    /// output, per-device volume, spatial mode, and speaker mute without
+    /// forgetting the user's pick.
+    func outputFellBackToDefault() {
+        let defaultID = defaultOutput()
+        appliedOutputDevice = defaultID
+        guard let current = listOutputs().first(where: { $0.id == defaultID }) else { return }
+        watchDataSource(of: current.id)
         let isSpeaker = playsOutLoud(current.id)
         setActiveOutput(uid: current.uid, isSpeaker: isSpeaker)
         setOutputIsSpeaker(isSpeaker)
+    }
+
+    private func watchDataSource(of device: AudioDeviceID) {
+        guard device != dataSourceDevice else { return }
+        dataSourceDevice = device
+        dataSourceListener = SystemAudioListener.dataSource(of: device) { [weak self] in
+            self?.outputRouteChanged()
+        }
     }
 
     /// The picked device, while it can be used. One that isn't answering
@@ -2206,8 +2223,15 @@ final class AppState: ObservableObject {
     func setOutputIsSpeaker(_ isSpeaker: Bool) {
         // Only on a change: publishing rebuilds the menu and Settings.
         if outputIsSpeaker != isSpeaker { outputIsSpeaker = isSpeaker }
-        updateAutomaticMute()
-        updateSpatial()
+        if isSpeaker {
+            updateAutomaticMute()
+            updateSpatial()
+        } else {
+            // Configure spatial before unmuting so returning to headphones
+            // under "Playing on speakers" starts the engine once, not twice.
+            updateSpatial()
+            updateAutomaticMute()
+        }
     }
 
     /// 3D needs headphones: on speakers the binaural rendering just sounds

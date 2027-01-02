@@ -46,10 +46,11 @@ struct MediaAppsChoice: View {
 
     var body: some View {
         let apps = MediaApps.listed(state.playingApps.union(state.ignoredMediaApps), name: MediaApps.name)
+        let summary = MediaApps.summary(playing: state.playingApps, ignored: state.ignoredMediaApps) { id in
+            apps.first { $0.id == id }?.name ?? MediaApps.name(id)
+        }
         LabeledContent("Playing now") {
-            Menu(MediaApps.summary(playing: state.playingApps, ignored: state.ignoredMediaApps) { id in
-                apps.first { $0.id == id }?.name ?? MediaApps.name(id)
-            }) {
+            Menu {
                 if apps.isEmpty {
                     Text("No Apps Playing Sound")
                 }
@@ -61,8 +62,13 @@ struct MediaAppsChoice: View {
                             else { state.ignoredMediaApps.insert(app.id) }
                         }))
                 }
+            } label: {
+                Text(summary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            .fixedSize()
+            .accessibilityLabel("Playing now")
+            .accessibilityValue(summary)
         }
     }
 }
