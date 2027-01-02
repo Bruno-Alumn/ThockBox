@@ -96,6 +96,9 @@ final class AppState: ObservableObject {
         }
         var before = beforeFocus ?? FocusBefore(enabled: enabled, packID: selectedPackID, pickedPackID: "")
         if let packID {
+            // A set chosen since a Focus last picked one, by hand or as the
+            // new day's, is the one to put back after this Focus.
+            if let picked = before.pickedPackID, picked != selectedPackID { before.packID = selectedPackID }
             selectPackFromElsewhere(packID, preview: false)
             before.pickedPackID = packID
         }
@@ -614,14 +617,27 @@ final class AppState: ObservableObject {
         // Further back than time zones reach, the clock was wrong before.
         if let last, today < last, last <= KeystrokeStats.dayStamp(now.addingTimeInterval(2 * 86_400)) { return }
         defaults.set(today, forKey: "setDay")
+        // A set a Focus picked plays until the Focus ends, and then the
+        // day's does. Going on from the Focus's, a Focus that's on every
+        // midnight gave every day the same set.
+        if var before = beforeFocus, before.pickedPackID == selectedPackID, let next = packID(after: before.packID) {
+            before.packID = next
+            beforeFocus = before
+            return
+        }
         // Nobody asked for this change just now: no sample click at midnight.
         switchToNextSet(preview: false)
     }
 
     /// The set after the selected one, wrapping around, as the shortcut picks.
     func switchToNextSet(preview: Bool = true) {
-        guard let index = packs.firstIndex(where: { $0.id == currentPack?.id }), packs.count > 1 else { return }
-        selectPackFromElsewhere(packs[(index + 1) % packs.count].id, preview: preview)
+        guard let next = packID(after: currentPack?.id) else { return }
+        selectPackFromElsewhere(next, preview: preview)
+    }
+
+    private func packID(after id: String?) -> String? {
+        guard let index = packs.firstIndex(where: { $0.id == id }), packs.count > 1 else { return nil }
+        return packs[(index + 1) % packs.count].id
     }
 
     /// Set while Settings records a new shortcut, so pressing the current

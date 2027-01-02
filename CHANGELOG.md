@@ -10,6 +10,13 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
   under Settings › Muting › Another keyboard is connected. ThockBox goes by
   what's connected: the Mac's own keys are quiet meanwhile too.
 
+- "A different set each day" goes on through your sets again with a Focus
+  that picks one and is on over midnight. Every day got the same set, the
+  one after the Focus's. The Focus also keeps its set until it ends now.
+
+- A set you pick during a Focus is also back after the next Focus, when
+  one follows the other directly. It was the set from before both.
+
 ## 2.3.17
 
 - ThockBox no longer keeps your Mac awake once the display is asleep. With
