@@ -66,7 +66,7 @@ or endorsed by Klack or its developer.
 
 - Add Mechvibes packs or your own recordings by dropping a folder in.
 - Plays within about 5 ms and uses no CPU about 30 seconds after you stop
-  typing (on Bluetooth output the audio engine keeps running instead).
+  typing (on Bluetooth output, once the display is asleep).
 
 ## Install
 
@@ -389,7 +389,7 @@ Measured on Apple Silicon. `make bench` checks the CPU figures:
 |---|---|
 | Key press to sound | about 5 ms, plus the output device |
 | CPU while typing | about 0.6% between keys, plus about 1 ms of CPU for each key |
-| CPU after 30 s idle | 0% (the next key adds about 8 ms); Bluetooth outputs don't pause |
+| CPU after 30 s idle | 0% (the next key adds about 8 ms); on Bluetooth, once the display is asleep |
 | Memory | about 35 MB in the menu bar, about 60 MB with Settings open |
 | App size | about 7 MB |
 

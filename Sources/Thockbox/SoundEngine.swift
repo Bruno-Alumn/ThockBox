@@ -53,8 +53,8 @@ final class SoundEngine {
     }
     /// Whether keys are being placed around a listener: spatial, running,
     /// and with a key in the last `idlePauseDelay`. The headphones that
-    /// report head movement are Bluetooth, where the engine never pauses,
-    /// so this is what says that nobody is typing.
+    /// report head movement are Bluetooth, where the engine runs on
+    /// between keys, so this is what says that nobody is typing.
     private(set) var spatialInUse = false {
         didSet { if spatialInUse != oldValue { onSpatialUse?() } }
     }
@@ -107,12 +107,22 @@ final class SoundEngine {
     /// A running engine wakes the CPU every I/O cycle (~2.7 ms) even when
     /// silent: ~0.6% of a core, around the clock. After this long without a
     /// sound it pauses (0% CPU) and the next sound resumes it, which adds
-    /// ~8 ms to that one key. Bluetooth outputs never pause: they fade in
-    /// after the stream stops and would swallow the first keys.
+    /// ~8 ms to that one key. Bluetooth outputs fade in after the stream
+    /// stops and would swallow the first keys, so there it pauses only
+    /// while the display is asleep. It has to then: for as long as it runs,
+    /// silent or not, macOS doesn't let the Mac go to sleep by itself.
     static let idlePauseDelay: TimeInterval = 30
     private var lastSound = Date()
-    private(set) var isIdlePaused = false
+    private(set) var isIdlePaused = false {
+        didSet {
+            guard !isIdlePaused else { return }
+            displayTimer?.invalidate()
+            displayTimer = nil
+        }
+    }
     private var idleTimer: Timer?
+    /// Runs while the engine is paused for a display that's asleep.
+    private var displayTimer: Timer?
     /// For tests.
     var looksForIdling: Bool { idleTimer != nil }
 
@@ -396,12 +406,34 @@ final class SoundEngine {
     func pauseIfIdle(now: Date = Date()) {
         if !engine.isRunning || now.timeIntervalSince(lastPlaced) >= Self.idlePauseDelay { spatialInUse = false }
         guard engine.isRunning, !isIdlePaused,
-              now.timeIntervalSince(lastSound) >= Self.idlePauseDelay,
-              outputLatency < 0.05 else { return }
+              now.timeIntervalSince(lastSound) >= Self.idlePauseDelay else { return }
+        let fadesIn = outputLatency >= 0.05
+        guard !fadesIn || displayIsAsleep() else { return }
         engine.pause()
         isIdlePaused = true
         stopIdleTimer()
+        if fadesIn { resumeWithDisplay() }
     }
+
+    /// Whoever wakes the display may type next, so an output that fades in
+    /// is started again as soon as it's on. That has to be looked for:
+    /// macOS 15 says when the display wakes, macOS 26 doesn't (the
+    /// workspace's `screensDidWakeNotification`, tried on both).
+    private func resumeWithDisplay() {
+        let timer = Timer(timeInterval: displayLook, repeats: true) { [weak self] _ in
+            guard let self, !self.displayIsAsleep() else { return }
+            self.resumeFromIdle()
+        }
+        timer.tolerance = displayLook / 2
+        RunLoop.main.add(timer, forMode: .common)
+        displayTimer = timer
+    }
+
+    /// How often that is. Tests look more often.
+    var displayLook: TimeInterval = 2
+
+    /// Whether the display is asleep. Tests say so themselves.
+    var displayIsAsleep: () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
 
     /// The engine can report running while no voice is rendered. The output
     /// node's clock advances even then (and reading it can wait 5 s), so
@@ -530,8 +562,12 @@ final class SoundEngine {
     /// the device's own latency plus its safety offset. Bluetooth outputs
     /// report well over 100 ms here, which no buffer setting can recover.
     var outputLatency: TimeInterval {
-        engine.outputNode.presentationLatency
+        latencyInstead ?? engine.outputNode.presentationLatency
     }
+
+    /// The latency a test says the output has: Bluetooth headphones can't
+    /// be connected on cue. Nothing in the app sets it.
+    var latencyInstead: TimeInterval?
 
     private func configureSpatial() {
         let running = engine.isRunning

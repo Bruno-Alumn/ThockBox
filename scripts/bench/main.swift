@@ -75,7 +75,7 @@ func measureIdle() {
 func measurePaused() {
     state.engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1))
     guard state.engine.isIdlePaused else {
-        print("idle when paused:   skipped (Bluetooth-like output never pauses)")
+        print("idle when paused:   skipped (a Bluetooth-like output pauses only while the display is asleep)")
         finish()
         return
     }
