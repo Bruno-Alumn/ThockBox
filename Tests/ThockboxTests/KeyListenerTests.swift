@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Thockbox
 
@@ -12,6 +13,7 @@ private final class TestInput: InputSource {
     private(set) var tappedKeys: CGEventMask = 0
     private(set) var global: [Int: NSEvent.EventTypeMask] = [:]
     private(set) var local: [Int: NSEvent.EventTypeMask] = [:]
+    private(set) var localHandlers: [Int: (NSEvent) -> NSEvent?] = [:]
     private var made = 0
 
     func makeKeyTap(_ keys: CGEventMask, _ callback: @escaping CGEventTapCallBack,
@@ -37,11 +39,13 @@ private final class TestInput: InputSource {
     func addLocalMonitor(_ events: NSEvent.EventTypeMask, _ handler: @escaping (NSEvent) -> NSEvent?) -> Any? {
         made += 1
         local[made] = events
+        localHandlers[made] = handler
         return made
     }
 
     func removeMonitor(_ monitor: Any) {
         guard let monitor = monitor as? Int else { return XCTFail("not one of these: \(monitor)") }
+        localHandlers.removeValue(forKey: monitor)
         let known = global.removeValue(forKey: monitor) != nil || local.removeValue(forKey: monitor) != nil
         XCTAssertTrue(known, "removed twice")
     }
@@ -143,6 +147,39 @@ final class KeyListenerTests: XCTestCase {
 
         listener.listensToMouse = false
         XCTAssertTrue(listener.mouseMonitors.isEmpty)
+    }
+
+    /// A missed Option-click mouse-up on the status item must not swallow a
+    /// subsequent regular click's mouse-up inside Settings.
+    @MainActor
+    func testMissedStatusItemMouseUpDoesNotSwallowNextClick() throws {
+        let input = TestInput(), listener = KeyListener()
+        defer { listener.stop() }
+        var optionClicks = 0
+        listener.handler = { event in
+            if case .optionStatusItemClick = event { optionClicks += 1 }
+        }
+        listener.start(hearing: input)
+        let handler = try XCTUnwrap(input.localHandlers.values.first)
+
+        let statusWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 24, height: 24),
+                                    styleMask: .borderless, backing: .buffered, defer: false)
+        statusWindow.level = .statusBar
+        let optionDown = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: .zero, modifierFlags: .option, timestamp: 0,
+            windowNumber: statusWindow.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        XCTAssertNil(handler(optionDown), "option-click on status item is handled")
+        XCTAssertEqual(optionClicks, 1)
+
+        // Mouse-up is lost; next interaction is a normal click in a regular window.
+        let normalDown = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 1,
+            windowNumber: 0, context: nil, eventNumber: 2, clickCount: 1, pressure: 1))
+        let normalUp = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 1.1,
+            windowNumber: 0, context: nil, eventNumber: 2, clickCount: 1, pressure: 0))
+        XCTAssertNotNil(handler(normalDown), "normal down passes through")
+        XCTAssertNotNil(handler(normalUp), "normal up passes through after reset")
     }
 
     func testSettingBeforeStartIsAppliedOnStart() {

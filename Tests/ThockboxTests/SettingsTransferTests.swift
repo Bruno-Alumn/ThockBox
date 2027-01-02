@@ -250,6 +250,27 @@ final class SettingsTransferTests: XCTestCase {
         XCTAssertFalse(state.scrollSounds)
     }
 
+    /// An imported shortcut carrying stray modifier bits (such as Caps Lock)
+    /// is normalized before duplicate detection and before saving.
+    @MainActor
+    func testImportedShortcutWithExtraModifierBitsIsNormalizedAndDeduplicated() throws {
+        let (mac, clean) = suite()
+        defer { clean() }
+        let dirtyToggle = NSEvent.ModifierFlags([.control, .command, .capsLock]).rawValue
+        let dirtyNext = NSEvent.ModifierFlags([.control, .command, .numericPad]).rawValue
+        let toggleData = Data(#"{"keyCode":40,"modifiers":\#(dirtyToggle),"key":"K"}"#.utf8)
+        let nextData = Data(#"{"keyCode":40,"modifiers":\#(dirtyNext),"key":"K"}"#.utf8)
+        let file = try PropertyListSerialization.data(fromPropertyList: [
+            "ThockBoxSettings": 1,
+            "toggleShortcut": toggleData,
+            "nextSetShortcut": nextData,
+        ], format: .xml, options: 0)
+        _ = try SettingsTransfer.importSettings(file, into: mac)
+        let state = AppState(defaults: mac)
+        XCTAssertEqual(state.toggleShortcut.flags, [.control, .command])
+        XCTAssertNil(state.nextSetShortcut, "duplicate after masking is rejected")
+    }
+
     /// Every setting that travels is one the app reads when it starts:
     /// exported from one Mac and imported on another, each is in effect
     /// after the relaunch. A key added to the list that nothing reads fails

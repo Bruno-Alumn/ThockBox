@@ -678,6 +678,30 @@ final class PlacesTests: XCTestCase {
         XCTAssertEqual(asked, 9, "not without access")
     }
 
+    /// When macOS reports `.unknown` for a place (or monitoring fails), the
+    /// place is cleared from `inside` so ThockBox never stays stuck muted.
+    func testUnknownRegionStateClearsStaleInsidePlace() {
+        let office = Place(name: "Office", latitude: 40, longitude: -3)
+        var inside: Set<UUID> = []
+        var known = false
+        let mac = QuietManager()
+        let monitor = PlaceMonitor(manager: mac, onChange: { now, all in
+            inside = now
+            known = all
+        }, onAccess: { _ in })
+        monitor.authorization = { .authorizedAlways }
+        monitor.watch([office])
+
+        let region = PlaceMonitor.region(for: office)
+        monitor.locationManager(mac, didDetermineState: .inside, for: region)
+        XCTAssertEqual(inside, [office.id])
+        XCTAssertTrue(known)
+
+        monitor.locationManager(mac, didDetermineState: .unknown, for: region)
+        XCTAssertTrue(inside.isEmpty, "unknown state clears stale inside place")
+        XCTAssertFalse(known)
+    }
+
     /// A location manager that only notes what it's asked to watch.
     private final class QuietManager: CLLocationManager {
         var started: [String] = []

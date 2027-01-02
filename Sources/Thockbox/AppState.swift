@@ -259,6 +259,7 @@ final class AppState: ObservableObject {
     /// opened. `now` is a parameter so tests can move the clock.
     func clockChanged(now: Date = Date()) {
         updateQuietTimer(now: now)
+        idleMode.clamp(to: now)
         lookForIdling(now: now)
         stats.rollOver()
         resumeIfDue(now: now)

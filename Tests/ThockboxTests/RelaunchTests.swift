@@ -57,4 +57,32 @@ final class RelaunchTests: XCTestCase {
             XCTAssertEqual(failures, before + 1)
         }
     }
+
+    /// Once the replacement copy launches, this copy terminates and stays
+    /// marked underway so no second replacement can be spawned during teardown.
+    @MainActor
+    func testSuccessfulRelaunchTerminatesAndBlocksDuplicates() {
+        SharedAppState.isolate()
+        let realOpen = Relaunch.open
+        let realTerminate = Relaunch.terminate
+        defer {
+            Relaunch.open = realOpen
+            Relaunch.terminate = realTerminate
+            Relaunch.resetForTesting()
+        }
+        var opens = 0, terminates = 0
+        Relaunch.open = { _, _, done in opens += 1; done(nil) }
+        Relaunch.terminate = { terminates += 1 }
+        let app = URL(fileURLWithPath: "/nowhere/ThockBox.app")
+        Relaunch.now(app)
+        let done = expectation(description: "main queue")
+        DispatchQueue.main.async { done.fulfill() }
+        wait(for: [done], timeout: 10)
+        XCTAssertEqual(opens, 1)
+        XCTAssertEqual(terminates, 1)
+
+        // A second call during teardown does not spawn a duplicate copy.
+        Relaunch.now(app)
+        XCTAssertEqual(opens, 1)
+    }
 }

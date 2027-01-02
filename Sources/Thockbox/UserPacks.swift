@@ -495,11 +495,36 @@ enum UserPacks {
         // else, with a link among the sets, was exported as the link,
         // which leads nowhere on another Mac.
         let source = pack.url.resolvingSymlinksInPath()
-        // Not into itself: the copy went on into its own copy, a hundred
-        // and more deep, until the path was too long to go further.
-        let place = target.deletingLastPathComponent().resolvingSymlinksInPath()
-            .appendingPathComponent(target.lastPathComponent).path
-        guard place != source.path, !place.hasPrefix(source.path + "/") else {
+        // Neither into itself nor over an ancestor folder that holds it
+        // (which would trash the ancestor and every other set inside), and
+        // case-insensitive on standard APFS volumes.
+        func canonical(_ url: URL) -> String {
+            var current = url.standardizedFileURL
+            var tail: [String] = []
+            while !fm.fileExists(atPath: current.path) {
+                let parent = current.deletingLastPathComponent()
+                if parent.path == current.path { break }
+                tail.append(current.lastPathComponent)
+                current = parent
+            }
+            let resolved = current.resolvingSymlinksInPath()
+            var base = (try? resolved.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath) ?? resolved.path
+            for component in tail.reversed() {
+                base = (base as NSString).appendingPathComponent(component)
+            }
+            return base
+        }
+        let sourcePath = canonical(source)
+        let targetParent = canonical(target.deletingLastPathComponent())
+        let targetPath = (targetParent as NSString).appendingPathComponent(target.lastPathComponent)
+        let caseSensitive = (try? source.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
+            .volumeSupportsCaseSensitiveNames == true
+        let normSource = caseSensitive ? sourcePath : sourcePath.lowercased()
+        let normTarget = caseSensitive ? targetPath : targetPath.lowercased()
+        guard normTarget != normSource,
+              normTarget != "/",
+              !normTarget.hasPrefix(normSource + "/"),
+              !normSource.hasPrefix(normTarget + "/") else {
             throw ImportError(errorDescription: "A set can't be exported into its own folder. Choose another place for it.")
         }
         guard fm.fileExists(atPath: target.path) else {

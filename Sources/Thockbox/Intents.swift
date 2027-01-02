@@ -60,6 +60,7 @@ struct NextSwitchSetIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        if AppState.shared.packs.isEmpty { AppState.shared.reloadPacks() }
         AppState.shared.switchToNextSet()
         return .result()
     }
@@ -78,6 +79,7 @@ struct SetSwitchSetIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        if AppState.shared.packs.isEmpty { AppState.shared.reloadPacks() }
         AppState.shared.selectPackFromElsewhere(switchSet.id)
         return .result()
     }
@@ -233,7 +235,8 @@ struct SwitchSetQuery: EntityQuery {
 
     @MainActor
     private func all() -> [SwitchSetEntity] {
-        AppState.shared.packs.map { SwitchSetEntity(id: $0.id, name: $0.name) }
+        if AppState.shared.packs.isEmpty { AppState.shared.reloadPacks() }
+        return AppState.shared.packs.map { SwitchSetEntity(id: $0.id, name: $0.name) }
     }
 }
 

@@ -35,9 +35,29 @@ enum Relaunch {
         NSWorkspace.shared.openApplication(at: app, configuration: config) { _, error in done(error) }
     }
 
+    /// Ends this copy once the new one has launched; tests replace it.
+    static var terminate: () -> Void = { terminateNow() }
+
+    /// AppKit silently drops `NSApp.terminate(nil)` while a modal alert or
+    /// file panel is open, leaving two copies of ThockBox running side by
+    /// side. Abort any modal session first, then terminate on the next turn.
+    private static func terminateNow() {
+        if NSApp?.modalWindow != nil {
+            DispatchQueue.main.async { terminateNow() }
+            NSApp.abortModal()
+        } else {
+            NSApp?.terminate(nil)
+        }
+    }
+
     /// A new copy is on its way. A second click on a button that restarts
     /// ThockBox opened another, and both stayed.
     private static var isUnderway = false
+
+    /// Internal for tests that exercise the success path without terminating.
+    static func resetForTesting() {
+        isUnderway = false
+    }
 
     static func now(_ app: URL = Bundle.main.bundleURL, afterUnattendedUpdate: Bool = false,
                     failed: @escaping (Error) -> Void = { _ in }) {
@@ -52,12 +72,12 @@ enum Relaunch {
                                      afterUnattendedUpdate: afterUnattendedUpdate)
         open(app, config) { error in
             DispatchQueue.main.async {
-                isUnderway = false
                 if let error {
+                    isUnderway = false
                     klog.error("relaunch failed: \(error, privacy: .public)")
                     failed(error)
                 } else {
-                    NSApp.terminate(nil)
+                    terminate()
                 }
             }
         }

@@ -109,7 +109,12 @@ enum SettingsTransfer {
             var new = shortcut(applied[key])
             // By the keys themselves; the name shown can differ between keyboards.
             if let candidate = new, !Shortcut.isAllowed(candidate.flags) || used.contains(candidate) { new = nil }
-            if new == nil { applied[key] = nil }
+            if let candidate = new, let encoded = try? JSONEncoder().encode(candidate) {
+                applied[key] = encoded
+            } else {
+                applied[key] = nil
+                new = nil
+            }
             if let taken = new ?? (key == "toggleShortcut" ? Shortcut.standard : nil) { used.append(taken) }
         }
         applied.forEach { defaults.set($0.value, forKey: $0.key) }

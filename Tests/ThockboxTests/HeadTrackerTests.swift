@@ -115,12 +115,29 @@ final class HeadTrackerTests: XCTestCase {
         weak var delegate: CMHeadphoneMotionManagerDelegate?
         var isDeviceMotionAvailable = true
         var isDeviceMotionActive = false
+        var connectionUpdatesActive = false
         var handlers: [(HeadAttitude?, Error?) -> Void] = []
         func startReadings(_ handler: @escaping (HeadAttitude?, Error?) -> Void) {
             isDeviceMotionActive = true
             handlers.append(handler)
         }
         func stopDeviceMotionUpdates() { isDeviceMotionActive = false }
+        func startConnectionStatusUpdates() { connectionUpdatesActive = true }
+        func stopConnectionStatusUpdates() { connectionUpdatesActive = false }
+    }
+
+    /// Connection status updates run while tracking is wanted so Core Motion
+    /// reports headphones connecting later or reconnecting after a drop.
+    func testConnectionStatusUpdatesFollowStartAndStop() {
+        let headphones = Headphones()
+        let tracker = HeadTracker(manager: headphones) { _, _ in }
+        XCTAssertFalse(headphones.connectionUpdatesActive)
+        tracker.start()
+        XCTAssertTrue(headphones.connectionUpdatesActive)
+        tracker.disconnected()
+        XCTAssertTrue(headphones.connectionUpdatesActive, "still listening for reconnect")
+        tracker.stop()
+        XCTAssertFalse(headphones.connectionUpdatesActive)
     }
 
     private struct Facing: HeadAttitude {

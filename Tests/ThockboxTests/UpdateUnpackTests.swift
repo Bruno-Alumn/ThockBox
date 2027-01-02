@@ -95,6 +95,44 @@ final class UpdateUnpackTests: XCTestCase {
         XCTAssertEqual(try unpack(diskImage()).lastPathComponent, "ThockBox.app")
     }
 
+    /// A symlink named ThockBox.app inside a zip or disk image is rejected:
+    /// `ditto` follows top-level symlinks (bypassing size limits) and
+    /// `replaceItemAt` would swap the installed app for a link.
+    func testRejectsASymlinkNamedAppInZipAndDiskImage() throws {
+        let realApp = try makeApp(id: ownID, version: "1.2.0", in: try stage())
+
+        // Zip containing a symlink ThockBox.app -> realApp.
+        let zipFolder = try stage()
+        let zipLink = zipFolder.appendingPathComponent("ThockBox.app")
+        try FileManager.default.createSymbolicLink(at: zipLink, withDestinationURL: realApp)
+        let archive = work.appendingPathComponent("link-\(UUID().uuidString).zip")
+        let zipProc = Process()
+        zipProc.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zipProc.currentDirectoryURL = zipFolder
+        zipProc.arguments = ["-qry", archive.path, "ThockBox.app"]
+        try zipProc.run()
+        zipProc.waitUntilExit()
+        XCTAssertEqual(zipProc.terminationStatus, 0)
+        let zipInto = work.appendingPathComponent("zip-link-into")
+        try FileManager.default.createDirectory(at: zipInto, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try Updater.unpack(archive, in: zipInto, expecting: "1.2.0")) { error in
+            XCTAssertEqual((error as? UpdateError)?.message, "The download doesn't contain the app.")
+        }
+
+        // Disk image containing a symlink ThockBox.app -> realApp.
+        let dmgFolder = try stage()
+        let dmgLink = dmgFolder.appendingPathComponent("ThockBox.app")
+        try FileManager.default.createSymbolicLink(at: dmgLink, withDestinationURL: realApp)
+        let dmg = work.appendingPathComponent("link-\(UUID().uuidString).dmg")
+        try Updater.run("/usr/bin/hdiutil", ["create", "-volname", "ThockBox", "-srcfolder", dmgFolder.path,
+                                             "-fs", "HFS+", "-format", "UDZO", "-ov", "-quiet", dmg.path])
+        let dmgInto = work.appendingPathComponent("dmg-link-into")
+        try FileManager.default.createDirectory(at: dmgInto, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try Updater.unpack(dmg, in: dmgInto, expecting: "1.2.0")) { error in
+            XCTAssertEqual((error as? UpdateError)?.message, "The download doesn't contain the app.")
+        }
+    }
+
     /// The limit on the download says nothing about what it unpacks to: a
     /// disk image of a few megabytes can hold more than the disk has room
     /// for. What's in it is measured first, and nothing is copied out of

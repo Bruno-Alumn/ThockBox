@@ -245,8 +245,9 @@ enum MenuBarText {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Read first: what started this copy can only be told while it
-        // finishes launching.
-        let launch = Launch.current(opensAtLogin: UserDefaults.standard.bool(forKey: "launchAtLogin"))
+        // finishes launching. Ask macOS directly rather than UserDefaults,
+        // which may be stale if changed in System Settings › Login Items.
+        let launch = Launch.current(opensAtLogin: AppState.shared.loginItemIsOn())
         AppState.shared.startUp()
         // After startUp, which adds the key listener's own mouse monitor:
         // the monitor added last is asked first, and this one has to keep
