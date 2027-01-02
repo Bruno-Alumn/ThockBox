@@ -53,8 +53,8 @@ final class SoundEngine {
     }
     /// Whether keys are being placed around a listener: spatial, running,
     /// and with a key in the last `idlePauseDelay`. The headphones that
-    /// report head movement are Bluetooth, where the engine never pauses,
-    /// so this is what says that nobody is typing.
+    /// report head movement are Bluetooth, where the engine runs on
+    /// between keys, so this is what says that nobody is typing.
     private(set) var spatialInUse = false {
         didSet { if spatialInUse != oldValue { onSpatialUse?() } }
     }
@@ -107,8 +107,10 @@ final class SoundEngine {
     /// A running engine wakes the CPU every I/O cycle (~2.7 ms) even when
     /// silent: ~0.6% of a core, around the clock. After this long without a
     /// sound it pauses (0% CPU) and the next sound resumes it, which adds
-    /// ~8 ms to that one key. Bluetooth outputs never pause: they fade in
-    /// after the stream stops and would swallow the first keys.
+    /// ~8 ms to that one key. Bluetooth outputs fade in after the stream
+    /// stops and would swallow the first keys, so there it pauses only
+    /// while the display is asleep. It has to then: for as long as it runs,
+    /// silent or not, macOS doesn't let the Mac go to sleep by itself.
     static let idlePauseDelay: TimeInterval = 30
     private var lastSound = Date()
     private(set) var isIdlePaused = false
@@ -205,6 +207,12 @@ final class SoundEngine {
             queue: .main
         ) { [weak self] _ in
             self?.systemDidWake()
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification, object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.displayDidWake()
         }
     }
 
@@ -397,10 +405,16 @@ final class SoundEngine {
         if !engine.isRunning || now.timeIntervalSince(lastPlaced) >= Self.idlePauseDelay { spatialInUse = false }
         guard engine.isRunning, !isIdlePaused,
               now.timeIntervalSince(lastSound) >= Self.idlePauseDelay,
-              outputLatency < 0.05 else { return }
+              !outputFadesIn || displayIsAsleep() else { return }
         engine.pause()
         isIdlePaused = true
         stopIdleTimer()
+    }
+
+    /// The display is on again, and whoever woke it may type next: an
+    /// output that fades in is started before they do.
+    private func displayDidWake() {
+        if isIdlePaused, outputFadesIn { resumeFromIdle() }
     }
 
     /// The engine can report running while no voice is rendered. The output
@@ -530,8 +544,19 @@ final class SoundEngine {
     /// the device's own latency plus its safety offset. Bluetooth outputs
     /// report well over 100 ms here, which no buffer setting can recover.
     var outputLatency: TimeInterval {
-        engine.outputNode.presentationLatency
+        latencyInstead ?? engine.outputNode.presentationLatency
     }
+
+    /// Whether the output loses the first keys after a pause, as Bluetooth
+    /// and AirPlay do (see `idlePauseDelay`).
+    private var outputFadesIn: Bool { outputLatency >= 0.05 }
+
+    /// The latency a test says the output has: Bluetooth headphones can't
+    /// be connected on cue. Nothing in the app sets it.
+    var latencyInstead: TimeInterval?
+
+    /// Whether the display is asleep. Tests say so themselves.
+    var displayIsAsleep: () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
 
     private func configureSpatial() {
         let running = engine.isRunning

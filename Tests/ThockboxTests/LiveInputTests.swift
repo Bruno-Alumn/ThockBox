@@ -3,9 +3,10 @@ import XCTest
 @testable import Thockbox
 
 /// What only macOS can answer: whether it gives ThockBox a shortcut and
-/// monitors, and takes them back. They take the shortcut from every other
-/// app and hear what's typed and clicked, if only for a moment, so they
-/// run where nobody is using the Mac: on GitHub's, for every pull request.
+/// monitors, and takes them back, and says when the display sleeps. They
+/// take the shortcut from every other app, hear what's typed and clicked
+/// and turn the display off, if only for a moment, so they run where
+/// nobody is using the Mac: on GitHub's, for every pull request.
 final class LiveInputTests: XCTestCase {
     override func setUpWithError() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
@@ -54,5 +55,37 @@ final class LiveInputTests: XCTestCase {
         XCTAssertFalse(listener.mouseMonitors.isEmpty)
         listener.listensToMouse = false
         XCTAssertTrue(listener.mouseMonitors.isEmpty)
+    }
+
+    /// On Bluetooth the engine pauses only while the display is asleep, so
+    /// that the Mac can go to sleep by itself: for that macOS has to say
+    /// that the display is, and when it no longer is.
+    func testTheEngineFollowsTheDisplaysSleep() throws {
+        func run(_ tool: String, _ arguments: String...) throws {
+            try Process.run(URL(fileURLWithPath: tool), arguments: arguments).waitUntilExit()
+        }
+        func wait(until done: () -> Bool) {
+            let end = Date().addingTimeInterval(20)
+            while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        }
+        let engine = SoundEngine()
+        try engine.renderInMemory()
+        engine.latencyInstead = 0.2
+        try engine.start()
+        defer { engine.stop() }
+        func look() { engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1)) }
+        look()
+        XCTAssertTrue(engine.isRunning, "the display is on")
+
+        try run("/usr/bin/pmset", "displaysleepnow")
+        wait { engine.displayIsAsleep() }
+        XCTAssertTrue(engine.displayIsAsleep())
+        look()
+        XCTAssertFalse(engine.isRunning)
+
+        try run("/usr/bin/caffeinate", "-u", "-t", "1")
+        wait { engine.isRunning }
+        XCTAssertTrue(engine.isRunning, "as the display wakes")
+        XCTAssertFalse(engine.displayIsAsleep())
     }
 }

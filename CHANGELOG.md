@@ -3,6 +3,14 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.3.17
+
+- ThockBox no longer keeps your Mac awake once the display is asleep. With
+  sound going to Bluetooth headphones, a Bluetooth speaker or AirPlay it
+  did, for as long as they were connected: it keeps the sound running
+  there, so that the first key after a break is heard. Now it stops when
+  the display goes to sleep, and is back when the display is.
+
 ## 2.3.16
 
 - After the Mac's clock was set ahead by mistake and put right again,

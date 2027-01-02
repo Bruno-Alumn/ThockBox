@@ -105,6 +105,99 @@ final class SleepWakeTests: XCTestCase {
         XCTAssertNotNil(try press(engine))
     }
 
+    // MARK: - The display asleep
+
+    /// An engine on Bluetooth headphones, as their latency says, by a
+    /// display that sleeps when the test says so.
+    private func engineOnBluetooth(asleep: @escaping () -> Bool) throws -> SoundEngine {
+        let engine = try engine()
+        engine.latencyInstead = 0.2
+        engine.displayIsAsleep = asleep
+        return engine
+    }
+
+    /// As the engine's look every 10 s, once 30 s have gone by without a sound.
+    private func lookWhenIdle(_ engine: SoundEngine) {
+        engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1))
+    }
+
+    private func wakeDisplay() {
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+    }
+
+    /// On Bluetooth the engine keeps running between keys, which also keeps
+    /// the Mac from going to sleep by itself. So it pauses while the
+    /// display is asleep, and is back before the next key.
+    func testOnBluetoothItPausesOnlyWhileTheDisplayIsAsleep() throws {
+        var asleep = false
+        let engine = try engineOnBluetooth { asleep }
+        defer { engine.stop() }
+        let before = try XCTUnwrap(press(engine))
+        lookWhenIdle(engine)
+        XCTAssertTrue(engine.isRunning, "someone may type")
+
+        asleep = true
+        engine.pauseIfIdle(now: Date().addingTimeInterval(5))
+        XCTAssertTrue(engine.isRunning, "a key was pressed just now")
+        lookWhenIdle(engine)
+        XCTAssertTrue(engine.isIdlePaused)
+        XCTAssertFalse(engine.isRunning, "nothing keeps the Mac awake")
+
+        // The output changing starts the engine, until the next look.
+        engine.outputConfigurationChanged()
+        XCTAssertTrue(engine.isRunning)
+        lookWhenIdle(engine)
+        XCTAssertFalse(engine.isRunning)
+
+        asleep = false
+        wakeDisplay()
+        XCTAssertTrue(engine.isRunning, "before anyone types")
+        XCTAssertFalse(engine.isIdlePaused)
+        lookWhenIdle(engine)
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertEqual(try XCTUnwrap(press(engine)), before, accuracy: 0.5)
+    }
+
+    /// If the display's waking is missed, the next key starts the engine.
+    func testAKeyStartsItWhateverTheDisplaySays() throws {
+        let engine = try engineOnBluetooth { true }
+        defer { engine.stop() }
+        let before = try XCTUnwrap(press(engine))
+        lookWhenIdle(engine)
+        XCTAssertFalse(engine.isRunning)
+        XCTAssertEqual(try XCTUnwrap(press(engine)), before, accuracy: 0.5)
+        XCTAssertTrue(engine.isRunning)
+    }
+
+    /// The Mac's own output pauses whether or not the display is asleep,
+    /// and waits for a key: it doesn't fade in.
+    func testOnTheMacsOwnOutputOnlyAKeyStartsItAgain() throws {
+        for asleep in [false, true] {
+            let engine = try engineOnBluetooth { asleep }
+            defer { engine.stop() }
+            engine.latencyInstead = 0.01
+            lookWhenIdle(engine)
+            XCTAssertTrue(engine.isIdlePaused)
+            wakeDisplay()
+            XCTAssertFalse(engine.isRunning, "nobody has typed")
+            XCTAssertNotNil(try press(engine))
+        }
+    }
+
+    /// The display waking starts only an engine it found paused: not one
+    /// that was turned off, or is asleep with the Mac.
+    func testTheDisplayWakingLeavesAStoppedEngineAlone() throws {
+        for stop in [{ $0.stop() }, { $0.systemWillSleep() }] as [(SoundEngine) -> Void] {
+            let engine = try engineOnBluetooth { true }
+            defer { engine.stop() }
+            lookWhenIdle(engine)
+            XCTAssertTrue(engine.isIdlePaused)
+            stop(engine)
+            wakeDisplay()
+            XCTAssertFalse(engine.isRunning)
+        }
+    }
+
     /// Sounds can come back while the Mac sleeps: a mute ends as the lid
     /// closes (the music stops, a call lets go of the microphone). The
     /// engine is started there and then, as it is whenever sounds come
