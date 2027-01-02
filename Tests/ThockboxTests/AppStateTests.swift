@@ -1505,6 +1505,59 @@ final class AutoMuteTests: XCTestCase {
         XCTAssertNil(state.automaticMute, "re-checked on unlock")
     }
 
+    /// Play Anyway is for one screen share: one that ends while sounds are
+    /// off doesn't leave the next one playing.
+    func testPlayAnywayEndsWithAShareThatEndsWhileSoundsAreOff() throws {
+        try XCTSkipUnless(ScreenCapture.isAvailable)
+        let state = AppState(defaults: defaults)
+        try state.engine.renderInMemory()
+        defer {
+            state.muteWhileSharing = false
+            state.enabled = false
+        }
+        var captured = true
+        state.isScreenCaptured = { captured }
+        state.enabled = true
+        state.muteWhileSharing = true
+        try XCTSkipUnless(state.automaticMute == .screenShared, "muted here")
+        state.playAnyway()
+        XCTAssertNil(state.automaticMute)
+
+        state.enabled = false
+        state.screenShareTimer?.fire()
+        XCTAssertTrue(state.isPlayingAnyway, "the same share goes on")
+        captured = false
+        state.screenShareTimer?.fire()
+        XCTAssertFalse(state.isPlayingAnyway)
+        XCTAssertFalse(state.watchesScreenShare, "nothing left to watch for")
+
+        captured = true
+        state.enabled = true
+        XCTAssertEqual(state.automaticMute, .screenShared)
+    }
+
+    /// A grant relaunches once; a revoke is shown, and looked at often
+    /// again until the grant is back.
+    func testAccessibilityGrantAndRevoke() {
+        let state = AppState(defaults: defaults)
+        defer { state.accessibilityTimer?.invalidate() }
+        var relaunches = 0
+        let relaunch = { relaunches += 1 }
+        state.checkAccessibility(trusted: false, relaunch: relaunch)
+        XCTAssertEqual(relaunches, 0)
+        state.checkAccessibility(trusted: true, relaunch: relaunch)
+        state.checkAccessibility(trusted: true, relaunch: relaunch)
+        XCTAssertEqual(relaunches, 1)
+        XCTAssertTrue(state.accessibilityTrusted)
+        XCTAssertEqual(state.accessibilityTimer?.timeInterval, 30)
+
+        state.checkAccessibility(trusted: false, relaunch: relaunch)
+        XCTAssertFalse(state.accessibilityTrusted)
+        XCTAssertEqual(state.accessibilityTimer?.timeInterval, 2)
+        state.checkAccessibility(trusted: true, relaunch: relaunch)
+        XCTAssertEqual(relaunches, 2)
+    }
+
     /// Typing speed uses localized digits and singular/plural wording.
     func testActivitySpeedTextFormatsSingularAndLocalizedDigits() {
         XCTAssertEqual(ActivityPage.speedText(1, locale: Locale(identifier: "en_US")), "1 word per minute")

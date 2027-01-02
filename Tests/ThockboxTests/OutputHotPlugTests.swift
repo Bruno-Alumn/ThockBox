@@ -480,4 +480,83 @@ final class OutputHotPlugTests: XCTestCase {
         XCTAssertFalse(state.engine.isRunning, "stopped instead of playing out loud on speakers")
         XCTAssertEqual(state.outputDeviceUID, "headphones", "the user's pick is kept")
     }
+
+    /// Headphones picked at 80%, over speakers at 25%, that failed to start
+    /// until the engine fell back. `failures` is how many starts still fail.
+    private func fallenBack(headphonesOnly: Bool, failures: Box) throws -> AppState {
+        struct Failed: Error {}
+        let mac = Mac([speakers, headphones])
+        let state = try state(on: mac)
+        state.saveVolume(0.25)
+        state.outputDeviceUID = "headphones"
+        state.saveVolume(0.8)
+        state.headphonesOnly = headphonesOnly
+        state.engine.retryDelay = 0.005
+        failures.count = 6
+        state.engine.startFailure = {
+            guard failures.count > 0 else { return nil }
+            failures.count -= 1
+            return Failed()
+        }
+        state.engine.outputConfigurationChanged()
+        XCTAssertTrue(wait { state.activeOutputUID == "speakers" })
+        return state
+    }
+
+    private final class Box { var count = 0 }
+
+    private func wait(until done: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(2)
+        while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        return done()
+    }
+
+    private func assertOnHeadphones(_ state: AppState, line: UInt = #line) {
+        XCTAssertEqual(state.engine.outputDeviceID, headphones.id, line: line)
+        XCTAssertEqual(state.activeOutputUID, "headphones", line: line)
+        XCTAssertEqual(state.volume, 0.8, accuracy: 0.001, line: line)
+        XCTAssertFalse(state.outputIsSpeaker, line: line)
+        XCTAssertNil(state.automaticMute, line: line)
+        XCTAssertTrue(state.engine.isRunning, line: line)
+    }
+
+    /// Sound that returns to the picked device after a fallback returns at
+    /// that device's volume, and not as if still on the speakers.
+    func testVolumeFollowsSoundBackAfterAFallback() throws {
+        let state = try fallenBack(headphonesOnly: false, failures: Box())
+        defer { state.enabled = false }
+        XCTAssertEqual(state.volume, 0.25, accuracy: 0.001)
+        state.enabled = false
+        state.enabled = true
+        assertOnHeadphones(state)
+    }
+
+    /// Muted on speakers by a fallback: turning sounds on, waking and Play
+    /// Anyway each try the picked headphones again.
+    func testAMutedFallbackIsTriedAgain() throws {
+        let again: [(AppState) -> Void] = [
+            { $0.enabled = false; $0.enabled = true }, { $0.macWoke() }, { $0.playAnyway() },
+        ]
+        for tryAgain in again {
+            let state = try fallenBack(headphonesOnly: true, failures: Box())
+            XCTAssertEqual(state.automaticMute, .speakers)
+            tryAgain(state)
+            assertOnHeadphones(state)
+            XCTAssertFalse(state.isPlayingAnyway)
+            state.enabled = false
+        }
+    }
+
+    /// Headphones that still don't start are given up on again, in silence.
+    func testAFallbackThatStillFailsMutesAgain() throws {
+        let failures = Box()
+        let state = try fallenBack(headphonesOnly: true, failures: failures)
+        defer { state.enabled = false }
+        failures.count = 20
+        state.macWoke()
+        XCTAssertTrue(wait { state.automaticMute == .speakers })
+        XCTAssertEqual(state.activeOutputUID, "speakers")
+        XCTAssertFalse(state.engine.isRunning)
+        XCTAssertEqual(state.outputDeviceUID, "headphones")
+    }
 }
