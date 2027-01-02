@@ -12,7 +12,8 @@ import IOKit.hid
 final class ConnectedKeyboards {
     private let port: IONotificationPortRef
     private var iterators: [io_iterator_t] = []
-    private let onChange: () -> Void
+    /// For tests, which say so themselves.
+    let onChange: () -> Void
 
     /// Calls back on the main queue when a keyboard comes or goes, until
     /// it's released. Tests watch for other devices: a keyboard can't be

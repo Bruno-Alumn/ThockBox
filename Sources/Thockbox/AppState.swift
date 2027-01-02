@@ -891,7 +891,7 @@ final class AppState: ObservableObject {
     var isScreenCaptured: () -> Bool = { ScreenCapture.isActive }
     private var microphoneMonitor: AudioActivityMonitor?
     private var mediaMonitor: AudioActivityMonitor?
-    private var keyboardMonitor: ConnectedKeyboards?
+    private(set) var keyboardMonitor: ConnectedKeyboards?
     /// The keyboards connected now (only kept while one is picked).
     private var connectedKeyboards: Set<String> = []
     private var calendarMonitor: CalendarMonitor?

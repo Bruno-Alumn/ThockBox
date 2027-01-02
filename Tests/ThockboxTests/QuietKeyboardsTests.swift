@@ -52,6 +52,23 @@ final class QuietKeyboardsTests: XCTestCase {
         XCTAssertNil(state.automaticMute, "no longer picked")
     }
 
+    /// macOS says what comes and goes, and is asked to only while a
+    /// keyboard is picked.
+    func testItWatchesOnlyWhileAKeyboardIsPicked() {
+        let desk = Desk(), state = makeState(at: desk)
+        XCTAssertNil(state.keyboardMonitor)
+        state.quietKeyboards = ["Keychron K2"]
+        let monitor = state.keyboardMonitor
+        XCTAssertNotNil(monitor)
+        desk.keyboards = ["Keychron K2"]
+        monitor?.onChange()
+        XCTAssertEqual(state.automaticMute, .keyboard("Keychron K2"))
+        state.quietKeyboards.insert("Ergodox")
+        XCTAssertTrue(state.keyboardMonitor === monitor, "one is enough")
+        state.quietKeyboards = []
+        XCTAssertNil(state.keyboardMonitor)
+    }
+
     /// Two picked ones at once: the status names one that's really there.
     func testTheStatusNamesAConnectedOne() {
         let desk = Desk()
