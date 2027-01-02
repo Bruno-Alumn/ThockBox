@@ -37,6 +37,24 @@ final class MediaAppsTests: XCTestCase {
         XCTAssertEqual(MediaApps.name("com.example.not-installed"), "com.example.not-installed")
     }
 
+    /// The Settings row is made again with every setting that changes: it
+    /// asks for an app's name once and keeps it.
+    func testTheSettingsRowLooksAnAppUpOnce() {
+        let lookup = AppLookup()
+        for id in ["com.apple.QuickTimePlayerX", "com.example.not-installed", "process:afplay", "process:"] {
+            for _ in 0..<3 { XCTAssertEqual(MediaApps.name(id, in: lookup), MediaApps.name(id)) }
+        }
+        XCTAssertEqual(lookup.lookups, 2, "a process has no app to look up")
+    }
+
+    /// The app lists are in order of the names they show, not of when an
+    /// app was added.
+    func testAppListsAreInOrderOfTheirNames() {
+        XCTAssertEqual(AppLookup().byName(["org.example.b", "com.apple.QuickTimePlayerX", "org.example.A"]),
+                       ["org.example.A", "org.example.b", "com.apple.QuickTimePlayerX"])
+        XCTAssertEqual(AppLookup().byName([]), [])
+    }
+
     /// The menu is made again whenever any setting changes, and an app's
     /// name comes from Launch Services: each app is named once, not again
     /// at every comparison while sorting and once more for its row.

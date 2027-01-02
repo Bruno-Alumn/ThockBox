@@ -30,6 +30,13 @@ enum SettingsTransfer {
         for key in keys {
             if let value = defaults.object(forKey: key) { values[key] = value }
         }
+        // A set a Focus picked is its own, and only for now: yours is the
+        // one that comes back after it, unless you chose another since.
+        if let data = defaults.data(forKey: "focusBefore"),
+           let before = try? JSONDecoder().decode(AppState.FocusBefore.self, from: data),
+           let picked = before.pickedPackID, picked == values["pack"] as? String {
+            values["pack"] = before.packID
+        }
         let used = setsUsed(by: values)
         let names = setNames.filter { used.contains($0.key) }
         if !names.isEmpty { values[setNamesEntry] = names }

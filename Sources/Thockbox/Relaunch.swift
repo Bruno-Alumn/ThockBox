@@ -42,19 +42,24 @@ enum Relaunch {
     /// file panel is open, leaving two copies of ThockBox running side by
     /// side. Abort any modal session and yield briefly back to the run loop
     /// so AppKit can unwind it, with a bounded fallback if it won't close.
-    private static func terminateNow(remainingAttempts: Int = 20) {
-        if NSApp?.modalWindow != nil, remainingAttempts > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                terminateNow(remainingAttempts: remainingAttempts - 1)
-            }
-            NSApp?.abortModal()
-        } else if NSApp?.modalWindow != nil {
-            AppState.shared.flushStats()
-            Updater.clearAway()
-            exit(0)
-        } else {
-            NSApp?.terminate(nil)
+    ///
+    /// What it asks of AppKit are parameters, so tests can answer.
+    static func terminateNow(remainingAttempts: Int = 20, retryDelay: TimeInterval = 0.05,
+                             isModal: @escaping () -> Bool = { NSApp?.modalWindow != nil },
+                             abortModal: @escaping () -> Void = { NSApp?.abortModal() },
+                             quit: @escaping () -> Void = { NSApp?.terminate(nil) },
+                             quitHard: @escaping () -> Void = {
+                                 AppState.shared.flushStats()
+                                 Updater.clearAway()
+                                 exit(0)
+                             }) {
+        guard isModal() else { return quit() }
+        guard remainingAttempts > 0 else { return quitHard() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay) {
+            terminateNow(remainingAttempts: remainingAttempts - 1, retryDelay: retryDelay, isModal: isModal,
+                         abortModal: abortModal, quit: quit, quitHard: quitHard)
         }
+        abortModal()
     }
 
     /// A new copy is on its way. A second click on a button that restarts

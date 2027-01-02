@@ -231,6 +231,41 @@ final class FocusFilterTests: XCTestCase {
         XCTAssertTrue(state.enabled)
     }
 
+    /// Sounds turned on during one Focus come back after a second that
+    /// turned them off again took over from it.
+    func testSoundsTurnedOnBetweenTwoFocusesComeBack() {
+        let state = makeState()
+        for timed in [false, true] {
+            if timed { state.turnOff(for: 3600) } else { state.turnOff() }
+            state.applyFocusFilter(soundsOn: false, packID: nil)
+            state.enabled = true
+            state.applyFocusFilter(soundsOn: false, packID: nil)
+            XCTAssertFalse(state.enabled)
+            state.applyFocusFilter(soundsOn: true, packID: nil)
+            XCTAssertTrue(state.enabled, "timed: \(timed)")
+            XCTAssertNil(state.offUntil)
+        }
+    }
+
+    /// Settings saved during a Focus have your set, not the Focus's.
+    func testSettingsSavedDuringAFocusHaveYourSet() throws {
+        let state = makeState()
+        try loadBundledSets(state)
+        func saved() throws -> String? {
+            let data = try SettingsTransfer.export(from: defaults)
+            return (try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])?["pack"] as? String
+        }
+        let ids = state.packs.map(\.id)
+        state.selectedPackID = ids[0]
+        state.applyFocusFilter(soundsOn: false, packID: nil)
+        XCTAssertEqual(try saved(), ids[0])
+        state.applyFocusFilter(soundsOn: true, packID: ids[1])
+        XCTAssertEqual(state.selectedPackID, ids[1])
+        XCTAssertEqual(try saved(), ids[0])
+        state.selectedPackID = ids[2]
+        XCTAssertEqual(try saved(), ids[2], "chosen by hand during it")
+    }
+
     // MARK: Catching up when ThockBox starts
 
     /// A Focus that turns sounds off ended while ThockBox wasn't running:

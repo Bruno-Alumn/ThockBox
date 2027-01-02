@@ -85,4 +85,24 @@ final class RelaunchTests: XCTestCase {
         Relaunch.now(app)
         XCTAssertEqual(opens, 1)
     }
+
+    /// An open alert or file panel is closed first: macOS ignores quitting
+    /// while one is up. One that won't close doesn't keep two copies running.
+    func testAnOpenAlertIsClosedBeforeQuitting() {
+        /// How often the alert was closed, and how ThockBox then quit, with
+        /// an alert that takes `needed` closings.
+        func quitting(_ needed: Int) -> (closed: Int, how: String?) {
+            var closed = 0, how: String?
+            let done = expectation(description: "quit")
+            Relaunch.terminateNow(remainingAttempts: 3, retryDelay: 0.001, isModal: { closed < needed },
+                                  abortModal: { closed += 1 },
+                                  quit: { how = "quit"; done.fulfill() },
+                                  quitHard: { how = "hard"; done.fulfill() })
+            wait(for: [done], timeout: 10)
+            return (closed, how)
+        }
+        XCTAssertTrue(quitting(0) == (0, "quit"), "nothing open")
+        XCTAssertTrue(quitting(2) == (2, "quit"), "an alert over a file panel")
+        XCTAssertTrue(quitting(.max) == (3, "hard"), "one that stays")
+    }
 }

@@ -219,6 +219,8 @@ private struct SoundPage: View {
                     state.toneX = 0
                     state.toneY = 0
                     state.pitchVariation = 60
+                    // The button dims as it's pressed and says nothing else.
+                    Announcement.say("Tone reset.")
                 }
                 .disabled(state.toneX == 0 && state.toneY == 0 && state.pitchVariation == 60)
                 .frame(maxWidth: .infinity, alignment: .trailing)

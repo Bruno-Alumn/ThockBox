@@ -3,6 +3,33 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.4.3
+
+- Fixed the volume after an output device that wouldn't start works again:
+  sound went back to the device you picked but kept the speakers' volume,
+  which could be far too loud in headphones.
+
+- Fixed ThockBox staying "Muted on speakers" after your headphones failed to
+  start once. Turning sounds on, or waking the Mac, now tries them again.
+
+- Fixed Play Anyway lasting into the next screen share when the first one
+  ended while sounds were off.
+
+- Fixed a muted place playing sounds again whenever macOS couldn't watch
+  it, though ThockBox had already found your Mac there.
+
+- Fixed sounds staying off after two Focuses in a row that turn them off,
+  when you had turned them on during the first.
+
+- Fixed settings exported during a Focus having the Focus's switch set in
+  place of yours.
+
+- Fixed the trackpad taps on sliders: each notch taps once, where some
+  tapped twice on the way down and 70% and 90% could be missed.
+
+- The Muted apps list is in order of name, and its remove button dims when
+  there's nothing to remove. VoiceOver says when Reset Tone is done.
+
 ## 2.4.2
 
 - Updates no longer accept a symbolic link disguised as the app in a disk

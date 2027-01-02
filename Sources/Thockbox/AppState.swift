@@ -33,6 +33,7 @@ final class AppState: ObservableObject {
                 beforeFocus = before
             }
             updateScreenShareWatch()
+            if enabled { retryPickedOutput() }
             syncEngineState()
             updateHeadTracking()
         }
@@ -104,9 +105,11 @@ final class AppState: ObservableObject {
             before.pickedPackID = packID
         }
         if !soundsOn {
-            if !before.turnedOff {
+            if !before.turnedOff || enabled {
                 // On/off as it is now, not as it was when an earlier Focus
                 // that only picked a set began: it may have changed since.
+                // Nor as before one that turned sounds off, if they were
+                // turned on again during it: they stayed off after both.
                 before.enabled = enabled
                 before.offUntil = offUntil
                 // Held from here. Only by the first Focus that turns sounds
@@ -261,7 +264,7 @@ final class AppState: ObservableObject {
         updateQuietTimer(now: now)
         idleMode.clamp(to: now)
         lookForIdling(now: now)
-        stats.rollOver()
+        stats.rollOver(now: now)
         resumeIfDue(now: now)
         // Set back, Play Anyway was chosen no later than now: it would hold
         // through every meeting until the clock was there again.
@@ -906,7 +909,8 @@ final class AppState: ObservableObject {
     private var scrollTicker = ScrollTicker()
     private(set) var screenLocked = false
     private var screenShared = false
-    private var screenShareTimer: Timer?
+    /// Readable so tests can fire it.
+    private(set) var screenShareTimer: Timer?
     /// Whether something captures the screen right now; tests replace it.
     var isScreenCaptured: () -> Bool = { ScreenCapture.isActive }
     private var microphoneMonitor: AudioActivityMonitor?
@@ -1207,8 +1211,8 @@ final class AppState: ObservableObject {
         if accessibilityTrusted != trusted { accessibilityTrusted = trusted }
     }
 
-    private func checkAccessibility() {
-        let trusted = Permissions.isTrusted
+    /// What macOS says, and the relaunch, are parameters for tests.
+    func checkAccessibility(trusted: Bool = Permissions.isTrusted, relaunch: () -> Void = { Relaunch.now() }) {
         setAccessibilityTrusted(trusted)
         guard trusted != wasTrusted else {
             // Waited long enough to look less often.
@@ -1219,7 +1223,7 @@ final class AppState: ObservableObject {
         wasTrusted = trusted
         if trusted {
             klog.notice("accessibility granted — relaunching")
-            Relaunch.now()
+            relaunch()
         } else {
             klog.notice("accessibility revoked")
             waitingForAccess = Date()
@@ -1704,7 +1708,7 @@ final class AppState: ObservableObject {
         // A sleep can span a whole quiet night or a day change: start
         // fresh rather than carry an override or yesterday's counts over.
         overriddenMutes = []
-        stats.rollOver()
+        stats.rollOver(now: now)
         resumeIfDue(now: now)
         rotateSetIfNewDay(now: now)
         updateQuietTimer(now: now)
@@ -1713,6 +1717,7 @@ final class AppState: ObservableObject {
         // The Mac may have moved, or a keyboard been unplugged, while asleep.
         placeMonitor?.macWoke()
         keyboardsChanged(now: now)
+        retryPickedOutput()
     }
 
     /// Waits for "No typing for" to run out. Internal for tests.
@@ -1750,11 +1755,13 @@ final class AppState: ObservableObject {
 
     /// Called from the screen lock/unlock notifications (and by tests).
     /// Screen capture has no notification, so it's checked every 2 s, and
-    /// only while the setting is on and sounds can play.
+    /// only while the setting is on and sounds can play. Also while a share
+    /// is being played through, with sounds off or the screen locked: its
+    /// end went unseen, and Play Anyway went on through the next one.
     private func updateScreenShareWatch() {
         screenShareTimer?.invalidate()
         screenShareTimer = nil
-        guard muteWhileSharing, enabled, !screenLocked, ScreenCapture.isAvailable else {
+        guard needsScreenShareWatch else {
             if !muteWhileSharing { setScreenShared(false) }
             return
         }
@@ -1763,10 +1770,16 @@ final class AppState: ObservableObject {
             guard let self else { timer.invalidate(); return }
             let shared = isScreenCaptured()
             if shared != screenShared { setScreenShared(shared) }
+            if !needsScreenShareWatch { updateScreenShareWatch() }
         }
         timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         screenShareTimer = timer
+    }
+
+    private var needsScreenShareWatch: Bool {
+        guard muteWhileSharing, ScreenCapture.isAvailable else { return false }
+        return (enabled && !screenLocked) || overriddenMutes.contains { $0.isSame(as: .screenShared) }
     }
 
     /// Internal so tests can set it.
@@ -2141,6 +2154,13 @@ final class AppState: ObservableObject {
         // speakers, or one that had left) and then restart a second time.
         if outputChangedWhileDisabled
             || (outputDeviceUID != nil && Self.needsReapply(target: outputTarget(), applied: appliedOutputDevice)) {
+            // Back on the picked device after a fallback: its volume, and
+            // whether it's a speaker, come back with it. They stayed the
+            // default's, so headphones played at the speakers' volume.
+            let target = outputTarget()
+            if let current = listOutputs().first(where: { $0.id == target }), current.uid != activeOutputUID {
+                followOutput(current)
+            }
             applyOutputDevice(starting: true)
             return
         }
@@ -2170,10 +2190,7 @@ final class AppState: ObservableObject {
         // speakers" mutes without starting audio on speakers, and spatial
         // mode doesn't restart the engine a second time right after.
         if let current = picked ?? devices.first(where: { $0.id == defaultOutput() }) {
-            watchDataSource(of: current.id)
-            let isSpeaker = playsOutLoud(current.id)
-            setActiveOutput(uid: current.uid, isSpeaker: isSpeaker)
-            setOutputIsSpeaker(isSpeaker)
+            followOutput(current)
         }
         // A picked device that was unplugged and comes back gets the sound
         // again; one that just left hands it to the default right away.
@@ -2192,10 +2209,26 @@ final class AppState: ObservableObject {
         let defaultID = defaultOutput()
         appliedOutputDevice = defaultID
         guard let current = listOutputs().first(where: { $0.id == defaultID }) else { return }
+        followOutput(current)
+    }
+
+    /// The volume, the speakers check and spatial audio go by `current`.
+    private func followOutput(_ current: AudioDevices.Device) {
         watchDataSource(of: current.id)
         let isSpeaker = playsOutLoud(current.id)
         setActiveOutput(uid: current.uid, isSpeaker: isSpeaker)
         setOutputIsSpeaker(isSpeaker)
+    }
+
+    /// Tries the picked device again after a fallback to speakers that are
+    /// muted. Nothing else would: the mute keeps the engine from being
+    /// started, and headphones that worked again stayed "Muted on speakers"
+    /// until a device came or went. Only then, when keys are silent anyway:
+    /// a device that still fails takes a while to be given up on.
+    private func retryPickedOutput() {
+        guard headphonesOnly, outputIsSpeaker, outputDeviceUID != nil,
+              Self.needsReapply(target: outputTarget(), applied: appliedOutputDevice) else { return }
+        outputRouteChanged()
     }
 
     private func watchDataSource(of device: AudioDeviceID) {

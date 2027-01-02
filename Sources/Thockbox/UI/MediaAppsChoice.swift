@@ -6,14 +6,20 @@ enum MediaApps {
     /// The app's name from its bundle ID, or the process name for one
     /// without a bundle.
     static func name(_ bundleID: String) -> String {
-        if bundleID.hasPrefix(AudioActivityMonitor.processPrefix) {
-            let process = bundleID.dropFirst(AudioActivityMonitor.processPrefix.count)
-            return process.isEmpty ? "Other audio" : String(process)
-        }
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
-            return bundleID
-        }
-        return MutedAppsList.appName(url)
+        processName(bundleID)
+            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map(MutedAppsList.appName)
+            ?? bundleID
+    }
+
+    /// The same, from names already looked up.
+    static func name(_ bundleID: String, in lookup: AppLookup) -> String {
+        processName(bundleID) ?? lookup.app(bundleID).name
+    }
+
+    private static func processName(_ id: String) -> String? {
+        guard id.hasPrefix(AudioActivityMonitor.processPrefix) else { return nil }
+        let process = id.dropFirst(AudioActivityMonitor.processPrefix.count)
+        return process.isEmpty ? "Other audio" : String(process)
     }
 
     /// The apps the menu lists, in order of their names. Each is named
@@ -43,11 +49,13 @@ enum MediaApps {
 /// plus any already ignored, so an app can be let back in.
 struct MediaAppsChoice: View {
     @ObservedObject var state: AppState
+    // Kept: the row is made again whenever any setting changes.
+    @State private var lookup = AppLookup()
 
     var body: some View {
-        let apps = MediaApps.listed(state.playingApps.union(state.ignoredMediaApps), name: MediaApps.name)
+        let apps = MediaApps.listed(state.playingApps.union(state.ignoredMediaApps)) { MediaApps.name($0, in: lookup) }
         let summary = MediaApps.summary(playing: state.playingApps, ignored: state.ignoredMediaApps) { id in
-            apps.first { $0.id == id }?.name ?? MediaApps.name(id)
+            apps.first { $0.id == id }?.name ?? MediaApps.name(id, in: lookup)
         }
         LabeledContent("Playing now") {
             Menu {

@@ -13,6 +13,21 @@ final class SliderDetentsTests: XCTestCase {
         XCTAssertTrue(crossed(0.62, 0.58), "moving down too")
     }
 
+    /// Stopping on a notch and then moving on is one tap, whichever way.
+    /// Going down it was two, and some notches were missed going up: 70%
+    /// made from a Float is a hair below seven tenths.
+    func testEachNotchTapsOnce() {
+        for notch in stride(from: Float(10), through: 90, by: 10) {
+            let on = Double(notch / 100)
+            XCTAssertTrue(crossed(on - 0.05, on), "up to \(notch)%")
+            XCTAssertFalse(crossed(on, on + 0.05), "on from \(notch)%")
+            XCTAssertTrue(crossed(on + 0.05, on), "down to \(notch)%")
+            XCTAssertFalse(crossed(on, on - 0.05), "further down from \(notch)%")
+        }
+        XCTAssertTrue(crossed(0.1, 0, -1...1, step: 1))
+        XCTAssertFalse(crossed(0, -0.1, -1...1, step: 1), "a tone leaving the middle")
+    }
+
     func testTheEndsTap() {
         XCTAssertTrue(crossed(0.05, 0))
         XCTAssertTrue(crossed(0.97, 1))

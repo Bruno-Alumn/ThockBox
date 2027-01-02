@@ -149,7 +149,7 @@ struct OutputDevicePicker: View {
             if let uid = state.outputDeviceUID, uid == state.unresponsiveOutputUID {
                 Text("\(state.outputDeviceName ?? "This device") isn't responding. ThockBox plays through the system output until it does.")
             } else if latencyMs >= 40 {
-                Text("Delays sound by about \(latencyMs) ms, typical for Bluetooth.")
+                Text("Delays sound by about \(latencyMs.formatted()) ms, typical for Bluetooth.")
             }
         }
         .onAppear { startWatching() }
@@ -296,6 +296,13 @@ final class AppLookup {
         found[bundleID] = (app, now)
         return app
     }
+
+    /// The apps in order of their names, as the lists show them.
+    func byName(_ bundleIDs: [String]) -> [String] {
+        bundleIDs.map { (id: $0, name: app($0).name) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            .map(\.id)
+    }
 }
 
 /// The apps ThockBox stays quiet in: a standard list with + and − below.
@@ -306,10 +313,10 @@ struct MutedAppsList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            List(state.mutedApps, id: \.self, selection: $selection) { id in
+            List(lookup.byName(state.mutedApps), id: \.self, selection: $selection) { id in
                 let app = lookup.app(id)
                 Label {
-                    Text(app.name)
+                    Text(app.name).lineLimit(1)
                 } icon: {
                     Image(nsImage: app.icon)
                         .resizable()
@@ -333,7 +340,8 @@ struct MutedAppsList: View {
                 Button(action: removeSelection) {
                     Image(systemName: "minus").frame(width: 20, height: 20).contentShape(Rectangle())
                 }
-                .disabled(selection.isEmpty)
+                // An app let go from the menu bar stays selected here.
+                .disabled(selection.isDisjoint(with: state.mutedApps))
                 .help("Remove the selected apps")
                 .accessibilityLabel("Remove Selected Apps")
             }

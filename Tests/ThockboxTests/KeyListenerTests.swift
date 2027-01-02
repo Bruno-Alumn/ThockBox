@@ -14,6 +14,7 @@ private final class TestInput: InputSource {
     private(set) var global: [Int: NSEvent.EventTypeMask] = [:]
     private(set) var local: [Int: NSEvent.EventTypeMask] = [:]
     private(set) var localHandlers: [Int: (NSEvent) -> NSEvent?] = [:]
+    private(set) var globalHandlers: [Int: (NSEvent) -> Void] = [:]
     private var made = 0
 
     func makeKeyTap(_ keys: CGEventMask, _ callback: @escaping CGEventTapCallBack,
@@ -33,6 +34,7 @@ private final class TestInput: InputSource {
     func addGlobalMonitor(_ events: NSEvent.EventTypeMask, _ handler: @escaping (NSEvent) -> Void) -> Any? {
         made += 1
         global[made] = events
+        globalHandlers[made] = handler
         return made
     }
 
@@ -46,6 +48,7 @@ private final class TestInput: InputSource {
     func removeMonitor(_ monitor: Any) {
         guard let monitor = monitor as? Int else { return XCTFail("not one of these: \(monitor)") }
         localHandlers.removeValue(forKey: monitor)
+        globalHandlers.removeValue(forKey: monitor)
         let known = global.removeValue(forKey: monitor) != nil || local.removeValue(forKey: monitor) != nil
         XCTAssertTrue(known, "removed twice")
     }
@@ -78,6 +81,58 @@ final class KeyListenerTests: XCTestCase {
         listener.stop()
         XCTAssertEqual(input.global, [:])
         XCTAssertEqual(input.local, [:])
+    }
+
+    /// What the monitors then hear: the same as the tap would.
+    func testMonitorsHearWhatATapDoes() throws {
+        let input = TestInput(), listener = KeyListener()
+        defer { listener.stop() }
+        input.allowsTap = false
+        var heard: [String] = []
+        listener.handler = { event in
+            switch event {
+            case .keyDown(let code, let isRepeat, _): heard.append("\(code) \(isRepeat ? "again" : "down")")
+            case .keyUp(let code): heard.append("\(code) up")
+            case .mouseDown: heard.append("click")
+            case .mouseUp: heard.append("let go")
+            default: heard.append("other")
+            }
+        }
+        listener.start(hearing: input)
+        let keys = try XCTUnwrap(input.globalHandlers.first { input.global[$0.key] == Self.keys }?.value)
+
+        func key(_ type: NSEvent.EventType, _ code: UInt16, flags: NSEvent.ModifierFlags = [], again: Bool = false) throws {
+            keys(try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0,
+                                                windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                                isARepeat: again, keyCode: code)))
+        }
+        try key(.keyDown, 0)
+        try key(.keyDown, 0, again: true)
+        try key(.keyUp, 0)
+        XCTAssertEqual(heard, ["0 down", "0 again", "0 up"])
+
+        // Left and right Shift, by the bit each has. Caps Lock only latches.
+        heard = []
+        let left = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.shift.rawValue | 0x0002)
+        let both = NSEvent.ModifierFlags(rawValue: left.rawValue | 0x0004)
+        try key(.flagsChanged, 56, flags: left)
+        try key(.flagsChanged, 60, flags: both)
+        try key(.flagsChanged, 60, flags: left)
+        try key(.flagsChanged, 56)
+        try key(.flagsChanged, 57, flags: .capsLock)
+        try key(.flagsChanged, 57)
+        XCTAssertEqual(heard, ["56 down", "60 down", "60 up", "56 up", "57 down", "57 down"])
+
+        // Every mouse button, once mouse sounds are on.
+        heard = []
+        listener.listensToMouse = true
+        let mouse = try XCTUnwrap(input.globalHandlers.first { input.global[$0.key] != Self.keys }?.value)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                     .otherMouseDown, .otherMouseUp] {
+            mouse(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+                                                   windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        XCTAssertEqual(heard, ["click", "let go", "click", "let go", "click", "let go"])
     }
 
     /// macOS switches a tap off when ThockBox is slow to answer, or for a
@@ -170,6 +225,14 @@ final class KeyListenerTests: XCTestCase {
             windowNumber: statusWindow.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
         XCTAssertNil(handler(optionDown), "option-click on status item is handled")
         XCTAssertEqual(optionClicks, 1)
+        func up() throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseUp, location: .zero, modifierFlags: .option, timestamp: 0.1,
+                windowNumber: statusWindow.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0))
+        }
+        XCTAssertNil(handler(try up()), "its own mouse-up doesn't open the menu")
+        XCTAssertNotNil(handler(try up()), "only that one")
+        XCTAssertNil(handler(optionDown))
 
         // Mouse-up is lost; next interaction is a normal click in a regular window.
         let normalDown = try XCTUnwrap(NSEvent.mouseEvent(
