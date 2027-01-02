@@ -620,9 +620,11 @@ final class AppState: ObservableObject {
         // A set a Focus picked plays until the Focus ends, and then the
         // day's does. Going on from the Focus's, a Focus that's on every
         // midnight gave every day the same set.
-        if var before = beforeFocus, before.pickedPackID == selectedPackID, let next = packID(after: before.packID) {
-            before.packID = next
-            beforeFocus = before
+        if var before = beforeFocus, before.pickedPackID == selectedPackID {
+            if let next = packID(after: before.packID) ?? packID(after: currentPack?.id) {
+                before.packID = next
+                beforeFocus = before
+            }
             return
         }
         // Nobody asked for this change just now: no sample click at midnight.
@@ -908,6 +910,8 @@ final class AppState: ObservableObject {
     private var microphoneMonitor: AudioActivityMonitor?
     private var mediaMonitor: AudioActivityMonitor?
     private(set) var keyboardMonitor: ConnectedKeyboards?
+    /// Tests turn this off so they don't open an I/O Registry port on the Mac.
+    var watchesKeyboards = true
     /// The keyboards connected now (only kept while one is picked).
     private var connectedKeyboards: Set<String> = []
     private var calendarMonitor: CalendarMonitor?
@@ -1703,12 +1707,13 @@ final class AppState: ObservableObject {
         overriddenMutes = []
         stats.rollOver()
         resumeIfDue(now: now)
-        rotateSetIfNewDay()
+        rotateSetIfNewDay(now: now)
         updateQuietTimer(now: now)
         // A timer doesn't count the time asleep, and "No typing for" does.
         lookForIdling(now: now)
-        // The Mac may have moved while asleep.
+        // The Mac may have moved, or a keyboard been unplugged, while asleep.
         placeMonitor?.macWoke()
+        keyboardsChanged(now: now)
     }
 
     /// Waits for "No typing for" to run out. Internal for tests.
@@ -1882,16 +1887,16 @@ final class AppState: ObservableObject {
     func watchKeyboards() {
         if quietKeyboards.isEmpty {
             keyboardMonitor = nil
-        } else if keyboardMonitor == nil {
+        } else if keyboardMonitor == nil, watchesKeyboards {
             keyboardMonitor = ConnectedKeyboards { [weak self] in self?.keyboardsChanged() }
         }
         keyboardsChanged()
     }
 
     /// Called when a keyboard comes or goes (and by tests).
-    func keyboardsChanged() {
+    func keyboardsChanged(now: Date = Date()) {
         connectedKeyboards = quietKeyboards.isEmpty ? [] : listKeyboards()
-        updateAutomaticMute()
+        updateAutomaticMute(now: now)
     }
 
     private func updateCalendarMonitor() {
@@ -2092,7 +2097,10 @@ final class AppState: ObservableObject {
         if muteWhileSharing && screenShared { reasons.append(.screenShared) }
         if muteWhileMedia && mediaPlaying { reasons.append(.media(mediaAppName)) }
         if headphonesOnly && outputIsSpeaker { reasons.append(.speakers) }
-        if let keyboard = quietKeyboards.intersection(connectedKeyboards).min() { reasons.append(.keyboard(keyboard)) }
+        if let keyboard = quietKeyboards.intersection(connectedKeyboards)
+            .min(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }) {
+            reasons.append(.keyboard(keyboard))
+        }
         if let frontApp, listMutes(frontApp.id) { reasons.append(.app(frontApp.name)) }
         if muteWhileGaming, let frontApp, frontApp.isGame { reasons.append(.game(frontApp.name)) }
         if let placeMute { reasons.append(placeMute) }

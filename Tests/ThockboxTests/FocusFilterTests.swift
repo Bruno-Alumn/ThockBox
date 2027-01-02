@@ -92,6 +92,15 @@ final class FocusFilterTests: XCTestCase {
         XCTAssertEqual(state.selectedPackID, sets[1])
         state.applyFocusFilter(soundsOn: true, packID: nil)
         XCTAssertEqual(state.selectedPackID, sets[1])
+
+        // If the set from before the Focus was deleted before midnight, the
+        // Focus still keeps its own set until it ends, then moves on cleanly.
+        state.selectedPackID = "deleted-user-set"
+        state.applyFocusFilter(soundsOn: true, packID: sets[2])
+        state.rotateSetIfNewDay(now: noon.addingTimeInterval(Double(sets.count + 1) * 86_400))
+        XCTAssertEqual(state.selectedPackID, sets[2], "active Focus keeps its set")
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertEqual(state.selectedPackID, sets[3 % sets.count])
     }
 
     /// The set a Focus picked is still changed back when it ends, but not

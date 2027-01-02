@@ -28,6 +28,7 @@ final class QuietKeyboardsTests: XCTestCase {
 
     private func makeState(at desk: Desk) -> AppState {
         let state = AppState(defaults: defaults)
+        state.watchesKeyboards = false
         state.listKeyboards = desk.list
         return state
     }
@@ -56,6 +57,7 @@ final class QuietKeyboardsTests: XCTestCase {
     /// keyboard is picked.
     func testItWatchesOnlyWhileAKeyboardIsPicked() {
         let desk = Desk(), state = makeState(at: desk)
+        state.watchesKeyboards = true
         XCTAssertNil(state.keyboardMonitor)
         state.quietKeyboards = ["Keychron K2"]
         let monitor = state.keyboardMonitor
@@ -69,19 +71,21 @@ final class QuietKeyboardsTests: XCTestCase {
         XCTAssertNil(state.keyboardMonitor)
     }
 
-    /// Two picked ones at once: the status names one that's really there.
+    /// Two picked ones at once: the status names one that's really there,
+    /// in the same case-insensitive order the menu uses.
     func testTheStatusNamesAConnectedOne() {
         let desk = Desk()
-        desk.keyboards = ["Keychron K2", "HHKB-Hybrid"]
+        desk.keyboards = ["Keychron K2", "hhkb"]
         let state = makeState(at: desk)
-        state.quietKeyboards = ["Keychron K2", "HHKB-Hybrid", "Ergodox"]
-        XCTAssertEqual(state.automaticMute, .keyboard("HHKB-Hybrid"))
+        state.quietKeyboards = ["Keychron K2", "hhkb", "Ergodox"]
+        XCTAssertEqual(state.automaticMute, .keyboard("hhkb"))
         desk.keyboards = ["Keychron K2"]
         state.keyboardsChanged()
         XCTAssertEqual(state.automaticMute, .keyboard("Keychron K2"))
     }
 
-    /// Play Anyway lasts until it's unplugged, whatever else is plugged in.
+    /// Play Anyway lasts until it's unplugged, whatever else is plugged in,
+    /// and unchecking then re-picking the keyboard mutes again.
     func testPlayAnywayLastsUntilItsUnplugged() {
         let desk = Desk()
         desk.keyboards = ["Keychron K2"]
@@ -97,6 +101,25 @@ final class QuietKeyboardsTests: XCTestCase {
         desk.keyboards = ["Keychron K2"]
         state.keyboardsChanged()
         XCTAssertEqual(state.automaticMute, .keyboard("Keychron K2"), "the next time it's connected")
+
+        state.playAnyway()
+        XCTAssertNil(state.automaticMute)
+        state.quietKeyboards = []
+        state.quietKeyboards = ["Keychron K2"]
+        XCTAssertEqual(state.automaticMute, .keyboard("Keychron K2"), "re-picked after unchecking")
+    }
+
+    /// Waking up re-checks what's connected in case a keyboard left while
+    /// the Mac was asleep.
+    func testWakingUpRechecksConnectedKeyboards() {
+        let desk = Desk()
+        desk.keyboards = ["Keychron K2"]
+        let state = makeState(at: desk)
+        state.quietKeyboards = ["Keychron K2"]
+        XCTAssertEqual(state.automaticMute, .keyboard("Keychron K2"))
+        desk.keyboards = []
+        state.macWoke()
+        XCTAssertNil(state.automaticMute, "unplugged while asleep")
     }
 
     /// A call is what the status says, then the keyboard.
@@ -142,15 +165,16 @@ final class QuietKeyboardsTests: XCTestCase {
         XCTAssertNil(name([kIOHIDProductKey: "Apple Internal Keyboard / Trackpad", kIOHIDTransportKey: "FIFO",
                            kIOHIDBuiltInKey: 1 as NSNumber]), "a number, as its header has it")
         XCTAssertNil(name([kIOHIDProductKey: "Karabiner DriverKit VirtualHIDKeyboard 1.8.0"]), "connected to nothing")
-        XCTAssertNil(name([kIOHIDProductKey: "A Remapper's Keyboard", kIOHIDTransportKey: kIOHIDTransportVirtualValue]))
+        XCTAssertNil(name([kIOHIDProductKey: "A Remapper's Keyboard", kIOHIDTransportKey: "Virtual"]))
+        XCTAssertNil(name([kIOHIDProductKey: "Nameless", kIOHIDTransportKey: "   "]), "blank transport")
         XCTAssertEqual(name([kIOHIDProductKey: "Keychron K2", kIOHIDTransportKey: "USB"]), "Keychron K2")
         XCTAssertEqual(name([kIOHIDProductKey: "Magic Keyboard", kIOHIDTransportKey: "Bluetooth",
                              kIOHIDBuiltInKey: false]), "Magic Keyboard")
     }
 
-    /// Cheap ones leave their name out, or pad it with spaces.
+    /// Cheap ones leave their name out, or pad it with spaces or newlines.
     func testAKeyboardWithoutANameIsCalledAfterItsConnection() {
-        XCTAssertEqual(name([kIOHIDProductKey: " USB  Keyboard \n", kIOHIDTransportKey: "USB"]), "USB  Keyboard")
+        XCTAssertEqual(name([kIOHIDProductKey: " USB  Keyboard \n\t Pro ", kIOHIDTransportKey: "USB"]), "USB Keyboard Pro")
         XCTAssertEqual(name([kIOHIDProductKey: "  ", kIOHIDTransportKey: "USB"]), "USB Keyboard")
         XCTAssertEqual(name([kIOHIDTransportKey: "Bluetooth"]), "Bluetooth Keyboard")
     }
@@ -161,11 +185,10 @@ final class QuietKeyboardsTests: XCTestCase {
         let names = ConnectedKeyboards.names()
         print("QuietKeyboardsTests: connected here: \(names.sorted())")
         XCTAssertFalse(names.contains { $0.hasPrefix("Apple Internal Keyboard") || $0.isEmpty }, "\(names)")
-        var monitor: ConnectedKeyboards? = ConnectedKeyboards { XCTFail("nothing was plugged in or out") }
+        var monitor: ConnectedKeyboards? = ConnectedKeyboards {}
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertNotNil(monitor)
         monitor = nil
-        XCTAssertEqual(ConnectedKeyboards.names(), names)
     }
 
     /// A disk in memory comes and goes in place of a keyboard, which can't

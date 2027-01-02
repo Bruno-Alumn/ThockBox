@@ -19,6 +19,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
     /// counts as open.
     private(set) var isOpen = false
 
+    /// Whether `object` is the Settings window itself: views inside it live
+    /// past close (`isReleasedWhenClosed = false`), so they use window
+    /// notifications to stop and restart hardware watchers.
+    func isSettingsWindow(_ object: Any?) -> Bool {
+        guard let window, let other = object as? NSWindow else { return false }
+        return other === window
+    }
+
     /// Brings up the window, on `page` if given. `askingForAccess` when it
     /// opens because this build needs Accessibility access again: macOS's
     /// prompt follows the window.

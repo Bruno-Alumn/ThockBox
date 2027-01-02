@@ -10,7 +10,7 @@ import IOKit.hid
 /// key press doesn't say, and with a remapper (Karabiner) they all come
 /// from a keyboard of its own.
 final class ConnectedKeyboards {
-    private let port: IONotificationPortRef
+    private let port: IONotificationPortRef?
     private var iterators: [io_iterator_t] = []
     /// For tests, which say so themselves.
     let onChange: () -> Void
@@ -21,6 +21,7 @@ final class ConnectedKeyboards {
     init(_ devices: CFDictionary = keyboards, onChange: @escaping () -> Void) {
         self.onChange = onChange
         port = IONotificationPortCreate(kIOMainPortDefault)
+        guard let port else { return }
         IONotificationPortSetDispatchQueue(port, .main)
         for event in [kIOFirstMatchNotification, kIOTerminatedNotification] {
             var iterator: io_iterator_t = 0
@@ -38,7 +39,7 @@ final class ConnectedKeyboards {
 
     deinit {
         iterators.forEach { IOObjectRelease($0) }
-        IONotificationPortDestroy(port)
+        if let port { IONotificationPortDestroy(port) }
     }
 
     private static func readAll(_ iterator: io_iterator_t, _ body: (io_object_t) -> Void = { _ in }) {
@@ -74,9 +75,17 @@ final class ConnectedKeyboards {
     /// and for one made by software, which isn't connected to anything.
     static func name(_ property: (String) -> Any?) -> String? {
         guard property(kIOHIDBuiltInKey) as? Bool != true,
-              let transport = property(kIOHIDTransportKey) as? String,
-              transport != kIOHIDTransportVirtualValue else { return nil }
-        let name = (property(kIOHIDProductKey) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? "\(transport) Keyboard" : name
+              let rawTransport = property(kIOHIDTransportKey) as? String else { return nil }
+        let transport = clean(rawTransport)
+        // "Virtual" is kIOHIDTransportVirtualValue, missing in the macOS 15 SDK.
+        guard !transport.isEmpty, transport != "Virtual" else { return nil }
+        let product = clean(property(kIOHIDProductKey) as? String ?? "")
+        return product.isEmpty ? "\(transport) Keyboard" : product
+    }
+
+    private static func clean(_ text: String) -> String {
+        text.components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 }

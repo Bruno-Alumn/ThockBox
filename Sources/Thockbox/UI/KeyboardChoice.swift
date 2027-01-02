@@ -29,9 +29,11 @@ struct KeyboardChoice: View {
     @State private var connected: Set<String> = []
     @State private var monitor: ConnectedKeyboards?
 
+    private var summary: String { QuietKeyboards.summary(state.quietKeyboards) }
+
     var body: some View {
         LabeledContent("Another keyboard is connected") {
-            Menu(QuietKeyboards.summary(state.quietKeyboards)) {
+            Menu {
                 let keyboards = QuietKeyboards.listed(connected: connected, picked: state.quietKeyboards)
                 if keyboards.isEmpty {
                     Text("No Other Keyboards Connected")
@@ -44,13 +46,36 @@ struct KeyboardChoice: View {
                             else { state.quietKeyboards.remove(keyboard.name) }
                         }))
                 }
+            } label: {
+                Text(summary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            .fixedSize()
+            .accessibilityLabel("Another keyboard is connected")
+            .accessibilityValue(summary)
+            .help(state.quietKeyboards.count > 1
+                  ? state.quietKeyboards.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.joined(separator: ", ")
+                  : "")
         }
-        .onAppear {
-            connected = state.listKeyboards()
-            monitor = ConnectedKeyboards { connected = state.listKeyboards() }
+        .onAppear { startWatching() }
+        .onDisappear { stopWatching() }
+        // Closing Settings keeps this view alive (isReleasedWhenClosed = false),
+        // so stop watching on close and re-arm + refresh on reopen.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            if MainWindow.shared.isSettingsWindow(note.object) { stopWatching() }
         }
-        .onDisappear { monitor = nil }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if MainWindow.shared.isSettingsWindow(note.object) { startWatching() }
+        }
+    }
+
+    private func startWatching() {
+        connected = state.listKeyboards()
+        guard monitor == nil, state.watchesKeyboards else { return }
+        monitor = ConnectedKeyboards { connected = state.listKeyboards() }
+    }
+
+    private func stopWatching() {
+        monitor = nil
     }
 }
