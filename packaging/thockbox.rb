@@ -2,8 +2,8 @@
 # Bruno-Alumn/homebrew-thockbox (Casks/thockbox.rb); this copy is the source.
 # `make cask` sets the version and sha256 from the release disk image.
 cask "thockbox" do
-  version "2.3.17"
-  sha256 "bb10499f3645b570859c8b6917e1d9b32d1b82a650447c6727df5ba61095d19b"
+  version "2.4.0"
+  sha256 "004bb30e31c344dc1afe24bf616d33c83629ae81c740d79ab04c8547762835ce"
 
   url "https://github.com/Bruno-Alumn/ThockBox/releases/download/v#{version}/ThockBox-#{version}.dmg"
   name "ThockBox"
