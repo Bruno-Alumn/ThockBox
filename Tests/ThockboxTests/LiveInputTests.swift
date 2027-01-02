@@ -64,7 +64,7 @@ final class LiveInputTests: XCTestCase {
     /// that the display is, and when it no longer is.
     func testTheEngineFollowsTheDisplaysSleep() throws {
         #if arch(x86_64)
-        throw XCTSkip("the display of GitHub's Intel Macs never sleeps")
+        try XCTSkipIf(true, "the display of GitHub's Intel Macs never sleeps")
         #endif
         func run(_ tool: String, _ arguments: String...) throws {
             try Process.run(URL(fileURLWithPath: tool), arguments: arguments).waitUntilExit()
