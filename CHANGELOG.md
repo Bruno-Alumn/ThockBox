@@ -3,6 +3,13 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.4.0
+
+- ThockBox can be quiet while a keyboard that clicks by itself is
+  connected, and play again once it's unplugged or out of reach. Pick it
+  under Settings › Muting › Another keyboard is connected. ThockBox goes by
+  what's connected: the Mac's own keys are quiet meanwhile too.
+
 ## 2.3.17
 
 - ThockBox no longer keeps your Mac awake once the display is asleep. With
