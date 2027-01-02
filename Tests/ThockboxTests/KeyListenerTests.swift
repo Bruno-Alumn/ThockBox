@@ -54,6 +54,7 @@ final class KeyListenerTests: XCTestCase {
     /// mouse sounds off nothing to their clicks.
     func testKeysComeFromTheTap() {
         let input = TestInput(), listener = KeyListener()
+        defer { listener.stop() }
         listener.start(hearing: input)
         XCTAssertTrue(listener.usesKeyTap)
         XCTAssertEqual(input.tappedKeys, [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(0) { $0 | 1 << $1.rawValue })
@@ -96,6 +97,7 @@ final class KeyListenerTests: XCTestCase {
 
     func testStoppingGivesEverythingBack() throws {
         let input = TestInput(), listener = KeyListener()
+        defer { listener.stop() }
         listener.listensToMouse = true
         listener.start(hearing: input)
         let tap = try XCTUnwrap(input.tap)
@@ -119,6 +121,7 @@ final class KeyListenerTests: XCTestCase {
 
     func testScrollingIsHeardOnlyForItsSounds() {
         let input = TestInput(), listener = KeyListener()
+        defer { listener.stop() }
         listener.start(hearing: input)
         listener.listensToScroll = true
         XCTAssertEqual(Array(input.global.values), [.scrollWheel])
