@@ -113,8 +113,16 @@ final class SoundEngine {
     /// silent or not, macOS doesn't let the Mac go to sleep by itself.
     static let idlePauseDelay: TimeInterval = 30
     private var lastSound = Date()
-    private(set) var isIdlePaused = false
+    private(set) var isIdlePaused = false {
+        didSet {
+            guard !isIdlePaused else { return }
+            displayTimer?.invalidate()
+            displayTimer = nil
+        }
+    }
     private var idleTimer: Timer?
+    /// Runs while the engine is paused for a display that's asleep.
+    private var displayTimer: Timer?
     /// For tests.
     var looksForIdling: Bool { idleTimer != nil }
 
@@ -207,12 +215,6 @@ final class SoundEngine {
             queue: .main
         ) { [weak self] _ in
             self?.systemDidWake()
-        }
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.screensDidWakeNotification, object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.displayDidWake()
         }
     }
 
@@ -404,18 +406,34 @@ final class SoundEngine {
     func pauseIfIdle(now: Date = Date()) {
         if !engine.isRunning || now.timeIntervalSince(lastPlaced) >= Self.idlePauseDelay { spatialInUse = false }
         guard engine.isRunning, !isIdlePaused,
-              now.timeIntervalSince(lastSound) >= Self.idlePauseDelay,
-              !outputFadesIn || displayIsAsleep() else { return }
+              now.timeIntervalSince(lastSound) >= Self.idlePauseDelay else { return }
+        let fadesIn = outputLatency >= 0.05
+        guard !fadesIn || displayIsAsleep() else { return }
         engine.pause()
         isIdlePaused = true
         stopIdleTimer()
+        if fadesIn { resumeWithDisplay() }
     }
 
-    /// The display is on again, and whoever woke it may type next: an
-    /// output that fades in is started before they do.
-    private func displayDidWake() {
-        if isIdlePaused, outputFadesIn { resumeFromIdle() }
+    /// Whoever wakes the display may type next, so an output that fades in
+    /// is started again as soon as it's on. That has to be looked for:
+    /// macOS 15 says when the display wakes, macOS 26 doesn't (the
+    /// workspace's `screensDidWakeNotification`, tried on both).
+    private func resumeWithDisplay() {
+        let timer = Timer(timeInterval: displayLook, repeats: true) { [weak self] _ in
+            guard let self, !self.displayIsAsleep() else { return }
+            self.resumeFromIdle()
+        }
+        timer.tolerance = displayLook / 2
+        RunLoop.main.add(timer, forMode: .common)
+        displayTimer = timer
     }
+
+    /// How often that is. Tests look more often.
+    var displayLook: TimeInterval = 2
+
+    /// Whether the display is asleep. Tests say so themselves.
+    var displayIsAsleep: () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
 
     /// The engine can report running while no voice is rendered. The output
     /// node's clock advances even then (and reading it can wait 5 s), so
@@ -547,16 +565,9 @@ final class SoundEngine {
         latencyInstead ?? engine.outputNode.presentationLatency
     }
 
-    /// Whether the output loses the first keys after a pause, as Bluetooth
-    /// does (see `idlePauseDelay`).
-    private var outputFadesIn: Bool { outputLatency >= 0.05 }
-
     /// The latency a test says the output has: Bluetooth headphones can't
     /// be connected on cue. Nothing in the app sets it.
     var latencyInstead: TimeInterval?
-
-    /// Whether the display is asleep. Tests say so themselves.
-    var displayIsAsleep: () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
 
     private func configureSpatial() {
         let running = engine.isRunning

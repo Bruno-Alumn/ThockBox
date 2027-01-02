@@ -113,6 +113,7 @@ final class SleepWakeTests: XCTestCase {
         let engine = try engine()
         engine.latencyInstead = 0.2
         engine.displayIsAsleep = asleep
+        engine.displayLook = 0.01
         return engine
     }
 
@@ -121,8 +122,9 @@ final class SleepWakeTests: XCTestCase {
         engine.pauseIfIdle(now: Date().addingTimeInterval(SoundEngine.idlePauseDelay + 1))
     }
 
-    private func wakeDisplay() {
-        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+    /// Time for a paused engine to look at the display, several times over.
+    private func letItLook() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     }
 
     /// On Bluetooth the engine keeps running between keys, which also keeps
@@ -141,6 +143,7 @@ final class SleepWakeTests: XCTestCase {
         XCTAssertTrue(engine.isRunning, "a key was pressed just now")
         lookWhenIdle(engine)
         XCTAssertTrue(engine.isIdlePaused)
+        letItLook()
         XCTAssertFalse(engine.isRunning, "nothing keeps the Mac awake")
 
         // The output changing starts the engine, until the next look.
@@ -150,7 +153,7 @@ final class SleepWakeTests: XCTestCase {
         XCTAssertFalse(engine.isRunning)
 
         asleep = false
-        wakeDisplay()
+        letItLook()
         XCTAssertTrue(engine.isRunning, "before anyone types")
         XCTAssertFalse(engine.isIdlePaused)
         lookWhenIdle(engine)
@@ -158,42 +161,51 @@ final class SleepWakeTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(press(engine)), before, accuracy: 0.5)
     }
 
-    /// If the display's waking is missed, the next key starts the engine.
+    /// A key starts it there and then, whatever the display says, and ends
+    /// the looking.
     func testAKeyStartsItWhateverTheDisplaySays() throws {
-        let engine = try engineOnBluetooth { true }
+        var looks = 0
+        let engine = try engineOnBluetooth { looks += 1; return true }
         defer { engine.stop() }
         let before = try XCTUnwrap(press(engine))
         lookWhenIdle(engine)
+        letItLook()
         XCTAssertFalse(engine.isRunning)
+        XCTAssertGreaterThan(looks, 2)
         XCTAssertEqual(try XCTUnwrap(press(engine)), before, accuracy: 0.5)
         XCTAssertTrue(engine.isRunning)
+        looks = 0
+        letItLook()
+        XCTAssertEqual(looks, 0)
     }
 
-    /// The Mac's own output pauses whether or not the display is asleep,
-    /// and waits for a key: it doesn't fade in.
+    /// The Mac's own output doesn't fade in: it pauses whether or not the
+    /// display is asleep, waits for a key, and nothing looks at the display.
     func testOnTheMacsOwnOutputOnlyAKeyStartsItAgain() throws {
-        for asleep in [false, true] {
-            let engine = try engineOnBluetooth { asleep }
-            defer { engine.stop() }
-            engine.latencyInstead = 0.01
-            lookWhenIdle(engine)
-            XCTAssertTrue(engine.isIdlePaused)
-            wakeDisplay()
-            XCTAssertFalse(engine.isRunning, "nobody has typed")
-            XCTAssertNotNil(try press(engine))
-        }
+        var looks = 0
+        let engine = try engineOnBluetooth { looks += 1; return false }
+        defer { engine.stop() }
+        engine.latencyInstead = 0.01
+        lookWhenIdle(engine)
+        XCTAssertTrue(engine.isIdlePaused)
+        letItLook()
+        XCTAssertFalse(engine.isRunning, "nobody has typed")
+        XCTAssertEqual(looks, 0)
+        XCTAssertNotNil(try press(engine))
     }
 
-    /// The display waking starts only an engine it found paused: not one
-    /// that was turned off, or is asleep with the Mac.
+    /// The display waking starts only an engine that is paused: not one
+    /// that was turned off meanwhile, or is asleep with the Mac.
     func testTheDisplayWakingLeavesAStoppedEngineAlone() throws {
         for stop in [{ $0.stop() }, { $0.systemWillSleep() }] as [(SoundEngine) -> Void] {
-            let engine = try engineOnBluetooth { true }
+            var asleep = true
+            let engine = try engineOnBluetooth { asleep }
             defer { engine.stop() }
             lookWhenIdle(engine)
             XCTAssertTrue(engine.isIdlePaused)
             stop(engine)
-            wakeDisplay()
+            asleep = false
+            letItLook()
             XCTAssertFalse(engine.isRunning)
         }
     }

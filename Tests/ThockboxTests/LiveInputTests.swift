@@ -63,6 +63,9 @@ final class LiveInputTests: XCTestCase {
     /// that the Mac can go to sleep by itself: for that macOS has to say
     /// that the display is, and when it no longer is.
     func testTheEngineFollowsTheDisplaysSleep() throws {
+        #if arch(x86_64)
+        throw XCTSkip("the display of GitHub's Intel Macs never sleeps")
+        #endif
         func run(_ tool: String, _ arguments: String...) throws {
             try Process.run(URL(fileURLWithPath: tool), arguments: arguments).waitUntilExit()
         }
@@ -83,6 +86,7 @@ final class LiveInputTests: XCTestCase {
         wait { engine.displayIsAsleep() }
         XCTAssertTrue(engine.displayIsAsleep())
         look()
+        RunLoop.main.run(until: Date().addingTimeInterval(4))
         XCTAssertFalse(engine.isRunning)
 
         try run("/usr/bin/caffeinate", "-u", "-t", "1")
