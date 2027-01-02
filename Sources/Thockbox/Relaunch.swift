@@ -40,11 +40,18 @@ enum Relaunch {
 
     /// AppKit silently drops `NSApp.terminate(nil)` while a modal alert or
     /// file panel is open, leaving two copies of ThockBox running side by
-    /// side. Abort any modal session first, then terminate on the next turn.
-    private static func terminateNow() {
-        if NSApp?.modalWindow != nil {
-            DispatchQueue.main.async { terminateNow() }
-            NSApp.abortModal()
+    /// side. Abort any modal session and yield briefly back to the run loop
+    /// so AppKit can unwind it, with a bounded fallback if it won't close.
+    private static func terminateNow(remainingAttempts: Int = 20) {
+        if NSApp?.modalWindow != nil, remainingAttempts > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                terminateNow(remainingAttempts: remainingAttempts - 1)
+            }
+            NSApp?.abortModal()
+        } else if NSApp?.modalWindow != nil {
+            AppState.shared.flushStats()
+            Updater.clearAway()
+            exit(0)
         } else {
             NSApp?.terminate(nil)
         }

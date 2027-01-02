@@ -362,6 +362,7 @@ final class UserPacksTests: XCTestCase {
         // Nor over that folder or an ancestor folder (which would trash it),
         // nor with different casing on case-insensitive APFS.
         for bad in [elsewhere,
+                    elsewhere.appendingPathComponent("Beside/.."),
                     elsewhere.appendingPathComponent(other),
                     again.url.appendingPathComponent("Shared"),
                     elsewhere.appendingPathComponent(other).appendingPathComponent("Shared"),

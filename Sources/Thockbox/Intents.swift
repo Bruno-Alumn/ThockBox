@@ -169,6 +169,7 @@ struct ThockBoxFocusFilter: SetFocusFilterIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         Self.runs += 1
+        if switchSet != nil, AppState.shared.packs.isEmpty { AppState.shared.reloadPacks() }
         AppState.shared.applyFocusFilter(soundsOn: soundsOn, packID: switchSet?.id)
         return .result()
     }

@@ -491,6 +491,7 @@ enum UserPacks {
     static func export(_ pack: SoundPack, as target: URL,
                        moveToTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
         let fm = FileManager.default
+        let target = target.standardizedFileURL
         // The set's folder, and not a link to it: a set kept somewhere
         // else, with a link among the sets, was exported as the link,
         // which leads nowhere on another Mac.

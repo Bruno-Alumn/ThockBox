@@ -689,6 +689,7 @@ final class PlacesTests: XCTestCase {
             inside = now
             known = all
         }, onAccess: { _ in })
+        mac.delegate = nil
         monitor.authorization = { .authorizedAlways }
         monitor.watch([office])
 

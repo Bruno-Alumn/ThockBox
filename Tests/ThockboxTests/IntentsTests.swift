@@ -66,6 +66,7 @@ final class IntentsTests: XCTestCase {
     }
 
     func testSetSwitchSet() async throws {
+        defer { unloadSets() }
         let intent = SetSwitchSetIntent()
         intent.switchSet = SwitchSetEntity(id: "holy-panda", name: "Holy Panda")
         _ = try await intent.perform()
