@@ -636,15 +636,16 @@ final class AppState: ObservableObject {
     /// refused the combination), the key monitor matches it instead.
     private var hotKey: GlobalHotKey?
     /// Set by startUp; tests that never start the app use the key monitor.
-    private var registersHotKeys = false
+    private var hotKeyCentre: HotKeyCentre?
     /// Whether the shortcut is a system hotkey right now (for tests).
     var usesSystemHotKey: Bool { hotKey != nil }
     /// How many of the optional shortcuts are system hotkeys (for tests).
     var optionalHotKeyCount: Int { volumeHotKeys.count + (nextSetHotKey == nil ? 0 : 1) }
 
-    /// Internal so tests can turn hotkeys on without starting the app.
-    func startHotKeys() {
-        registersHotKeys = true
+    /// Internal so tests can turn hotkeys on without starting the app, from
+    /// a centre of their own.
+    func startHotKeys(from centre: HotKeyCentre) {
+        hotKeyCentre = centre
         registerHotKey()
     }
 
@@ -652,7 +653,7 @@ final class AppState: ObservableObject {
         hotKey = nil
         nextSetHotKey = nil
         volumeHotKeys = []
-        guard registersHotKeys else { return }
+        guard let hotKeyCentre else { return }
         // The health-check copy (launch_check.sh) mustn't take the key from
         // the real app.
         guard !isRecordingShortcut, !CommandLine.arguments.contains("--health-check") else { return }
@@ -661,7 +662,7 @@ final class AppState: ObservableObject {
         // reaching every app. Only this one is left out: the others below
         // have no key monitor to fall back on, and used to stay dead.
         if Shortcut.isAllowed(toggleShortcut.flags) {
-            hotKey = GlobalHotKey(toggleShortcut) { [weak self] in
+            hotKey = GlobalHotKey(toggleShortcut, from: hotKeyCentre) { [weak self] in
                 guard let self else { return }
                 enabled.toggle()
                 // The key-ups still reach the monitors; don't let them play.
@@ -673,7 +674,7 @@ final class AppState: ObservableObject {
         // hotkeys: the recorder only accepts ones that meet the stricter rule.
         for (id, shortcut, step) in [(UInt32(3), volumeUpShortcut, Float(0.1)), (UInt32(4), volumeDownShortcut, Float(-0.1))] {
             guard let shortcut, shortcut != toggleShortcut else { continue }
-            if let key = GlobalHotKey(shortcut, id: id, action: { [weak self] in
+            if let key = GlobalHotKey(shortcut, id: id, from: hotKeyCentre, action: { [weak self] in
                 guard let self else { return }
                 stepVolume(by: step)
                 suppressReleasesAfterShortcut(shortcut)
@@ -682,7 +683,7 @@ final class AppState: ObservableObject {
             }
         }
         if let next = nextSetShortcut, next != toggleShortcut {
-            nextSetHotKey = GlobalHotKey(next, id: 2) { [weak self] in
+            nextSetHotKey = GlobalHotKey(next, id: 2, from: hotKeyCentre) { [weak self] in
                 guard let self else { return }
                 switchToNextSet()
                 suppressReleasesAfterShortcut(next)
@@ -1027,7 +1028,7 @@ final class AppState: ObservableObject {
         engine.setTone(x: toneX, y: toneY)
         applyPack(notify: false)
         engine.loadExtras(from: Self.soundsDirectory().appendingPathComponent("_extras"))
-        startHotKeys()
+        startHotKeys(from: SystemHotKeys())
         if let session = CGSessionCopyCurrentDictionary() as NSDictionary? {
             screenLocked = session["CGSSessionScreenIsLocked"] as? Bool ?? false
         }
@@ -1072,7 +1073,7 @@ final class AppState: ObservableObject {
         listener.listensToMouse = mouseClicks
         listener.listensToScroll = scrollSounds
         listener.ignoresGeneratedKeys = !generatedKeySounds
-        listener.start()
+        listener.start(hearing: SystemInput())
         reconcileLoginItem()
         NotificationCenter.default.addObserver(
             forName: .NSCalendarDayChanged, object: nil, queue: .main

@@ -32,6 +32,14 @@ struct KeystrokeStats {
     /// within 30 days of them again by then: a clock set months ahead by
     /// mistake and then put right used to empty the history on the spot.
     private var leaving: [String: Int]
+    /// The last day the figures count, two after today: further than time
+    /// zones reach, as flying west over midnight leaves keys on tomorrow.
+    private var lastCounted = ""
+    /// The finished days the figures go by. A clock set months ahead by
+    /// mistake and then put right leaves the keys typed meanwhile on a day
+    /// that hasn't come. Such days are only left out and stay saved, since
+    /// it can be today's date that's wrong, and then they're the real ones.
+    private var counted: [String: Int] { history.filter { $0.key <= lastCounted } }
     private let defaults: UserDefaults
     /// The hour of the last key press, and its place in `todayByHour`.
     /// Presses within it are on the same day and in the same hour, so they
@@ -59,6 +67,7 @@ struct KeystrokeStats {
     mutating func rollOver(now: Date = Date()) {
         // Also called when the clock or time zone changes: look the hour up again.
         knownHour = nil
+        lastCounted = Self.dayStamp(now.addingTimeInterval(2 * 86_400))
         let day = Self.dayStamp(now)
         guard day != stamp else { return }
         var days = history
@@ -183,7 +192,7 @@ struct KeystrokeStats {
 
     /// The busiest kept day (today included) and its count; nil before any.
     var bestDay: (date: String, count: Int)? {
-        var days = history
+        var days = counted
         if !stamp.isEmpty, today > 0 { days[stamp] = today }
         return days.max { ($0.value, $1.key) < ($1.value, $0.key) }.map { ($0.key, $0.value) }
     }
@@ -191,7 +200,7 @@ struct KeystrokeStats {
     /// Average keystrokes on the kept days you typed, not counting today
     /// (it isn't over yet); nil until there's a finished day.
     var dailyAverage: Int? {
-        let finished = history.values.filter { $0 > 0 }
+        let finished = counted.values.filter { $0 > 0 }
         guard !finished.isEmpty else { return nil }
         return Int((Double(finished.reduce(0, +)) / Double(finished.count)).rounded())
     }
@@ -199,7 +208,7 @@ struct KeystrokeStats {
     /// Every day kept (the last 30 plus today) as CSV, oldest first:
     /// "date,keystrokes" with ISO dates, for a spreadsheet.
     func csv() -> String {
-        var days = history
+        var days = counted
         if !stamp.isEmpty { days[stamp] = today }
         let rows = days.sorted { $0.key < $1.key }.map { "\($0.key),\($0.value)" }
         return (["date,keystrokes"] + rows).joined(separator: "\n") + "\n"

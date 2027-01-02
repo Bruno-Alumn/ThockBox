@@ -1,5 +1,47 @@
 import AppKit
 
+/// Where KeyListener hears keys and clicks: from macOS (`SystemInput`), or
+/// from a test's own. A real tap or monitor hears whoever is typing on the
+/// Mac that runs the tests, so there's none unless it's asked for by name.
+protocol InputSource: AnyObject {
+    /// A tap on the keys of every app that only listens. Nil if macOS
+    /// doesn't let ThockBox have one.
+    func makeKeyTap(_ keys: CGEventMask, _ callback: @escaping CGEventTapCallBack,
+                    _ info: UnsafeMutableRawPointer) -> CFMachPort?
+    func enableKeyTap(_ tap: CFMachPort, _ on: Bool)
+    /// Hears what goes to other apps.
+    func addGlobalMonitor(_ events: NSEvent.EventTypeMask, _ handler: @escaping (NSEvent) -> Void) -> Any?
+    /// Hears what goes to ThockBox's own windows, and can keep it.
+    func addLocalMonitor(_ events: NSEvent.EventTypeMask, _ handler: @escaping (NSEvent) -> NSEvent?) -> Any?
+    func removeMonitor(_ monitor: Any)
+}
+
+/// The keys and clicks of the person using this Mac.
+final class SystemInput: InputSource {
+    func makeKeyTap(_ keys: CGEventMask, _ callback: @escaping CGEventTapCallBack,
+                    _ info: UnsafeMutableRawPointer) -> CFMachPort? {
+        // Listen-only, so it can't delay or change what's typed.
+        CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+                          eventsOfInterest: keys, callback: callback, userInfo: info)
+    }
+
+    func enableKeyTap(_ tap: CFMachPort, _ on: Bool) {
+        CGEvent.tapEnable(tap: tap, enable: on)
+    }
+
+    func addGlobalMonitor(_ events: NSEvent.EventTypeMask, _ handler: @escaping (NSEvent) -> Void) -> Any? {
+        NSEvent.addGlobalMonitorForEvents(matching: events, handler: handler)
+    }
+
+    func addLocalMonitor(_ events: NSEvent.EventTypeMask, _ handler: @escaping (NSEvent) -> NSEvent?) -> Any? {
+        NSEvent.addLocalMonitorForEvents(matching: events, handler: handler)
+    }
+
+    func removeMonitor(_ monitor: Any) {
+        NSEvent.removeMonitor(monitor)
+    }
+}
+
 /// Global keyboard/mouse observer (requires the Accessibility permission,
 /// same as Klack). Keys come from a listen-only event tap: an NSEvent global
 /// monitor never sees keys the system takes for itself, so Tab in ⌘Tab and
@@ -24,11 +66,13 @@ final class KeyListener {
     /// manager, remote control) instead of a keyboard.
     var ignoresGeneratedKeys = false
 
+    /// Nil while it isn't running.
+    private var source: InputSource?
     private var monitors: [Any] = []
     private var keyTap: CFMachPort?
     private var keyTapSource: CFRunLoopSource?
     private(set) var mouseMonitors: [Any] = []
-    private var isRunning = false
+    private var isRunning: Bool { source != nil }
     private var downModifiers = Set<UInt16>()
     private var suppressNextStatusItemMouseUp = false
 
@@ -55,16 +99,17 @@ final class KeyListener {
         58: 0x0020, 61: 0x0040, // option L/R
     ]
 
-    func start() {
+    func start(hearing source: InputSource) {
         stop()
+        self.source = source
         // The tap hears our own windows' keys too, so it replaces both the
         // global and the local key monitor.
-        if !startKeyTap() {
-            monitors = addMonitors(for: [.keyDown, .keyUp, .flagsChanged])
+        if !startKeyTap(source) {
+            monitors = addMonitors(for: [.keyDown, .keyUp, .flagsChanged], source)
         }
         // Always installed: it only sees clicks and scrolling on our own UI,
         // and it catches option-click on the menu bar icon (toggle sounds).
-        if let monitor = NSEvent.addLocalMonitorForEvents(matching: Self.mouseMask.union(.scrollWheel), handler: { [weak self] event in
+        if let monitor = source.addLocalMonitor(Self.mouseMask.union(.scrollWheel), { [weak self] event in
             if event.type == .leftMouseUp, self?.suppressNextStatusItemMouseUp == true {
                 self?.suppressNextStatusItemMouseUp = false
                 return nil
@@ -81,17 +126,16 @@ final class KeyListener {
         }) {
             monitors.append(monitor)
         }
-        isRunning = true
         updateMouseMonitors()
         klog.notice("keys from \(self.usesKeyTap ? "an event tap" : "NSEvent monitors", privacy: .public)")
     }
 
     func stop() {
-        for m in monitors + mouseMonitors { NSEvent.removeMonitor(m) }
+        for m in monitors + mouseMonitors { source?.removeMonitor(m) }
         stopKeyTap()
         monitors.removeAll()
         mouseMonitors.removeAll()
-        isRunning = false
+        source = nil
         downModifiers.removeAll()
         suppressNextStatusItemMouseUp = false
     }
@@ -99,8 +143,7 @@ final class KeyListener {
     /// Whether keys come from the event tap (false: from NSEvent monitors).
     var usesKeyTap: Bool { keyTap != nil }
 
-    /// Listen-only, so it can't delay or change what's typed.
-    private func startKeyTap() -> Bool {
+    private func startKeyTap(_ source: InputSource) -> Bool {
         let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         let callback: CGEventTapCallBack = { _, type, event, info in
             if let info {
@@ -108,20 +151,18 @@ final class KeyListener {
             }
             return Unmanaged.passUnretained(event)
         }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
-                                          options: .listenOnly, eventsOfInterest: mask, callback: callback,
-                                          userInfo: Unmanaged.passUnretained(self).toOpaque()),
-              let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { return false }
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        guard let tap = source.makeKeyTap(mask, callback, Unmanaged.passUnretained(self).toOpaque()),
+              let loopSource = CFMachPortCreateRunLoopSource(nil, tap, 0) else { return false }
+        CFRunLoopAddSource(CFRunLoopGetMain(), loopSource, .commonModes)
         keyTap = tap
-        keyTapSource = source
+        keyTapSource = loopSource
         return true
     }
 
     private func stopKeyTap() {
         if let keyTapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), keyTapSource, .commonModes) }
         if let keyTap {
-            CGEvent.tapEnable(tap: keyTap, enable: false)
+            source?.enableKeyTap(keyTap, false)
             CFMachPortInvalidate(keyTap)
         }
         keyTap = nil
@@ -133,7 +174,7 @@ final class KeyListener {
         // The system switches a tap off if it's ever slow, or while the user
         // types a password: switch it back on.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let keyTap { CGEvent.tapEnable(tap: keyTap, enable: true) }
+            if let keyTap { source?.enableKeyTap(keyTap, true) }
             return
         }
         if ignoresGeneratedKeys, Self.isGenerated(event) { return }
@@ -164,34 +205,24 @@ final class KeyListener {
                                                            .otherMouseDown, .otherMouseUp]
 
     private func updateMouseMonitors() {
-        for m in mouseMonitors { NSEvent.removeMonitor(m) }
+        for m in mouseMonitors { source?.removeMonitor(m) }
         mouseMonitors.removeAll()
         var mask: NSEvent.EventTypeMask = []
         if listensToMouse { mask.formUnion(Self.mouseMask) }
         if listensToScroll { mask.insert(.scrollWheel) }
         guard !mask.isEmpty else { return }
-        if let m = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
-            self?.process(event)
-        }) {
+        if let m = source?.addGlobalMonitor(mask, { [weak self] event in self?.process(event) }) {
             mouseMonitors.append(m)
         }
     }
 
     /// A global monitor (other apps frontmost) plus a local one (our own UI).
-    private func addMonitors(for mask: NSEvent.EventTypeMask) -> [Any] {
-        var added: [Any] = []
-        if let m = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
-            self?.process(event)
-        }) {
-            added.append(m)
-        }
-        if let m = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
-            self?.process(event)
-            return event
-        }) {
-            added.append(m)
-        }
-        return added
+    private func addMonitors(for mask: NSEvent.EventTypeMask, _ source: InputSource) -> [Any] {
+        [source.addGlobalMonitor(mask) { [weak self] event in self?.process(event) },
+         source.addLocalMonitor(mask) { [weak self] event in
+             self?.process(event)
+             return event
+         }].compactMap { $0 }
     }
 
     /// NSEvent gives no press/release direction for modifiers; read it from
