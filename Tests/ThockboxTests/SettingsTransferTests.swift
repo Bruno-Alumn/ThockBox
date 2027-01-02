@@ -269,6 +269,10 @@ final class SettingsTransferTests: XCTestCase {
         let state = AppState(defaults: mac)
         XCTAssertEqual(state.toggleShortcut.flags, [.control, .command])
         XCTAssertNil(state.nextSetShortcut, "duplicate after masking is rejected")
+        let saved = try XCTUnwrap(stored(mac, "toggleShortcut") as? Data)
+        let savedJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+        XCTAssertEqual(savedJSON["modifiers"] as? UInt, NSEvent.ModifierFlags([.control, .command]).rawValue,
+                       "stored bytes have stray modifier bits stripped")
     }
 
     /// Every setting that travels is one the app reads when it starts:
