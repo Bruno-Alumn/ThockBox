@@ -96,6 +96,9 @@ final class AppState: ObservableObject {
         }
         var before = beforeFocus ?? FocusBefore(enabled: enabled, packID: selectedPackID, pickedPackID: "")
         if let packID {
+            // A set chosen since a Focus last picked one, by hand or as the
+            // new day's, is the one to put back after this Focus.
+            if let picked = before.pickedPackID, picked != selectedPackID { before.packID = selectedPackID }
             selectPackFromElsewhere(packID, preview: false)
             before.pickedPackID = packID
         }
@@ -614,14 +617,29 @@ final class AppState: ObservableObject {
         // Further back than time zones reach, the clock was wrong before.
         if let last, today < last, last <= KeystrokeStats.dayStamp(now.addingTimeInterval(2 * 86_400)) { return }
         defaults.set(today, forKey: "setDay")
+        // A set a Focus picked plays until the Focus ends, and then the
+        // day's does. Going on from the Focus's, a Focus that's on every
+        // midnight gave every day the same set.
+        if var before = beforeFocus, before.pickedPackID == selectedPackID {
+            if let next = packID(after: before.packID) ?? packID(after: currentPack?.id) {
+                before.packID = next
+                beforeFocus = before
+            }
+            return
+        }
         // Nobody asked for this change just now: no sample click at midnight.
         switchToNextSet(preview: false)
     }
 
     /// The set after the selected one, wrapping around, as the shortcut picks.
     func switchToNextSet(preview: Bool = true) {
-        guard let index = packs.firstIndex(where: { $0.id == currentPack?.id }), packs.count > 1 else { return }
-        selectPackFromElsewhere(packs[(index + 1) % packs.count].id, preview: preview)
+        guard let next = packID(after: currentPack?.id) else { return }
+        selectPackFromElsewhere(next, preview: preview)
+    }
+
+    private func packID(after id: String?) -> String? {
+        guard let index = packs.firstIndex(where: { $0.id == id }), packs.count > 1 else { return nil }
+        return packs[(index + 1) % packs.count].id
     }
 
     /// Set while Settings records a new shortcut, so pressing the current
@@ -696,6 +714,14 @@ final class AppState: ObservableObject {
         didSet {
             defaults.set(headphonesOnly, forKey: "headphonesOnly")
             updateAutomaticMute()
+        }
+    }
+    /// Keyboards ThockBox is quiet for while one of them is connected, by
+    /// name: ones that click by themselves. None until they're picked.
+    @Published var quietKeyboards: Set<String> {
+        didSet {
+            defaults.set(quietKeyboards.sorted(), forKey: "quietKeyboards")
+            watchKeyboards()
         }
     }
     /// The idle timeouts Settings offers, in minutes (0 is never).
@@ -883,6 +909,11 @@ final class AppState: ObservableObject {
     var isScreenCaptured: () -> Bool = { ScreenCapture.isActive }
     private var microphoneMonitor: AudioActivityMonitor?
     private var mediaMonitor: AudioActivityMonitor?
+    private(set) var keyboardMonitor: ConnectedKeyboards?
+    /// Tests turn this off so they don't open an I/O Registry port on the Mac.
+    var watchesKeyboards = true
+    /// The keyboards connected now (only kept while one is picked).
+    private var connectedKeyboards: Set<String> = []
     private var calendarMonitor: CalendarMonitor?
     /// Where the calendars are read from; tests give their own.
     var makeCalendarSource: () -> CalendarSource = { EventKitCalendars() }
@@ -976,6 +1007,7 @@ final class AppState: ObservableObject {
         playOnlyAtPlaces = defaults.bool(forKey: "playOnlyAtPlaces")
         ignoredCalendarIDs = Set(defaults.stringArray(forKey: "ignoredCalendars") ?? [])
         headphonesOnly = defaults.bool(forKey: "headphonesOnly")
+        quietKeyboards = Set(defaults.stringArray(forKey: "quietKeyboards") ?? [])
         mutedApps = defaults.stringArray(forKey: "mutedApps") ?? []
         playOnlyInListedApps = defaults.bool(forKey: "playOnlyInListedApps")
         newSetEachDay = defaults.bool(forKey: "newSetEachDay")
@@ -1038,6 +1070,7 @@ final class AppState: ObservableObject {
         updatePlaceMonitor()
         askToNotify()
         updateScreenShareWatch()
+        watchKeyboards()
         outputRouteChanged()
         outputListeners = SystemAudioListener.outputRoute { [weak self] in self?.outputRouteChanged() }
         setFrontApp(NSWorkspace.shared.frontmostApplication)
@@ -1674,12 +1707,13 @@ final class AppState: ObservableObject {
         overriddenMutes = []
         stats.rollOver()
         resumeIfDue(now: now)
-        rotateSetIfNewDay()
+        rotateSetIfNewDay(now: now)
         updateQuietTimer(now: now)
         // A timer doesn't count the time asleep, and "No typing for" does.
         lookForIdling(now: now)
-        // The Mac may have moved while asleep.
+        // The Mac may have moved, or a keyboard been unplugged, while asleep.
         placeMonitor?.macWoke()
+        keyboardsChanged(now: now)
     }
 
     /// Waits for "No typing for" to run out. Internal for tests.
@@ -1843,6 +1877,26 @@ final class AppState: ObservableObject {
     /// For tests: some app (not ignored) is playing, or none.
     func setMediaPlaying(_ playing: Bool) {
         setPlayingApps(playing ? ["com.example.player"] : [])
+    }
+
+    /// The keyboards connected besides the Mac's own, by name. Tests give
+    /// their own: one can't be plugged in on cue.
+    var listKeyboards: () -> Set<String> = { ConnectedKeyboards.names() }
+
+    /// Only while a keyboard is picked. Internal for tests.
+    func watchKeyboards() {
+        if quietKeyboards.isEmpty {
+            keyboardMonitor = nil
+        } else if keyboardMonitor == nil, watchesKeyboards {
+            keyboardMonitor = ConnectedKeyboards { [weak self] in self?.keyboardsChanged() }
+        }
+        keyboardsChanged()
+    }
+
+    /// Called when a keyboard comes or goes (and by tests).
+    func keyboardsChanged(now: Date = Date()) {
+        connectedKeyboards = quietKeyboards.isEmpty ? [] : listKeyboards()
+        updateAutomaticMute(now: now)
     }
 
     private func updateCalendarMonitor() {
@@ -2043,6 +2097,10 @@ final class AppState: ObservableObject {
         if muteWhileSharing && screenShared { reasons.append(.screenShared) }
         if muteWhileMedia && mediaPlaying { reasons.append(.media(mediaAppName)) }
         if headphonesOnly && outputIsSpeaker { reasons.append(.speakers) }
+        if let keyboard = quietKeyboards.intersection(connectedKeyboards)
+            .min(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }) {
+            reasons.append(.keyboard(keyboard))
+        }
         if let frontApp, listMutes(frontApp.id) { reasons.append(.app(frontApp.name)) }
         if muteWhileGaming, let frontApp, frontApp.isGame { reasons.append(.game(frontApp.name)) }
         if let placeMute { reasons.append(placeMute) }

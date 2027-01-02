@@ -29,6 +29,7 @@ final class SavedSettingsCensusTests: XCTestCase {
         "outputDeviceName": "this Mac's output devices",
         "volumeByDevice": "this Mac's output devices",
         "ignoredCalendars": "this Mac's calendars",
+        "quietKeyboards": "the keyboards at this Mac's desk",
         "places": "where this Mac's user lives and works",
         "statsToday": "keystroke counts",
         "statsTotal": "keystroke counts",
@@ -92,6 +93,7 @@ final class SavedSettingsCensusTests: XCTestCase {
             "enabled": false, "offUntil": Date(timeIntervalSince1970: 2_000_000_000), "focusBefore": Data([1]),
             "setDay": "2026-01-01", "launchAtLogin": true, "outputDeviceUID": "speakers",
             "outputDeviceName": "Speakers", "volumeByDevice": ["speakers": 0.2], "ignoredCalendars": ["work"],
+            "quietKeyboards": ["Keychron K2"],
             "places": Data([2]), "statsToday": 5, "statsTotal": 50, "statsTodayStamp": "2026-01-01",
             "statsTodayByHour": [1, 2], "statsTypingSeconds": 3.0, "statsHistory": ["2025-12-31": 4],
             "statsHistoryLeaving": ["2025-11-01": 2],
@@ -166,6 +168,7 @@ final class SavedSettingsCensusTests: XCTestCase {
         XCTAssertEqual(state.places, [])
         XCTAssertEqual(state.ignoredMediaApps, [])
         XCTAssertEqual(state.ignoredCalendarIDs, [])
+        XCTAssertEqual(state.quietKeyboards, [])
         XCTAssertNil(state.automaticMute)
         XCTAssertTrue(Updater(defaults: defaults).checksAutomatically, "updates are looked for")
         XCTAssertFalse(Updater(defaults: defaults).installsAutomatically, "and wait to be installed by hand")

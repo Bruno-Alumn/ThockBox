@@ -34,6 +34,8 @@ enum AutomaticMute: Equatable {
     case media(String?)
     case screenShared
     case speakers
+    /// The keyboard's name, the first if more of the picked ones are there.
+    case keyboard(String)
     case app(String)
     case game(String)
     case quietHours
@@ -43,10 +45,12 @@ enum AutomaticMute: Equatable {
 
     /// The same reason, for Play Anyway: a place stays the same place when
     /// it's renamed, and media stays media whichever apps are playing, so a
-    /// second app chiming in doesn't undo the choice.
+    /// second app chiming in doesn't undo the choice. Nor does a second
+    /// keyboard.
     func isSame(as other: AutomaticMute) -> Bool {
         if case .place = self, case .place = other { return true }
         if case .media = self, case .media = other { return true }
+        if case .keyboard = self, case .keyboard = other { return true }
         return self == other
     }
 
@@ -67,6 +71,7 @@ enum AutomaticMute: Equatable {
         case .media: "Muted while another app plays sound."
         case .screenShared: "Muted while your screen is shared or recorded."
         case .speakers: "Muted on speakers. Plays through headphones only."
+        case .keyboard(let name): "Muted while \(name) is connected."
         case .app(let name): "Muted in \(name)."
         case .game(let name): "Muted while playing \(name)."
         case .quietHours: "Muted during quiet hours."
@@ -84,6 +89,7 @@ enum AutomaticMute: Equatable {
         case .media: "music.note"
         case .screenShared: "rectangle.inset.filled.and.person.filled"
         case .speakers: "headphones"
+        case .keyboard: "keyboard.fill"
         case .app: "speaker.slash.fill"
         case .game: "gamecontroller.fill"
         case .quietHours: "moon.fill"
@@ -125,6 +131,7 @@ enum PlaybackStatus: Equatable {
         case .muted(.media): "Muted while media plays"
         case .muted(.screenShared): "Muted while sharing"
         case .muted(.speakers): "Muted on speakers"
+        case .muted(.keyboard(let name)): "Muted while \(name) is connected"
         case .muted(.app(let name)): "Muted in \(name)"
         case .muted(.game(let name)): "Muted while playing \(name)"
         case .muted(.idle): "Muted after inactivity"

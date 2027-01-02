@@ -55,8 +55,8 @@ or endorsed by Klack or its developer.
 **Quiet when it should be**
 
 - Mutes itself during calls, meetings and games, while other apps play
-  sound or you share your screen, when the screen locks, on speakers, or in
-  apps you choose.
+  sound or you share your screen, when the screen locks, on speakers, while a
+  keyboard that clicks by itself is connected, or in apps you choose.
 - Turn it off for 15 minutes, an hour, four hours or until 8 am; it comes
   back by itself.
 - Or make a click on the menu bar icon turn sounds on or off.
@@ -130,7 +130,8 @@ the built-in ones, and survive updates.
 - **Muting:** during calls and while other apps play sound (both macOS 14.2
   or later), during calendar events (from the calendars you pick), in games,
   while the screen is shared or recorded; during quiet hours, when the screen
-  is locked, when playing on speakers, and after 1 to 60 minutes without
+  is locked, when playing on speakers, while a keyboard you pick is connected,
+  and after 1 to 60 minutes without
   typing; in apps you choose (or everywhere but them); and at places you save
   (or everywhere but them), which macOS watches using very little battery.
 - **Activity:** keystrokes today (and by hour), in total, over the last week, your best day,
@@ -223,8 +224,8 @@ Settings › Muting.
 The menu bar menu's first line names the reason, for example "Muted during a
 calendar event" or "Muted while media plays". Each one is a switch in
 Settings › Muting: calls, calendar events, other apps playing sound, games,
-screen sharing, a locked screen, quiet hours, speakers, chosen apps, places
-and idle time. A Focus filter can also turn sounds off while that Focus is
+screen sharing, a locked screen, quiet hours, speakers, another keyboard,
+chosen apps, places and idle time. A Focus filter can also turn sounds off while that Focus is
 on. If it says "Muted while
 … plays" and nothing is playing, uncheck that app under Settings › Muting ›
 Playing now: some apps keep their sound open while silent. Play Anyway in

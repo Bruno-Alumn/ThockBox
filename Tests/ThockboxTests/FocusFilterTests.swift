@@ -65,6 +65,44 @@ final class FocusFilterTests: XCTestCase {
         XCTAssertEqual(state.selectedPackID, sets[1], "still the new day's set in the morning")
     }
 
+    /// The same with a Focus that picks a set: that one plays until the
+    /// Focus ends, and then the new day's does, the one after the day
+    /// before's. It was the one after the Focus's, so a Focus every night
+    /// gave every day the same set.
+    func testTheDaysSetsGoOnThroughANightlyFocusWithASetOfItsOwn() throws {
+        let state = makeState()
+        try loadBundledSets(state)
+        let sets = state.packs.map(\.id)
+        state.selectedPackID = sets[0]
+        state.newSetEachDay = true
+        let noon = Calendar.current.startOfDay(for: Date()).addingTimeInterval(12 * 3600)
+        state.rotateSetIfNewDay(now: noon)
+        for day in 1..<sets.count {
+            state.applyFocusFilter(soundsOn: true, packID: sets[2])
+            state.rotateSetIfNewDay(now: noon.addingTimeInterval(Double(day) * 86_400))
+            XCTAssertEqual(state.selectedPackID, sets[2], "the Focus is still on")
+            state.applyFocusFilter(soundsOn: true, packID: nil)
+            XCTAssertEqual(state.selectedPackID, sets[day])
+        }
+
+        // One chosen by hand during the Focus is the day's set from then on.
+        state.applyFocusFilter(soundsOn: true, packID: sets[2])
+        state.selectedPackID = sets[0]
+        state.rotateSetIfNewDay(now: noon.addingTimeInterval(Double(sets.count) * 86_400))
+        XCTAssertEqual(state.selectedPackID, sets[1])
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertEqual(state.selectedPackID, sets[1])
+
+        // If the set from before the Focus was deleted before midnight, the
+        // Focus still keeps its own set until it ends, then moves on cleanly.
+        state.selectedPackID = "deleted-user-set"
+        state.applyFocusFilter(soundsOn: true, packID: sets[2])
+        state.rotateSetIfNewDay(now: noon.addingTimeInterval(Double(sets.count + 1) * 86_400))
+        XCTAssertEqual(state.selectedPackID, sets[2], "active Focus keeps its set")
+        state.applyFocusFilter(soundsOn: true, packID: nil)
+        XCTAssertEqual(state.selectedPackID, sets[3 % sets.count])
+    }
+
     /// The set a Focus picked is still changed back when it ends, but not
     /// one chosen by hand since: that is what was asked for last.
     func testOnlyTheSetAFocusPickedIsChangedBack() {
@@ -89,6 +127,29 @@ final class FocusFilterTests: XCTestCase {
         state.applyFocusFilter(soundsOn: true, packID: nil)
         XCTAssertEqual(state.selectedPackID, "cream")
         XCTAssertTrue(state.enabled)
+    }
+
+    /// From one Focus straight to another that picks a set: what comes back
+    /// afterwards is the set chosen during the first, by hand or as the new
+    /// day's, not the one from before both.
+    func testASetChosenDuringAFocusComesBackAfterTheNextOne() {
+        for first in ["holy-panda", nil] {
+            let state = makeState()
+            state.selectedPackID = "cream"
+            state.applyFocusFilter(soundsOn: first != nil, packID: first)
+            state.selectedPackID = "oreo"
+            state.applyFocusFilter(soundsOn: true, packID: "ink-black")
+            XCTAssertEqual(state.selectedPackID, "ink-black")
+            state.applyFocusFilter(soundsOn: true, packID: nil)
+            XCTAssertEqual(state.selectedPackID, "oreo", first ?? "one that only turned sounds off")
+            XCTAssertTrue(state.enabled)
+        }
+
+        // Nothing chosen during the first: its own set isn't what comes back.
+        let state = makeState()
+        state.selectedPackID = "cream"
+        for set in ["holy-panda", "ink-black", nil] { state.applyFocusFilter(soundsOn: true, packID: set) }
+        XCTAssertEqual(state.selectedPackID, "cream")
     }
 
     /// Updating ThockBox in the middle of a Focus: what the version before
