@@ -703,6 +703,44 @@ final class PlacesTests: XCTestCase {
         XCTAssertFalse(known)
     }
 
+    /// A place a location fix put the Mac in stays so when macOS can't
+    /// watch it, until a fix or macOS says the Mac has left.
+    func testAFixOutlastsAPlaceThatCantBeWatched() {
+        let mac = QuietManager()
+        let monitor = quietMonitor(mac)
+        func fix(latitude: Double) {
+            monitor.locationManager(mac, didUpdateLocations: [CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: latitude, longitude: office.longitude), altitude: 0,
+                horizontalAccuracy: 20, verticalAccuracy: -1, timestamp: Date())])
+        }
+        let region = PlaceMonitor.region(for: office)
+        monitor.watch([office])
+        for left in [{ fix(latitude: self.office.latitude + 1) },
+                     { monitor.locationManager(mac, didExitRegion: region) }] {
+            fix(latitude: office.latitude)
+            fail(office, monitor, mac)
+            monitor.locationManager(mac, didDetermineState: .unknown, for: region)
+            XCTAssertEqual(monitor.inside, [office.id])
+            left()
+            XCTAssertEqual(monitor.inside, [])
+
+            // What the earlier fix said is over.
+            monitor.locationManager(mac, didEnterRegion: region)
+            fail(office, monitor, mac)
+            XCTAssertEqual(monitor.inside, [])
+        }
+        // It's still looked for at the next try.
+        fix(latitude: office.latitude)
+        fail(office, monitor, mac)
+        var asked = 0
+        monitor.requestFix = { asked += 1 }
+        monitor.locationManagerDidChangeAuthorization(mac)
+        XCTAssertEqual(asked, 1)
+        monitor.authorization = { .denied }
+        monitor.locationManagerDidChangeAuthorization(mac)
+        XCTAssertEqual(monitor.inside, [])
+    }
+
     /// A location manager that only notes what it's asked to watch.
     private final class QuietManager: CLLocationManager {
         var started: [String] = []

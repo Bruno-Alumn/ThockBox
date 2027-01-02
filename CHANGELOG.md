@@ -15,6 +15,15 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 - Fixed Play Anyway lasting into the next screen share when the first one
   ended while sounds were off.
 
+- Fixed a muted place playing sounds again whenever macOS couldn't watch
+  it, though ThockBox had already found your Mac there.
+
+- Fixed sounds staying off after two Focuses in a row that turn them off,
+  when you had turned them on during the first.
+
+- Fixed settings exported during a Focus having the Focus's switch set in
+  place of yours.
+
 - Fixed the trackpad taps on sliders: each notch taps once, where some
   tapped twice on the way down and 70% and 90% could be missed.
 

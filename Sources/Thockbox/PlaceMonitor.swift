@@ -29,6 +29,9 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     private var places: [Place] = []
     /// Places the Mac is inside, by ID, as far as macOS has said so far.
     private(set) var inside: Set<UUID> = []
+    /// Those of them a location fix put the Mac in. That macOS can't watch a
+    /// place says nothing against it: each failed try played sounds there.
+    private var insideByFix: Set<UUID> = []
     /// Whether macOS has reported on every place yet; until then nothing
     /// mutes, so a slow answer never silences keys by mistake.
     private var reported: Set<UUID> = []
@@ -86,6 +89,7 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
             manager.stopMonitoring(for: region)
         }
         inside = inside.filter { id in self.places.contains { $0.id == id } }
+        insideByFix.formIntersection(inside)
         reported = reported.filter { id in self.places.contains { $0.id == id } }
         let hadUnwatched = !unwatched.isEmpty
         unwatched = unwatched.filter { id in self.places.contains { $0.id == id } }
@@ -371,10 +375,12 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         asked.remove(id)
         switch state {
         case .inside: inside.insert(id)
-        case .outside: inside.remove(id)
+        case .outside:
+            inside.remove(id)
+            insideByFix.remove(id)
         case .unknown:
             reported.remove(id)
-            inside.remove(id)
+            if !insideByFix.contains(id) { inside.remove(id) }
         @unknown default: break
         }
         report()
@@ -397,7 +403,7 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         looksOnceHeard = false
         // Granted again after a refusal: every place needs asking again.
         asked = []
-        if access != .granted { reported = []; inside = [] }
+        if access != .granted { reported = []; inside = []; insideByFix = [] }
         if pendingLocation != nil {
             switch access {
             case .granted: startFix()
@@ -434,7 +440,13 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         // what region monitoring reported stands.
         for place in places {
             guard let isInside = Self.contains(place, location) else { continue }
-            if isInside { inside.insert(place.id) } else { inside.remove(place.id) }
+            if isInside {
+                inside.insert(place.id)
+                insideByFix.insert(place.id)
+            } else {
+                inside.remove(place.id)
+                insideByFix.remove(place.id)
+            }
             reported.insert(place.id)
             asked.remove(place.id)
         }

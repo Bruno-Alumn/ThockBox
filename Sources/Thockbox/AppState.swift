@@ -105,9 +105,11 @@ final class AppState: ObservableObject {
             before.pickedPackID = packID
         }
         if !soundsOn {
-            if !before.turnedOff {
+            if !before.turnedOff || enabled {
                 // On/off as it is now, not as it was when an earlier Focus
                 // that only picked a set began: it may have changed since.
+                // Nor as before one that turned sounds off, if they were
+                // turned on again during it: they stayed off after both.
                 before.enabled = enabled
                 before.offUntil = offUntil
                 // Held from here. Only by the first Focus that turns sounds
