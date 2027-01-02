@@ -372,7 +372,9 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         switch state {
         case .inside: inside.insert(id)
         case .outside: inside.remove(id)
-        case .unknown: reported.remove(id)
+        case .unknown:
+            reported.remove(id)
+            inside.remove(id)
         @unknown default: break
         }
         report()

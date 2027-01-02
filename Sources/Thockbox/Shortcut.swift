@@ -38,6 +38,14 @@ struct Shortcut: Codable, Equatable {
         self.key = key
     }
 
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let keyCode = try container.decode(UInt16.self, forKey: .keyCode)
+        let modifiers = try container.decode(UInt.self, forKey: .modifiers)
+        let key = try container.decode(String.self, forKey: .key)
+        self.init(keyCode: keyCode, flags: NSEvent.ModifierFlags(rawValue: modifiers), key: key)
+    }
+
     /// A recorded key press, or nil if it would get in the way.
     /// `keyName` is a parameter so tests can pass a keyboard layout.
     init?(event: NSEvent, keyName: KeyName = Shortcut.layoutKeyName) {

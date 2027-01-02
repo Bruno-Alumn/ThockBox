@@ -900,6 +900,14 @@ final class AutoMuteTests: XCTestCase {
         XCTAssertNil(state.automaticMute)
         let last = try XCTUnwrap(state.idleTimer, "the time can run out again")
 
+        // The clock set back: lastActivity is clamped to now so idle muting
+        // still fires after the timeout instead of waiting out the rollback.
+        let earlier = Date().addingTimeInterval(-3600)
+        state.clockChanged(now: earlier)
+        XCTAssertNil(state.automaticMute)
+        state.lookForIdling(now: earlier.addingTimeInterval(65))
+        XCTAssertEqual(state.automaticMute, .idle)
+
         state.idleTimeoutMinutes = 0
         XCTAssertNil(state.idleTimer)
         XCTAssertFalse(last.isValid)

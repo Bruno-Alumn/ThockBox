@@ -3,6 +3,27 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.4.2
+
+- Updates no longer accept a symbolic link disguised as the app in a disk
+  image or zip, and bound disk image unpacking to the same size limit.
+  Relaunching after an update or Accessibility grant also closes any open
+  alert or file panel cleanly so two copies aren't left running.
+
+- Head tracking now listens for AirPods connection changes so it picks up
+  again when headphones reconnect, and Shortcuts and Focus filters load
+  your switch sets when ThockBox wasn't running yet.
+
+- Setting the Mac's clock back no longer delays the inactivity mute or wakes
+  the timer repeatedly until the clock catches up. Saved and imported
+  shortcuts also strip stray modifier bits before matching or checking for
+  duplicates.
+
+- An unknown location state clears any stale muted place, exporting a
+  switch set refuses ancestor folders and case-mismatched paths inside the
+  set, Option-clicking the menu bar icon can no longer swallow a later
+  click's release, and login launches check Login Items directly.
+
 ## 2.4.1
 
 - When a picked output device fails and ThockBox falls back to the Mac's

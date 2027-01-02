@@ -58,6 +58,17 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(written?["key"] as? String, "T")
     }
 
+    /// Decoding a saved or imported shortcut strips modifier bits outside
+    /// ⌃ ⌥ ⇧ ⌘ so duplicate detection and key-monitor matching keep working.
+    func testDecodingMasksIrrelevantModifierBits() throws {
+        let dirty = NSEvent.ModifierFlags([.control, .command, .capsLock, .numericPad]).rawValue
+        let json = Data(#"{"keyCode":40,"modifiers":\#(dirty),"key":"K"}"#.utf8)
+        let decoded = try JSONDecoder().decode(Shortcut.self, from: json)
+        XCTAssertEqual(decoded.flags, [.control, .command])
+        XCTAssertEqual(decoded, Shortcut.standard)
+        XCTAssertTrue(decoded.matches(keyCode: 40, flags: [.control, .command]))
+    }
+
     /// Settings can come from a Mac on another layout, and the layout can
     /// change while ThockBox runs: its shortcuts are named again at each
     /// start and at each change. Settings and the menu went on naming keys

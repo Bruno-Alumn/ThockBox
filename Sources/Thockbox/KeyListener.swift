@@ -121,6 +121,9 @@ final class KeyListener {
                 self?.handler?(.optionStatusItemClick)
                 return nil
             }
+            if event.type == .leftMouseDown {
+                self?.suppressNextStatusItemMouseUp = false
+            }
             self?.process(event)
             return event
         }) {

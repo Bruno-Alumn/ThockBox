@@ -593,6 +593,15 @@ final class Updater: ObservableObject {
         return total > limit ? nil : total
     }
 
+    /// A real `.app` directory, not a symbolic link: `ditto` follows a
+    /// top-level symlink and `replaceItemAt` would swap the installed app
+    /// for a link.
+    nonisolated private static func isAppDirectory(_ url: URL) -> Bool {
+        guard url.pathExtension == "app" else { return false }
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        return values?.isDirectory == true && values?.isSymbolicLink != true
+    }
+
     /// Takes the app out of the download (a disk image or a zip) and checks
     /// it's a signed ThockBox of the version the release says, before
     /// anything touches the installed app.
@@ -603,22 +612,23 @@ final class Updater: ObservableObject {
             // Mounted just long enough to copy the app out.
             let mount = try attach(download)
             defer { detach(mount) }
-            let apps = try FileManager.default.contentsOfDirectory(at: mount, includingPropertiesForKeys: nil)
-                .filter { $0.pathExtension == "app" }
-            // Measured before anything is copied.
-            var room = limit
-            for app in apps {
-                guard let size = size(of: app, upTo: room) else { throw UpdateError.tooLarge }
-                room -= size
+            let apps = try FileManager.default.contentsOfDirectory(
+                at: mount, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+            ).filter { isAppDirectory($0) }
+            guard apps.count == 1, let app = apps.first else {
+                throw UpdateError("The download doesn't contain the app.")
             }
+            // Measured before anything is copied, and bounded while copying.
+            guard size(of: app, upTo: limit) != nil else { throw UpdateError.tooLarge }
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
             do {
-                for app in apps {
-                    try run("/usr/bin/ditto", [app.path, out.appendingPathComponent(app.lastPathComponent).path])
-                }
+                try run("/usr/bin/ditto", [app.path, out.appendingPathComponent(app.lastPathComponent).path],
+                        filling: out, upTo: limit)
             } catch {
+                guard size(of: out, upTo: limit) != nil else { throw UpdateError.tooLarge }
                 throw UpdateError("The download couldn't be unpacked.")
             }
+            guard size(of: out, upTo: limit) != nil else { throw UpdateError.tooLarge }
         } else {
             // A zip can't be measured first: what it says its files hold
             // needn't be true. So what comes out of it is measured while it
@@ -632,8 +642,9 @@ final class Updater: ObservableObject {
             // All of it can come out between two looks.
             guard size(of: out, upTo: limit) != nil else { throw UpdateError.tooLarge }
         }
-        let apps = try FileManager.default.contentsOfDirectory(at: out, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "app" }
+        let apps = try FileManager.default.contentsOfDirectory(
+            at: out, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+        ).filter { isAppDirectory($0) }
         guard apps.count == 1, let app = apps.first, let bundle = Bundle(url: app) else {
             throw UpdateError("The download doesn't contain the app.")
         }

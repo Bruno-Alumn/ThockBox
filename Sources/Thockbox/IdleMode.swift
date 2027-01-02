@@ -11,6 +11,12 @@ struct IdleMode {
         lastActivity = now
     }
 
+    /// The clock was set back: pull a future timestamp back to `now` so
+    /// inactivity still counts from here instead of waiting out the jump.
+    mutating func clamp(to now: Date) {
+        if lastActivity > now { lastActivity = now }
+    }
+
     func isIdle(at now: Date = Date(), timeoutMinutes: Int) -> Bool {
         guard timeoutMinutes > 0 else { return false }
         return now.timeIntervalSince(lastActivity) >= TimeInterval(timeoutMinutes) * 60

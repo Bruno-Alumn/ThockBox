@@ -359,10 +359,16 @@ final class UserPacksTests: XCTestCase {
         // Not into the set's own folder, where the copy went on into its
         // own copy until the path was too long: through the link, that
         // is the folder it leads to.
-        // Nor over that folder, which would go to the Trash.
-        for inside in [elsewhere.appendingPathComponent(other), again.url.appendingPathComponent("Shared"), elsewhere.appendingPathComponent(other).appendingPathComponent("Shared"),
-                       elsewhere.appendingPathComponent(other).appendingPathComponent("press/Shared")] {
-            XCTAssertThrowsError(try UserPacks.export(again, as: inside), inside.path) { error in
+        // Nor over that folder or an ancestor folder (which would trash it),
+        // nor with different casing on case-insensitive APFS.
+        for bad in [elsewhere,
+                    elsewhere.appendingPathComponent("Beside/.."),
+                    elsewhere.appendingPathComponent(other),
+                    again.url.appendingPathComponent("Shared"),
+                    elsewhere.appendingPathComponent(other).appendingPathComponent("Shared"),
+                    elsewhere.appendingPathComponent(other.uppercased()).appendingPathComponent("Shared"),
+                    elsewhere.appendingPathComponent(other).appendingPathComponent("press/Shared")] {
+            XCTAssertThrowsError(try UserPacks.export(again, as: bad), bad.path) { error in
                 XCTAssertEqual(error.localizedDescription, "A set can't be exported into its own folder. Choose another place for it.")
             }
         }

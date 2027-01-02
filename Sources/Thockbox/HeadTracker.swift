@@ -37,6 +37,8 @@ protocol HeadphoneMotion: AnyObject {
     var isDeviceMotionActive: Bool { get }
     func startReadings(_ handler: @escaping (HeadAttitude?, Error?) -> Void)
     func stopDeviceMotionUpdates()
+    func startConnectionStatusUpdates()
+    func stopConnectionStatusUpdates()
 }
 
 @available(macOS 14, *)
@@ -83,12 +85,14 @@ final class HeadTracker: NSObject, HeadFollowing, CMHeadphoneMotionManagerDelega
 
     deinit {
         manager.stopDeviceMotionUpdates()
+        manager.stopConnectionStatusUpdates()
     }
 
     /// Starts following the head; the first reading becomes "ahead". With
     /// no headphones reporting motion yet, it starts when they connect.
     func start() {
         wanted = true
+        manager.startConnectionStatusUpdates()
         begin()
     }
 
@@ -132,6 +136,7 @@ final class HeadTracker: NSObject, HeadFollowing, CMHeadphoneMotionManagerDelega
         wanted = false
         session += 1
         manager.stopDeviceMotionUpdates()
+        manager.stopConnectionStatusUpdates()
         reference = nil
     }
 

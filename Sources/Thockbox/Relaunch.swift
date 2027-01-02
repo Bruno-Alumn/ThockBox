@@ -35,9 +35,36 @@ enum Relaunch {
         NSWorkspace.shared.openApplication(at: app, configuration: config) { _, error in done(error) }
     }
 
+    /// Ends this copy once the new one has launched; tests replace it.
+    static var terminate: () -> Void = { terminateNow() }
+
+    /// AppKit silently drops `NSApp.terminate(nil)` while a modal alert or
+    /// file panel is open, leaving two copies of ThockBox running side by
+    /// side. Abort any modal session and yield briefly back to the run loop
+    /// so AppKit can unwind it, with a bounded fallback if it won't close.
+    private static func terminateNow(remainingAttempts: Int = 20) {
+        if NSApp?.modalWindow != nil, remainingAttempts > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                terminateNow(remainingAttempts: remainingAttempts - 1)
+            }
+            NSApp?.abortModal()
+        } else if NSApp?.modalWindow != nil {
+            AppState.shared.flushStats()
+            Updater.clearAway()
+            exit(0)
+        } else {
+            NSApp?.terminate(nil)
+        }
+    }
+
     /// A new copy is on its way. A second click on a button that restarts
     /// ThockBox opened another, and both stayed.
     private static var isUnderway = false
+
+    /// Internal for tests that exercise the success path without terminating.
+    static func resetForTesting() {
+        isUnderway = false
+    }
 
     static func now(_ app: URL = Bundle.main.bundleURL, afterUnattendedUpdate: Bool = false,
                     failed: @escaping (Error) -> Void = { _ in }) {
@@ -52,12 +79,12 @@ enum Relaunch {
                                      afterUnattendedUpdate: afterUnattendedUpdate)
         open(app, config) { error in
             DispatchQueue.main.async {
-                isUnderway = false
                 if let error {
+                    isUnderway = false
                     klog.error("relaunch failed: \(error, privacy: .public)")
                     failed(error)
                 } else {
-                    NSApp.terminate(nil)
+                    terminate()
                 }
             }
         }

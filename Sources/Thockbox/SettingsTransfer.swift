@@ -101,16 +101,35 @@ enum SettingsTransfer {
         // app), each used once: two actions on one hotkey leave one of them
         // dead. On/off comes first, and is ⌃⌘K when the file has none for
         // it, which nothing else can take then.
-        func shortcut(_ value: Any?) -> Shortcut? {
-            (value as? Data).flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
+        struct RawModifiers: Decodable { let modifiers: UInt }
+        func shortcut(_ value: Any?) -> (shortcut: Shortcut, hadExtraBits: Bool)? {
+            guard let data = value as? Data,
+                  let decoded = try? JSONDecoder().decode(Shortcut.self, from: data) else { return nil }
+            let raw = try? JSONDecoder().decode(RawModifiers.self, from: data)
+            return (decoded, raw?.modifiers != decoded.modifiers)
         }
         var used: [Shortcut] = []
         for key in shortcutKeys {
-            var new = shortcut(applied[key])
+            var entry = shortcut(applied[key])
             // By the keys themselves; the name shown can differ between keyboards.
-            if let candidate = new, !Shortcut.isAllowed(candidate.flags) || used.contains(candidate) { new = nil }
-            if new == nil { applied[key] = nil }
-            if let taken = new ?? (key == "toggleShortcut" ? Shortcut.standard : nil) { used.append(taken) }
+            if let candidate = entry?.shortcut, !Shortcut.isAllowed(candidate.flags) || used.contains(candidate) {
+                entry = nil
+            }
+            if let accepted = entry {
+                // Only re-encode when stray modifier bits were stripped, preserving
+                // exact bytes for clean exports (JSON key order varies across SDKs).
+                if accepted.hadExtraBits {
+                    if let encoded = try? JSONEncoder().encode(accepted.shortcut) {
+                        applied[key] = encoded
+                    } else {
+                        applied[key] = nil
+                        entry = nil
+                    }
+                }
+            } else {
+                applied[key] = nil
+            }
+            if let taken = entry?.shortcut ?? (key == "toggleShortcut" ? Shortcut.standard : nil) { used.append(taken) }
         }
         applied.forEach { defaults.set($0.value, forKey: $0.key) }
         for key in keys where applied[key] == nil { defaults.removeObject(forKey: key) }
