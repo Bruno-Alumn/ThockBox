@@ -698,6 +698,14 @@ final class AppState: ObservableObject {
             updateAutomaticMute()
         }
     }
+    /// Keyboards ThockBox is quiet for while one of them is connected, by
+    /// name: ones that click by themselves. None until they're picked.
+    @Published var quietKeyboards: Set<String> {
+        didSet {
+            defaults.set(quietKeyboards.sorted(), forKey: "quietKeyboards")
+            watchKeyboards()
+        }
+    }
     /// The idle timeouts Settings offers, in minutes (0 is never).
     static let idleTimeoutChoices = [0, 1, 5, 15, 30, 60]
 
@@ -883,6 +891,9 @@ final class AppState: ObservableObject {
     var isScreenCaptured: () -> Bool = { ScreenCapture.isActive }
     private var microphoneMonitor: AudioActivityMonitor?
     private var mediaMonitor: AudioActivityMonitor?
+    private var keyboardMonitor: ConnectedKeyboards?
+    /// The keyboards connected now (only kept while one is picked).
+    private var connectedKeyboards: Set<String> = []
     private var calendarMonitor: CalendarMonitor?
     /// Where the calendars are read from; tests give their own.
     var makeCalendarSource: () -> CalendarSource = { EventKitCalendars() }
@@ -976,6 +987,7 @@ final class AppState: ObservableObject {
         playOnlyAtPlaces = defaults.bool(forKey: "playOnlyAtPlaces")
         ignoredCalendarIDs = Set(defaults.stringArray(forKey: "ignoredCalendars") ?? [])
         headphonesOnly = defaults.bool(forKey: "headphonesOnly")
+        quietKeyboards = Set(defaults.stringArray(forKey: "quietKeyboards") ?? [])
         mutedApps = defaults.stringArray(forKey: "mutedApps") ?? []
         playOnlyInListedApps = defaults.bool(forKey: "playOnlyInListedApps")
         newSetEachDay = defaults.bool(forKey: "newSetEachDay")
@@ -1038,6 +1050,7 @@ final class AppState: ObservableObject {
         updatePlaceMonitor()
         askToNotify()
         updateScreenShareWatch()
+        watchKeyboards()
         outputRouteChanged()
         outputListeners = SystemAudioListener.outputRoute { [weak self] in self?.outputRouteChanged() }
         setFrontApp(NSWorkspace.shared.frontmostApplication)
@@ -1845,6 +1858,26 @@ final class AppState: ObservableObject {
         setPlayingApps(playing ? ["com.example.player"] : [])
     }
 
+    /// The keyboards connected besides the Mac's own, by name. Tests give
+    /// their own: one can't be plugged in on cue.
+    var listKeyboards: () -> Set<String> = { ConnectedKeyboards.names() }
+
+    /// Only while a keyboard is picked. Internal for tests.
+    func watchKeyboards() {
+        if quietKeyboards.isEmpty {
+            keyboardMonitor = nil
+        } else if keyboardMonitor == nil {
+            keyboardMonitor = ConnectedKeyboards { [weak self] in self?.keyboardsChanged() }
+        }
+        keyboardsChanged()
+    }
+
+    /// Called when a keyboard comes or goes (and by tests).
+    func keyboardsChanged() {
+        connectedKeyboards = quietKeyboards.isEmpty ? [] : listKeyboards()
+        updateAutomaticMute()
+    }
+
     private func updateCalendarMonitor() {
         guard muteDuringMeetings else {
             calendarMonitor = nil
@@ -2043,6 +2076,7 @@ final class AppState: ObservableObject {
         if muteWhileSharing && screenShared { reasons.append(.screenShared) }
         if muteWhileMedia && mediaPlaying { reasons.append(.media(mediaAppName)) }
         if headphonesOnly && outputIsSpeaker { reasons.append(.speakers) }
+        if let keyboard = quietKeyboards.intersection(connectedKeyboards).min() { reasons.append(.keyboard(keyboard)) }
         if let frontApp, listMutes(frontApp.id) { reasons.append(.app(frontApp.name)) }
         if muteWhileGaming, let frontApp, frontApp.isGame { reasons.append(.game(frontApp.name)) }
         if let placeMute { reasons.append(placeMute) }

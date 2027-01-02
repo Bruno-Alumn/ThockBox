@@ -422,6 +422,15 @@ private struct MutingPage: View {
         return notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 
+    /// The same for Mute When.
+    private var muteWhenNote: String? {
+        let notes = [
+            state.headphonesOnly ? "Speakers include displays and AirPlay. Bluetooth, USB and wired audio still play." : nil,
+            state.quietKeyboards.isEmpty ? nil : "While a keyboard you picked is connected, every keyboard is quiet.",
+        ].compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: " ")
+    }
+
     var body: some View {
         Form {
             Section {
@@ -473,6 +482,7 @@ private struct MutingPage: View {
                     }
                 }
                 Toggle("Playing on speakers", isOn: $state.headphonesOnly)
+                KeyboardChoice(state: state)
                 Picker("No typing for", selection: $state.idleTimeoutMinutes) {
                     Text("Never").tag(0)
                     Text("1 minute").tag(1)
@@ -484,8 +494,8 @@ private struct MutingPage: View {
             } header: {
                 Text("Mute When")
             } footer: {
-                if state.headphonesOnly {
-                    formFooter("Speakers include displays and AirPlay. Bluetooth, USB and wired audio still play.")
+                if let note = muteWhenNote {
+                    formFooter(note)
                 }
             }
 

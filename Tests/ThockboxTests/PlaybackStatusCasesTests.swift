@@ -11,11 +11,11 @@ final class PlaybackStatusCasesTests: XCTestCase {
     /// compile until it's listed here, and so tested below.
     private let mutes: [AutomaticMute] = {
         let all: [AutomaticMute] = [.call, .meeting, .screenLocked, .media("Music"), .media(nil), .screenShared,
-                                    .speakers, .app("Safari"), .game("Portal"), .quietHours, .place("Office"),
+                                    .speakers, .keyboard("Keychron K2"), .app("Safari"), .game("Portal"), .quietHours, .place("Office"),
                                     .place(nil), .idle]
         for mute in all {
             switch mute {
-            case .call, .meeting, .screenLocked, .media, .screenShared, .speakers, .app, .game, .quietHours,
+            case .call, .meeting, .screenLocked, .media, .screenShared, .speakers, .keyboard, .app, .game, .quietHours,
                  .place, .idle: break
             }
         }
@@ -87,7 +87,7 @@ final class PlaybackStatusCasesTests: XCTestCase {
         XCTAssertEqual(mutes.map { PlaybackStatus.muted($0).title }, [
             "Muted during a call", "Muted during a calendar event", "Muted while locked",
             "Muted while Music plays", "Muted while media plays", "Muted while sharing", "Muted on speakers",
-            "Muted in Safari", "Muted while playing Portal", "Muted during quiet hours", "Muted at Office",
+            "Muted while Keychron K2 is connected", "Muted in Safari", "Muted while playing Portal", "Muted during quiet hours", "Muted at Office",
             "Muted away from your places", "Muted after inactivity",
         ])
     }
@@ -105,7 +105,7 @@ final class PlaybackStatusCasesTests: XCTestCase {
         // Each kind of reason has a symbol of its own, so two mutes can be
         // told apart at a glance.
         let kinds: [AutomaticMute] = [.call, .meeting, .screenLocked, .media(nil), .screenShared, .speakers,
-                                      .app("A"), .game("G"), .quietHours, .place(nil), .idle]
+                                      .keyboard("K"), .app("A"), .game("G"), .quietHours, .place(nil), .idle]
         XCTAssertEqual(Set(kinds.map(\.symbol)).count, kinds.count)
         XCTAssertEqual(Set(statuses.filter { if case .muted = $0 { false } else { true } }.map(\.symbol)).count, 4,
                        "no access, off, blocked and playing")
@@ -164,6 +164,7 @@ final class PlaybackStatusCasesTests: XCTestCase {
         }
         XCTAssertEqual(AutomaticMute.media("Music").message, "Muted while Music plays sound.")
         XCTAssertEqual(AutomaticMute.media(nil).message, "Muted while another app plays sound.")
+        XCTAssertEqual(AutomaticMute.keyboard("Keychron K2").message, "Muted while Keychron K2 is connected.")
         XCTAssertEqual(AutomaticMute.app("Safari").message, "Muted in Safari.")
         XCTAssertEqual(AutomaticMute.game("Portal").message, "Muted while playing Portal.")
         XCTAssertEqual(AutomaticMute.place("Office").message, "Muted at Office.")
@@ -171,8 +172,9 @@ final class PlaybackStatusCasesTests: XCTestCase {
     }
 
     /// For Play Anyway, a reason is the same reason while it lasts: any
-    /// place is still "a place" and any media still "media", so renaming a
-    /// place or a second app starting to play doesn't mute again. Another
+    /// place is still "a place", any media still "media" and any keyboard
+    /// still "a keyboard", so renaming a place, or a second app starting to
+    /// play or keyboard plugged in, doesn't mute again. Another
     /// app or another game in front is another reason.
     func testWhichReasonsCountAsTheSameForPlayAnyway() {
         for (i, a) in mutes.enumerated() {
@@ -184,6 +186,7 @@ final class PlaybackStatusCasesTests: XCTestCase {
         }
         XCTAssertTrue(AutomaticMute.place("Home").isSame(as: .place("Home, renamed")))
         XCTAssertTrue(AutomaticMute.media("Music").isSame(as: .media(nil)))
+        XCTAssertTrue(AutomaticMute.keyboard("Keychron K2").isSame(as: .keyboard("HHKB")))
         XCTAssertFalse(AutomaticMute.app("Safari").isSame(as: .app("Mail")))
         XCTAssertFalse(AutomaticMute.game("Portal").isSame(as: .game("Hades")))
         XCTAssertFalse(AutomaticMute.app("Portal").isSame(as: .game("Portal")))
