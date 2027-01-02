@@ -44,6 +44,7 @@ final class MenuStatsItem: NSObject {
     static func spoken(today: Int, wordsPerMinute: Int?) -> String {
         guard today > 0 else { return "Today: no typing yet" }
         let keys = today == 1 ? "\(today.formatted()) key" : "\(today.formatted()) keys"
-        return wordsPerMinute.map { "Today: \(keys), \($0.formatted()) words per minute" } ?? "Today: \(keys)"
+        return wordsPerMinute.map { "Today: \(keys), \($0.formatted()) \($0 == 1 ? "word" : "words") per minute" }
+            ?? "Today: \(keys)"
     }
 }

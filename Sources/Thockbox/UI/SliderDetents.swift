@@ -8,10 +8,14 @@ enum SliderDetents {
     static func crossed(from old: Double, to new: Double, in range: ClosedRange<Double>, step: Double) -> Bool {
         guard old != new else { return false }
         if new == range.lowerBound || new == range.upperBound { return true }
-        let a = ((old - range.lowerBound) / step).rounded(.down)
-        let b = ((new - range.lowerBound) / step).rounded(.down)
-        // Landing exactly on a detent counts; so does passing one.
-        return a != b || ((new - range.lowerBound) / step).truncatingRemainder(dividingBy: 1) == 0
+        let a = (old - range.lowerBound) / step, b = (new - range.lowerBound) / step
+        // Landing on a detent counts, and so does passing one; moving on
+        // from one doesn't, or a slider that stopped there on its way down
+        // tapped twice. "On" within a little: the values are made from
+        // Floats, where 70% is a hair below seven tenths.
+        let near = 1e-5
+        return b > a ? (b + near).rounded(.down) > (a + near).rounded(.down)
+                     : (b - near).rounded(.up) < (a - near).rounded(.up)
     }
 }
 

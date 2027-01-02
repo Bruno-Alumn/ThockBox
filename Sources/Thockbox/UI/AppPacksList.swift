@@ -8,19 +8,13 @@ struct AppPacksList: View {
     @State private var selection: Set<String> = []
     @State private var lookup = AppLookup()
 
-    private var apps: [String] {
-        state.appPacks.keys.map { (id: $0, name: lookup.app($0).name) }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-            .map(\.id)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            List(apps, id: \.self, selection: $selection) { id in
+            List(lookup.byName(Array(state.appPacks.keys)), id: \.self, selection: $selection) { id in
                 HStack {
                     let app = lookup.app(id)
                     Label {
-                        Text(app.name)
+                        Text(app.name).lineLimit(1)
                     } icon: {
                         Image(nsImage: app.icon)
                             .resizable()
