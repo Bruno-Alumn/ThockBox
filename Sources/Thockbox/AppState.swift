@@ -32,9 +32,9 @@ final class AppState: ObservableObject {
                 before.turnedBackOn = true
                 beforeFocus = before
             }
+            updateScreenShareWatch()
             syncEngineState()
             updateHeadTracking()
-            updateScreenShareWatch()
         }
     }
     /// When sounds come back after Turn Off For; nil otherwise.
@@ -1038,8 +1038,8 @@ final class AppState: ObservableObject {
             resumeIfDue()
         }
         keysWatch = objectWillChange.sink { [weak self] _ in self?.keysAreStale = true }
-        // Afterwards: a key that starts it is played first, and an engine
         engine.onFallbackToDefault = { [weak self] in self?.outputFellBackToDefault() }
+        // Afterwards: a key that starts it is played first, and an engine
         // started again (another output) is running by then.
         engine.onSpatialUse = { [weak self] in
             DispatchQueue.main.async { self?.updateHeadTracking() }
@@ -2140,7 +2140,7 @@ final class AppState: ObservableObject {
         // speakers, or one that had left) and then restart a second time.
         if outputChangedWhileDisabled
             || (outputDeviceUID != nil && Self.needsReapply(target: outputTarget(), applied: appliedOutputDevice)) {
-            applyOutputDevice()
+            applyOutputDevice(starting: true)
             return
         }
         do {
@@ -2176,7 +2176,8 @@ final class AppState: ObservableObject {
         }
         // A picked device that was unplugged and comes back gets the sound
         // again; one that just left hands it to the default right away.
-        if Self.needsReapply(target: picked?.id ?? defaultOutput(),
+        // Recompute picked: unmuting above may have found it unresponsive.
+        if Self.needsReapply(target: pickedDevice(in: devices)?.id ?? defaultOutput(),
                              applied: appliedOutputDevice) {
             applyOutputDevice()
         }
@@ -2364,7 +2365,7 @@ final class AppState: ObservableObject {
         quietVolumeChange = false
     }
 
-    private func applyOutputDevice() {
+    private func applyOutputDevice(starting: Bool = false) {
         guard enabled, !isAutomaticallyMuted else {
             outputChangedWhileDisabled = true
             return
@@ -2376,7 +2377,7 @@ final class AppState: ObservableObject {
         // setOutputDevice(nil) pins the engine to the default as it is now,
         // so remember that device, not "default".
         appliedOutputDevice = picked ?? defaultOutput()
-        engine.setOutputDevice(picked)
+        engine.setOutputDevice(picked, starting: starting)
         // A device found not to answer just now: the volume, and whether
         // sound is out loud, are the default's from here. They stayed the
         // picked one's, so headphones that came back without answering

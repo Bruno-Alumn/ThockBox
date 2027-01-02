@@ -1464,8 +1464,13 @@ final class AutoMuteTests: XCTestCase {
 
     /// Screen-share polling pauses when sounds are off or the screen is
     /// locked, and re-checks immediately when sounds come back or unlock.
-    func testScreenSharePollingPausesWhenOffOrLocked() {
+    func testScreenSharePollingPausesWhenOffOrLocked() throws {
         let state = AppState(defaults: defaults)
+        try state.engine.renderInMemory()
+        defer {
+            state.muteWhileSharing = false
+            state.enabled = false
+        }
         var captured = false
         state.isScreenCaptured = { captured }
         state.enabled = true
@@ -1480,6 +1485,7 @@ final class AutoMuteTests: XCTestCase {
         XCTAssertEqual(state.watchesScreenShare, ScreenCapture.isAvailable)
         if ScreenCapture.isAvailable {
             XCTAssertEqual(state.automaticMute, .screenShared, "re-checked on re-enable")
+            XCTAssertFalse(state.engine.isRunning, "never briefly started while sharing")
         }
 
         state.setScreenLocked(true)

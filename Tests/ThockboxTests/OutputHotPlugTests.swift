@@ -223,7 +223,10 @@ final class OutputHotPlugTests: XCTestCase {
         }
         XCTAssertEqual(pointings(state) { state.enabled = true }, 1)
         XCTAssertEqual(failures, 0, "the start was tried on the new device, and failed once")
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let deadline = Date().addingTimeInterval(2)
+        while !state.engine.isRunning, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
         XCTAssertEqual(state.activeOutputUID, "speakers")
         XCTAssertTrue(try plays(state))
         XCTAssertEqual(pointings(state) {
@@ -269,6 +272,28 @@ final class OutputHotPlugTests: XCTestCase {
         XCTAssertEqual(state.engine.restarts - restartsBeforeReturn, 1, "started once with spatial already configured")
         XCTAssertFalse(state.isAutomaticallyMuted)
         XCTAssertTrue(state.engine.spatial)
+        XCTAssertTrue(state.engine.spatialInUse, "head tracking resumes right away on reconnect")
+        // Freshly resumed engine doesn't immediately idle-pause on the next check.
+        state.engine.pauseIfIdle(now: Date().addingTimeInterval(1))
+        XCTAssertFalse(state.engine.isIdlePaused)
+        XCTAssertTrue(try plays(state))
+    }
+
+    /// If a wake notification was missed while outputs changed, toggling
+    /// sounds back on still starts the engine on the new output.
+    func testTogglingSoundsOnAfterRouteChangeOverridesMissedWake() throws {
+        let mac = Mac([speakers, headphones])
+        mac.defaultOutput = headphones.id
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        state.enabled = false
+        state.engine.systemWillSleep()
+        mac.devices = [speakers]
+        mac.defaultOutput = speakers.id
+        state.outputRouteChanged()
+
+        state.enabled = true
+        XCTAssertTrue(state.engine.isRunning, "missed-wake toggle still starts on the new output")
         XCTAssertTrue(try plays(state))
     }
 

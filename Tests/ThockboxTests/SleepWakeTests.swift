@@ -436,7 +436,10 @@ final class SleepWakeTests: XCTestCase {
         }
         XCTAssertThrowsError(try engine.start())
         engine.scheduleStartRetry()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let deadline = Date().addingTimeInterval(2)
+        while !engine.isRunning, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
         XCTAssertTrue(engine.isRunning, "recovered automatically after retry")
     }
 

@@ -421,9 +421,10 @@ final class SoundEngine {
         // stall itself, at times it makes up, and this one's look at the
         // real time came between them when a test ran for over 10 s.
         guard idleTimer == nil, !engine.isInManualRenderingMode else { return }
-        let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in
-            self?.pauseIfIdle()
-            self?.restartIfStalled()
+        let timer = Timer(timeInterval: 10, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            self.pauseIfIdle()
+            self.restartIfStalled()
         }
         timer.tolerance = 5
         RunLoop.main.add(timer, forMode: .common)
@@ -1252,10 +1253,11 @@ final class SoundEngine {
     /// on, and at launch this is what starts it, with the tries a start
     /// has. The device has tries of its own: those that failed on the
     /// last one were counted against it.
-    func setOutputDevice(_ deviceID: AudioDeviceID?) {
+    func setOutputDevice(_ deviceID: AudioDeviceID?, starting: Bool = false) {
         outputDeviceChanges += 1
         outputDeviceID = deviceID
         shouldRun = true
+        if starting { startedAsleep = isSleeping }
         forgetTries()
         engine.stop()
         var id = deviceID ?? AudioDevices.defaultOutputDevice()
@@ -1271,5 +1273,10 @@ final class SoundEngine {
             }
         }
         restart()
+        if starting, engine.isRunning {
+            lastSound = Date()
+            lastPlaced = lastSound
+            spatialInUse = spatial && !isSleeping
+        }
     }
 }
