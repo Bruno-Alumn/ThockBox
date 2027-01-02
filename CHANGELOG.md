@@ -6,10 +6,10 @@ on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 ## 2.3.17
 
 - ThockBox no longer keeps your Mac awake once the display is asleep. With
-  sound going to Bluetooth headphones, a Bluetooth speaker or AirPlay it
-  did, for as long as they were connected: it keeps the sound running
-  there, so that the first key after a break is heard. Now it stops when
-  the display goes to sleep, and is back when the display is.
+  sound going to Bluetooth headphones or a Bluetooth speaker it did, for as
+  long as they were connected: it keeps the sound running there, so that
+  the first key after a break is heard. Now it stops when the display goes
+  to sleep, and is back when the display is.
 
 - "Playing on speakers" mutes on a Studio Display too. Its speakers are
   connected by USB inside, and ThockBox took them for headphones.

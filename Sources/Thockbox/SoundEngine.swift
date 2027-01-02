@@ -548,7 +548,7 @@ final class SoundEngine {
     }
 
     /// Whether the output loses the first keys after a pause, as Bluetooth
-    /// and AirPlay do (see `idlePauseDelay`).
+    /// does (see `idlePauseDelay`).
     private var outputFadesIn: Bool { outputLatency >= 0.05 }
 
     /// The latency a test says the output has: Bluetooth headphones can't
