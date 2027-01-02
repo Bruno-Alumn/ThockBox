@@ -3,6 +3,27 @@
 What changed for people using ThockBox. The full list of pull requests is
 on each [release](https://github.com/Bruno-Alumn/ThockBox/releases).
 
+## 2.4.1
+
+- When a picked output device fails and ThockBox falls back to the Mac's
+  default output, "Playing on speakers", per-device volume and spatial
+  audio now follow the default too. Unplugging headphones with "Playing on
+  speakers" on no longer starts audio on speakers first, and plugging them
+  back in restarts once.
+
+- Returning from a call or a sample-rate change now re-matches the device's
+  format and retries if the output isn't ready yet, and multi-channel audio
+  interfaces connect in stereo. Sound stall recovery also resets after
+  waking from sleep or switching devices.
+
+- Closing Settings stops watching audio devices until the window reopens,
+  and screen-sharing checks pause while sounds are off or the screen is
+  locked.
+
+- VoiceOver now reads the menu bar status, Muting menus, release notes and
+  unnamed places clearly, Tone's "Brighter" label fits under Bold Text, and
+  Activity formats typing speed cleanly.
+
 ## 2.4.0
 
 - ThockBox can be quiet while a keyboard that clicks by itself is

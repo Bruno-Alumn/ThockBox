@@ -53,9 +53,9 @@ struct KeyboardChoice: View {
             }
             .accessibilityLabel("Another keyboard is connected")
             .accessibilityValue(summary)
-            .help(state.quietKeyboards.count > 1
-                  ? state.quietKeyboards.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.joined(separator: ", ")
-                  : "")
+            .help(state.quietKeyboards.isEmpty
+                  ? ""
+                  : state.quietKeyboards.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.joined(separator: ", "))
         }
         .onAppear { startWatching() }
         .onDisappear { stopWatching() }
@@ -72,7 +72,9 @@ struct KeyboardChoice: View {
     private func startWatching() {
         connected = state.listKeyboards()
         guard monitor == nil, state.watchesKeyboards else { return }
-        monitor = ConnectedKeyboards { connected = state.listKeyboards() }
+        let state = self.state
+        let connectedBinding = $connected
+        monitor = ConnectedKeyboards { connectedBinding.wrappedValue = state.listKeyboards() }
     }
 
     private func stopWatching() {

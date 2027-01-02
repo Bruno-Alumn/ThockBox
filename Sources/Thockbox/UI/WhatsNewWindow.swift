@@ -317,6 +317,7 @@ struct WhatsNewView: View {
                             SettingsIcon(symbol: fix ? "wrench.and.screwdriver.fill" : "sparkles",
                                          color: fix ? .gray : .orange, size: 22)
                             Text(LocalizedStringKey(item))
+                                .accessibilityLabel(LocalizedStringKey(SpokenValue.path(item)))
                                 .fixedSize(horizontal: false, vertical: true)
                                 // Lines the first line up with the icon's middle.
                                 .padding(.top, 3)

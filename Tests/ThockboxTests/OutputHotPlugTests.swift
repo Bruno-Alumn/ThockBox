@@ -199,18 +199,16 @@ final class OutputHotPlugTests: XCTestCase {
         }, 0, "and not again")
     }
 
-    /// The device the engine was on can leave while sounds are off (the
-    /// headphones, put back in their case). When sounds come back the
-    /// engine is started where it was, and that can fail: it's then
-    /// pointed at where sound goes now all the same. It wasn't, and every
-    /// later try was on the device that had left, until some device came
-    /// or went.
+    /// When the output changed while sounds were off, turning sounds back on
+    /// points the engine directly at the new device (instead of starting on
+    /// the device that left), and retries automatically if that start fails.
     func testAStartThatFailsStillPointsTheEngineWhereSoundGoes() throws {
         struct NotReady: Error {}
         let mac = Mac([speakers, headphones])
         mac.defaultOutput = headphones.id
         let state = try state(on: mac)
         defer { state.enabled = false }
+        state.engine.retryDelay = 0.01
         XCTAssertEqual(state.activeOutputUID, "headphones")
         state.enabled = false
         mac.devices = [speakers]
@@ -224,7 +222,11 @@ final class OutputHotPlugTests: XCTestCase {
             return NotReady()
         }
         XCTAssertEqual(pointings(state) { state.enabled = true }, 1)
-        XCTAssertEqual(failures, 0, "the start was tried, and failed")
+        XCTAssertEqual(failures, 0, "the start was tried on the new device, and failed once")
+        let deadline = Date().addingTimeInterval(2)
+        while !state.engine.isRunning, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
         XCTAssertEqual(state.activeOutputUID, "speakers")
         XCTAssertTrue(try plays(state))
         XCTAssertEqual(pointings(state) {
@@ -234,19 +236,24 @@ final class OutputHotPlugTests: XCTestCase {
     }
 
     /// With "Playing on speakers" muting, unplugging the headphones
-    /// stops the sound and plugging them in brings it back.
+    /// stops the sound without starting the engine on speakers, and
+    /// plugging them in brings it back in a single restart (even with
+    /// spatial audio on).
     func testHeadphonesLeavingMuteAndReturningPlay() throws {
         let mac = Mac([speakers, headphones])
         mac.defaultOutput = headphones.id
         let state = try state(on: mac)
         defer { state.enabled = false }
         state.headphonesOnly = true
+        state.spatialAudio = true
         XCTAssertFalse(state.isAutomaticallyMuted)
         XCTAssertTrue(try plays(state))
 
         mac.devices = [speakers]
         mac.defaultOutput = speakers.id
-        state.outputRouteChanged()
+        let restartsBeforeLeave = state.engine.restarts
+        XCTAssertEqual(pointings(state) { state.outputRouteChanged() }, 0, "never pointed at speakers while muting")
+        XCTAssertEqual(state.engine.restarts, restartsBeforeLeave, "never restarted on speakers")
         XCTAssertTrue(state.isAutomaticallyMuted)
         XCTAssertFalse(state.engine.isRunning)
         XCTAssertFalse(try plays(state))
@@ -260,8 +267,33 @@ final class OutputHotPlugTests: XCTestCase {
 
         mac.devices = [speakers, headphonesAgain]
         mac.defaultOutput = headphonesAgain.id
+        let restartsBeforeReturn = state.engine.restarts
         XCTAssertEqual(pointings(state) { for _ in 0..<3 { state.outputRouteChanged() } }, 1)
+        XCTAssertEqual(state.engine.restarts - restartsBeforeReturn, 1, "started once with spatial already configured")
         XCTAssertFalse(state.isAutomaticallyMuted)
+        XCTAssertTrue(state.engine.spatial)
+        XCTAssertTrue(state.engine.spatialInUse, "head tracking resumes right away on reconnect")
+        // Freshly resumed engine doesn't immediately idle-pause on the next check.
+        state.engine.pauseIfIdle(now: Date().addingTimeInterval(1))
+        XCTAssertFalse(state.engine.isIdlePaused)
+        XCTAssertTrue(try plays(state))
+    }
+
+    /// If a wake notification was missed while outputs changed, toggling
+    /// sounds back on still starts the engine on the new output.
+    func testTogglingSoundsOnAfterRouteChangeOverridesMissedWake() throws {
+        let mac = Mac([speakers, headphones])
+        mac.defaultOutput = headphones.id
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        state.enabled = false
+        state.engine.systemWillSleep()
+        mac.devices = [speakers]
+        mac.defaultOutput = speakers.id
+        state.outputRouteChanged()
+
+        state.enabled = true
+        XCTAssertTrue(state.engine.isRunning, "missed-wake toggle still starts on the new output")
         XCTAssertTrue(try plays(state))
     }
 
@@ -408,5 +440,44 @@ final class OutputHotPlugTests: XCTestCase {
         XCTAssertFalse(state.engine.isRunning)
         XCTAssertFalse(try plays(state))
         XCTAssertEqual(state.outputDeviceUID, "headphones", "still the picked one")
+    }
+
+    /// When a picked device fails every restart attempt and the engine
+    /// falls back to the system default, speaker muting, per-device volume,
+    /// and spatial mode follow the default so keystrokes never play out
+    /// loud on speakers under "Playing on speakers".
+    func testFallbackToDefaultUpdatesSpeakerMuteVolumeAndSpatial() throws {
+        struct Failed: Error {}
+        let mac = Mac([speakers, headphones])
+        let state = try state(on: mac)
+        defer { state.enabled = false }
+        state.saveVolume(0.25)
+        state.outputDeviceUID = "headphones"
+        state.saveVolume(0.8)
+        state.headphonesOnly = true
+        state.spatialAudio = true
+        XCTAssertFalse(state.isAutomaticallyMuted)
+        XCTAssertTrue(state.engine.spatial)
+
+        state.engine.retryDelay = 0.005
+        var remainingFailures = 6
+        state.engine.startFailure = {
+            guard remainingFailures > 0 else { return nil }
+            remainingFailures -= 1
+            return Failed()
+        }
+        state.engine.outputConfigurationChanged()
+        let deadline = Date().addingTimeInterval(2)
+        while state.activeOutputUID != "speakers", Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+
+        XCTAssertEqual(state.activeOutputUID, "speakers")
+        XCTAssertEqual(state.volume, 0.25, accuracy: 0.001, "switched to the default's volume")
+        XCTAssertTrue(state.outputIsSpeaker)
+        XCTAssertEqual(state.automaticMute, .speakers)
+        XCTAssertFalse(state.engine.spatial)
+        XCTAssertFalse(state.engine.isRunning, "stopped instead of playing out loud on speakers")
+        XCTAssertEqual(state.outputDeviceUID, "headphones", "the user's pick is kept")
     }
 }
